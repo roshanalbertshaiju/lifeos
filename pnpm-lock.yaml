@@ -11,6 +11,9 @@ importers:
       '@daily-os/shared':
         specifier: workspace:*
         version: link:packages/shared
+      '@hono/node-server':
+        specifier: ^1.13.8
+        version: 1.19.20(hono@4.13.28)
       '@supabase/supabase-js':
         specifier: ^2.49.1
         version: 2.121.0

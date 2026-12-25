@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@daily-os/shared": "workspace:*",
+    "@hono/node-server": "^1.13.8",
     "@supabase/supabase-js": "^2.49.1",
     "drizzle-orm": "^0.40.0",
     "hono": "^4.7.4",

@@ -28,13 +28,13 @@ app.use(
   }),
 );
 
-// Ensure local PGlite migrations are ready before handling requests
+app.route('/', healthRoutes);
+
+// Ensure local PGlite migrations are ready before handling data routes
 app.use('*', async (_c, next) => {
   await ensureDbReady();
   return next();
 });
-
-app.route('/', healthRoutes);
 
 // All authenticated Daily OS endpoints
 app.use('*', authMiddleware);

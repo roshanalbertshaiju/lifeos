@@ -1,6 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "pnpm --filter @daily-os/web build",
+  "buildCommand": "pnpm --filter @daily-os/shared build && pnpm --filter @daily-os/web build",
   "outputDirectory": "website/dist",
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/index.ts" },
