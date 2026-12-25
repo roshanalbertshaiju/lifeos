@@ -5,7 +5,7 @@ import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
-  envDir: path.resolve(__dirname, '../..'),
+  envDir: path.resolve(__dirname, '..'),
   plugins: [
     react(),
     tailwindcss(),
@@ -15,8 +15,8 @@ export default defineConfig({
         name: 'Personal Daily OS',
         short_name: 'Daily OS',
         description: 'Low-friction daily habit, task, note, workout & insights OS',
-        theme_color: '#030304',
-        background_color: '#030304',
+        theme_color: '#09090B',
+        background_color: '#09090B',
         display: 'standalone',
         icons: [
           {

@@ -70,11 +70,27 @@ importers:
         specifier: ^3.0.8
         version: 3.2.7(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@8.1.1)(terser@5.51.4)(tsx@4.23.16)
 
-  apps/web:
+  packages/shared:
+    dependencies:
+      drizzle-orm:
+        specifier: ^0.40.0
+        version: 0.40.1(@electric-sql/pglite@0.2.17)(gel@2.2.1(supports-color@8.1.1))(postgres@3.4.11)
+      zod:
+        specifier: ^3.24.2
+        version: 3.25.76
+    devDependencies:
+      typescript:
+        specifier: ^5.8.2
+        version: 5.9.3
+      vitest:
+        specifier: ^3.0.8
+        version: 3.2.7(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@8.1.1)(terser@5.51.4)(tsx@4.23.16)
+
+  website:
     dependencies:
       '@daily-os/shared':
         specifier: workspace:*
-        version: link:../../packages/shared
+        version: link:../packages/shared
       '@dnd-kit/core':
         specifier: ^6.3.1
         version: 6.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -148,22 +164,6 @@ importers:
       vite-plugin-pwa:
         specifier: ^0.21.1
         version: 0.21.2(supports-color@8.1.1)(vite@6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.4)(tsx@4.23.16))(workbox-build@7.4.1(@types/babel__core@7.20.5)(supports-color@8.1.1))(workbox-window@7.4.1)
-      vitest:
-        specifier: ^3.0.8
-        version: 3.2.7(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@8.1.1)(terser@5.51.4)(tsx@4.23.16)
-
-  packages/shared:
-    dependencies:
-      drizzle-orm:
-        specifier: ^0.40.0
-        version: 0.40.1(@electric-sql/pglite@0.2.17)(gel@2.2.1(supports-color@8.1.1))(postgres@3.4.11)
-      zod:
-        specifier: ^3.24.2
-        version: 3.25.76
-    devDependencies:
-      typescript:
-        specifier: ^5.8.2
-        version: 5.9.3
       vitest:
         specifier: ^3.0.8
         version: 3.2.7(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@8.1.1)(terser@5.51.4)(tsx@4.23.16)
