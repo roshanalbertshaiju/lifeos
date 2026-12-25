@@ -15,6 +15,15 @@
     "db:seed": "pnpm --filter @daily-os/api db:seed",
     "db:seed:demo": "pnpm --filter @daily-os/api db:seed:demo"
   },
+  "dependencies": {
+    "@daily-os/shared": "workspace:*",
+    "@supabase/supabase-js": "^2.49.1",
+    "drizzle-orm": "^0.40.0",
+    "hono": "^4.7.4",
+    "jszip": "^3.10.2",
+    "postgres": "^3.4.5",
+    "zod": "^3.24.2"
+  },
   "devDependencies": {
     "concurrently": "^9.1.2",
     "drizzle-kit": "^0.30.5",

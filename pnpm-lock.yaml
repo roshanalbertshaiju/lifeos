@@ -7,6 +7,28 @@ settings:
 importers:
 
   .:
+    dependencies:
+      '@daily-os/shared':
+        specifier: workspace:*
+        version: link:packages/shared
+      '@supabase/supabase-js':
+        specifier: ^2.49.1
+        version: 2.121.0
+      drizzle-orm:
+        specifier: ^0.40.0
+        version: 0.40.1(@electric-sql/pglite@0.2.17)(gel@2.2.1(supports-color@8.1.1))(postgres@3.4.11)
+      hono:
+        specifier: ^4.7.4
+        version: 4.13.28
+      jszip:
+        specifier: ^3.10.2
+        version: 3.10.2
+      postgres:
+        specifier: ^3.4.5
+        version: 3.4.11
+      zod:
+        specifier: ^3.24.2
+        version: 3.25.76
     devDependencies:
       concurrently:
         specifier: ^9.1.2
