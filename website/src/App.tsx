@@ -3,7 +3,12 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Session } from '@supabase/supabase-js';
 import { getLogicalDate } from '@daily-os/shared';
 import { api } from '@/lib/api';
-import { getAccessToken, getSupabaseBrowserClient, signOutSupabase } from '@/lib/supabase';
+import {
+  configureSupabaseRuntime,
+  getAccessToken,
+  getSupabaseBrowserClient,
+  signOutSupabase,
+} from '@/lib/supabase';
 import { useOfflineSync } from '@/lib/offlineQueue';
 import { AppShell, type NavTab } from '@/components/AppShell';
 import { GlobalFocusPill } from '@/components/GlobalFocusPill';
@@ -24,12 +29,28 @@ export function App() {
   const [commandOpen, setCommandOpen] = useState(false);
   const [shutdownOpen, setShutdownOpen] = useState(false);
 
+  const healthQuery = useQuery({
+    queryKey: ['health'],
+    queryFn: api.getHealth,
+    staleTime: 60_000,
+  });
+
+  if (healthQuery.data) {
+    configureSupabaseRuntime(
+      healthQuery.data.supabaseUrl,
+      healthQuery.data.supabasePublishableKey,
+    );
+  }
+
   const supabase = getSupabaseBrowserClient();
   const [session, setSession] = useState<Session | null>(null);
-  const [authReady, setAuthReady] = useState(!supabase);
+  const [authReady, setAuthReady] = useState(false);
 
   useEffect(() => {
-    if (!supabase) return;
+    if (!supabase) {
+      if (!healthQuery.isLoading) setAuthReady(true);
+      return;
+    }
     let active = true;
     void supabase.auth.getSession().then(({ data }) => {
       if (!active) return;
@@ -47,7 +68,7 @@ export function App() {
       active = false;
       subscription.unsubscribe();
     };
-  }, [supabase, queryClient]);
+  }, [supabase, healthQuery.isLoading, queryClient]);
 
   const handleSynced = useCallback(() => {
     void queryClient.invalidateQueries();
@@ -55,20 +76,12 @@ export function App() {
 
   const { isOnline, pendingCount, isSyncing } = useOfflineSync(getAccessToken, handleSynced);
 
-  const healthQuery = useQuery({
-    queryKey: ['health'],
-    queryFn: api.getHealth,
-    staleTime: 60_000,
-  });
-
-  const requiresAuth =
-    Boolean(supabase) &&
-    healthQuery.data?.authMode === 'supabase';
+  const requiresAuth = healthQuery.data?.authMode === 'supabase';
 
   const todayQuery = useQuery({
     queryKey: ['today', currentDate],
     queryFn: () => api.getToday(currentDate),
-    enabled: authReady && (!requiresAuth || Boolean(session)),
+    enabled: authReady && !healthQuery.isLoading && (!requiresAuth || Boolean(session)),
   });
 
   useEffect(() => {
@@ -82,7 +95,7 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  if (!authReady || (Boolean(supabase) && healthQuery.isLoading)) {
+  if (healthQuery.isLoading || !authReady) {
     return (
       <div className="black-metal-canvas min-h-screen flex items-center justify-center">
         <div className="os-mono text-xs" style={{ color: 'var(--os-ink-dim)' }}>

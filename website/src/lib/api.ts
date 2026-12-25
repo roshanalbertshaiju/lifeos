@@ -405,7 +405,13 @@ async function apiFetch<T>(
 
 export const api = {
   getHealth: () =>
-    apiFetch<{ ok: boolean; driver: 'pglite' | 'postgres'; authMode: string }>('/health'),
+    apiFetch<{
+      ok: boolean;
+      driver: 'pglite' | 'postgres';
+      authMode: string;
+      supabaseUrl?: string | null;
+      supabasePublishableKey?: string | null;
+    }>('/health'),
 
   getSettings: () =>
     apiFetch<{ settings: UserSettingsDto; authMode: string; userEmail: string | null }>('/settings'),

@@ -1,10 +1,18 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 let client: SupabaseClient | null = null;
+let runtimeUrl: string | undefined;
+let runtimePublishableKey: string | undefined;
+
+export function configureSupabaseRuntime(url?: string | null, publishableKey?: string | null) {
+  if (url && !runtimeUrl) runtimeUrl = url;
+  if (publishableKey && !runtimePublishableKey) runtimePublishableKey = publishableKey;
+}
 
 export function getSupabaseBrowserClient(): SupabaseClient | null {
-  const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-  const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined;
+  const url = (import.meta.env.VITE_SUPABASE_URL as string | undefined) || runtimeUrl;
+  const key =
+    (import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined) || runtimePublishableKey;
   if (!url || !key) return null;
   if (!client) {
     client = createClient(url, key, {
