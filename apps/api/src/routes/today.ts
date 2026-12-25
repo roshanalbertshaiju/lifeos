@@ -1,0 +1,303 @@
+import { Hono } from 'hono';
+import { and, asc, desc, eq, gte, isNotNull, lte, ne } from 'drizzle-orm';
+import {
+  addDays,
+  dailyLogs,
+  diffDays,
+  focusSessions,
+  getIsoWeekday,
+  getLogicalDate,
+  habitLogs,
+  habits,
+  isoDateSchema,
+  projects,
+  tasks,
+  upsertDailyLogSchema,
+} from '@daily-os/shared';
+import { getDb } from '../db/client.js';
+import type { AuthVariables } from '../middleware/auth.js';
+import { getOrCreateSettings } from './settings.js';
+import { resolveDailyScreenTime } from '../services/screenTimeResolver.js';
+
+export const todayRoutes = new Hono<{ Variables: AuthVariables }>();
+
+todayRoutes.get('/today', async (c) => {
+  const userId = c.get('userId');
+  const db = getDb();
+  const settings = await getOrCreateSettings(userId);
+
+  const rawDate = c.req.query('date');
+  const date =
+    rawDate && isoDateSchema.safeParse(rawDate).success
+      ? rawDate
+      : getLogicalDate(new Date(), settings.dayResetHour);
+
+  const tomorrowDate = addDays(date, 1);
+  const horizonDate = addDays(date, 14);
+  const weekday = getIsoWeekday(date);
+
+  const [
+    dailyLogRows,
+    activeHabits,
+    dayHabitLogs,
+    allUserTasks,
+    activeProjects,
+    recentLogs,
+    dayFocusRows,
+    screenTimeRows,
+  ] = await Promise.all([
+    db
+      .select()
+      .from(dailyLogs)
+      .where(and(eq(dailyLogs.userId, userId), eq(dailyLogs.date, date))),
+    db
+      .select()
+      .from(habits)
+      .where(and(eq(habits.userId, userId), eq(habits.active, true)))
+      .orderBy(asc(habits.position), asc(habits.createdAt)),
+    db
+      .select()
+      .from(habitLogs)
+      .where(and(eq(habitLogs.userId, userId), eq(habitLogs.date, date))),
+    db
+      .select()
+      .from(tasks)
+      .where(and(eq(tasks.userId, userId), ne(tasks.status, 'dropped')))
+      .orderBy(asc(tasks.position), asc(tasks.createdAt)),
+    db
+      .select()
+      .from(projects)
+      .where(and(eq(projects.userId, userId), ne(projects.status, 'done'))),
+    db
+      .select({
+        date: dailyLogs.date,
+        sleepStart: dailyLogs.sleepStart,
+        bodyweightKg: dailyLogs.bodyweightKg,
+      })
+      .from(dailyLogs)
+      .where(and(eq(dailyLogs.userId, userId), lte(dailyLogs.date, date)))
+      .orderBy(desc(dailyLogs.date))
+      .limit(10),
+    db
+      .select()
+      .from(focusSessions)
+      .where(
+        and(
+          eq(focusSessions.userId, userId),
+          gte(focusSessions.startedAt, new Date(`${date}T00:00:00.000Z`)),
+          lte(focusSessions.startedAt, new Date(`${tomorrowDate}T04:00:00.000Z`)),
+        ),
+      ),
+    resolveDailyScreenTime(db, userId, date, date),
+  ]);
+
+  const dailyLog = dailyLogRows[0] ?? {
+    userId,
+    date,
+    sleepStart: null,
+    sleepEnd: null,
+    sleepQuality: null,
+    phoneMinsManual: null,
+    energyScore: null,
+    bodyweightKg: null,
+    scratchpadMd: '',
+    reflectionWin: '',
+    reflectionBlocker: '',
+    reflectionNext: '',
+    shutdownDone: false,
+  };
+
+  const habitLogMap = new Map(dayHabitLogs.map((l) => [l.habitId, l]));
+  const mergedHabits = activeHabits.map((h) => {
+    const log = habitLogMap.get(h.id);
+    return {
+      ...h,
+      targetValue: Number(h.targetValue ?? 1),
+      isScheduledToday: h.scheduleDays.includes(weekday),
+      log: log
+        ? {
+            id: log.id,
+            value: Number(log.value),
+            completed: log.completed,
+            targetSnapshot: log.targetSnapshot ? Number(log.targetSnapshot) : null,
+          }
+        : null,
+    };
+  });
+
+  const projectMap = new Map(activeProjects.map((p) => [p.id, p]));
+  const enrichTask = (t: (typeof allUserTasks)[number]) => ({
+    ...t,
+    projectTitle: t.projectId ? (projectMap.get(t.projectId)?.title ?? null) : null,
+  });
+
+  // Top 3 for selected date (includes completed Top 3 for visual checkoff)
+  const top3 = allUserTasks
+    .filter((t) => t.isTop3 && t.scheduledDate === date)
+    .slice(0, 3)
+    .map(enrichTask);
+
+  const top3Ids = new Set(top3.map((t) => t.id));
+
+  // Scheduled for today OR overdue unfinished tasks (scheduledDate < date && status === 'todo')
+  const todayTasks = allUserTasks
+    .filter((t) => {
+      if (top3Ids.has(t.id)) return false;
+      if (t.scheduledDate === date) return true;
+      if (t.scheduledDate && t.scheduledDate < date && t.status === 'todo') return true;
+      return false;
+    })
+    .map(enrichTask);
+
+  // Tomorrow's existing Top 3 + candidates for Shutdown Card 3
+  const tomorrowTop3 = allUserTasks
+    .filter((t) => t.scheduledDate === tomorrowDate && t.isTop3 && t.status === 'todo')
+    .slice(0, 3)
+    .map(enrichTask);
+
+  const backlogCandidates = allUserTasks
+    .filter((t) => t.status === 'todo' && !t.isTop3 && t.scheduledDate !== date)
+    .slice(0, 12)
+    .map(enrichTask);
+
+  // Upcoming 14-day hard deadlines (Projects + Tasks with dueDate)
+  const deadlines: Array<{
+    id: string;
+    kind: 'project' | 'task';
+    title: string;
+    dueDate: string;
+    daysLeft: number;
+  }> = [];
+
+  for (const p of activeProjects) {
+    if (p.deadline && p.deadline <= horizonDate && diffDays(date, p.deadline) >= -3) {
+      deadlines.push({
+        id: p.id,
+        kind: 'project',
+        title: p.title,
+        dueDate: p.deadline,
+        daysLeft: diffDays(date, p.deadline),
+      });
+    }
+  }
+  for (const t of allUserTasks) {
+    if (
+      t.status === 'todo' &&
+      t.dueDate &&
+      t.dueDate <= horizonDate &&
+      diffDays(date, t.dueDate) >= -3
+    ) {
+      deadlines.push({
+        id: t.id,
+        kind: 'task',
+        title: t.title,
+        dueDate: t.dueDate,
+        daysLeft: diffDays(date, t.dueDate),
+      });
+    }
+  }
+  deadlines.sort((a, b) => a.daysLeft - b.daysLeft);
+
+  const latestBodyweight =
+    recentLogs.find((r) => r.bodyweightKg !== null)?.bodyweightKg ?? null;
+  const todayFocusMins = dayFocusRows.reduce((acc, s) => acc + s.durationMins, 0);
+  const screenTime = screenTimeRows[0] ?? {
+    date,
+    totalMins: dailyLog.phoneMinsManual,
+    source: 'manual' as const,
+  };
+
+  return c.json({
+    date,
+    tomorrowDate,
+    settings,
+    dailyLog: {
+      ...dailyLog,
+      bodyweightKg: dailyLog.bodyweightKg != null ? Number(dailyLog.bodyweightKg) : null,
+    },
+    screenTime,
+    latestBodyweightKg: latestBodyweight != null ? Number(latestBodyweight) : null,
+    habits: mergedHabits,
+    top3,
+    todayTasks,
+    tomorrowTop3,
+    backlogCandidates,
+    deadlines: deadlines.slice(0, 6),
+    todayFocusMins,
+  });
+});
+
+todayRoutes.put('/daily-logs/:date', async (c) => {
+  const userId = c.get('userId');
+  const dateParam = c.req.param('date');
+  if (!isoDateSchema.safeParse(dateParam).success) {
+    return c.json({ error: 'Invalid date format, expected YYYY-MM-DD' }, 400);
+  }
+
+  const body = await c.req.json();
+  const parsed = upsertDailyLogSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid daily log payload', issues: parsed.error.issues }, 400);
+  }
+
+  const data = parsed.data;
+  const db = getDb();
+
+  const patch: Record<string, unknown> = { updatedAt: new Date() };
+  if (data.sleepStart !== undefined) patch.sleepStart = data.sleepStart ? new Date(data.sleepStart) : null;
+  if (data.sleepEnd !== undefined) patch.sleepEnd = data.sleepEnd ? new Date(data.sleepEnd) : null;
+  if (data.sleepQuality !== undefined) patch.sleepQuality = data.sleepQuality;
+  if (data.phoneMinsManual !== undefined) patch.phoneMinsManual = data.phoneMinsManual;
+  if (data.energyScore !== undefined) patch.energyScore = data.energyScore;
+  if (data.bodyweightKg !== undefined) {
+    patch.bodyweightKg = data.bodyweightKg === null ? null : data.bodyweightKg.toFixed(2);
+  }
+  if (data.scratchpadMd !== undefined) patch.scratchpadMd = data.scratchpadMd;
+  if (data.reflectionWin !== undefined) patch.reflectionWin = data.reflectionWin;
+  if (data.reflectionBlocker !== undefined) patch.reflectionBlocker = data.reflectionBlocker;
+  if (data.reflectionNext !== undefined) patch.reflectionNext = data.reflectionNext;
+  if (data.shutdownDone !== undefined) patch.shutdownDone = data.shutdownDone;
+
+  const [existing] = await db
+    .select()
+    .from(dailyLogs)
+    .where(and(eq(dailyLogs.userId, userId), eq(dailyLogs.date, dateParam)));
+
+  let saved;
+  if (existing) {
+    [saved] = await db
+      .update(dailyLogs)
+      .set(patch)
+      .where(and(eq(dailyLogs.userId, userId), eq(dailyLogs.date, dateParam)))
+      .returning();
+  } else {
+    [saved] = await db
+      .insert(dailyLogs)
+      .values({
+        userId,
+        date: dateParam,
+        sleepStart: data.sleepStart ? new Date(data.sleepStart) : null,
+        sleepEnd: data.sleepEnd ? new Date(data.sleepEnd) : null,
+        sleepQuality: data.sleepQuality ?? null,
+        phoneMinsManual: data.phoneMinsManual ?? null,
+        energyScore: data.energyScore ?? null,
+        bodyweightKg: data.bodyweightKg != null ? data.bodyweightKg.toFixed(2) : null,
+        scratchpadMd: data.scratchpadMd ?? '',
+        reflectionWin: data.reflectionWin ?? '',
+        reflectionBlocker: data.reflectionBlocker ?? '',
+        reflectionNext: data.reflectionNext ?? '',
+        shutdownDone: data.shutdownDone ?? false,
+      })
+      .returning();
+  }
+
+  return c.json({
+    dailyLog: {
+      ...saved!,
+      bodyweightKg: saved!.bodyweightKg != null ? Number(saved!.bodyweightKg) : null,
+    },
+  });
+});
+
+// Keep isNotNull referenced cleanly for future deadline helpers
+void isNotNull;

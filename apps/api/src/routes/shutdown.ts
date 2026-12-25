@@ -1,0 +1,148 @@
+import { Hono } from 'hono';
+import { and, eq, inArray, sql } from 'drizzle-orm';
+import { dailyLogs, shutdownCommitSchema, tasks } from '@daily-os/shared';
+import { getDb } from '../db/client.js';
+import type { AuthVariables } from '../middleware/auth.js';
+
+export const shutdownRoutes = new Hono<{ Variables: AuthVariables }>();
+
+shutdownRoutes.post('/shutdown', async (c) => {
+  const userId = c.get('userId');
+  const body = await c.req.json();
+  const parsed = shutdownCommitSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid shutdown payload', issues: parsed.error.issues }, 400);
+  }
+
+  const { date, tomorrowDate, triage, dailyLogPatch, tomorrowTop3Ids, tomorrowNewTop3Titles } =
+    parsed.data;
+
+  const db = getDb();
+  const now = new Date();
+
+  // 1. Apply smart rollover / triage decisions
+  for (const item of triage) {
+    if (item.action === 'tomorrow') {
+      await db
+        .update(tasks)
+        .set({
+          scheduledDate: tomorrowDate,
+          isTop3: false,
+          rolloverCount: sql`${tasks.rolloverCount} + 1`,
+          updatedAt: now,
+        })
+        .where(and(eq(tasks.id, item.taskId), eq(tasks.userId, userId)));
+    } else if (item.action === 'backlog') {
+      await db
+        .update(tasks)
+        .set({
+          scheduledDate: null,
+          isTop3: false,
+          updatedAt: now,
+        })
+        .where(and(eq(tasks.id, item.taskId), eq(tasks.userId, userId)));
+    } else if (item.action === 'drop') {
+      await db
+        .update(tasks)
+        .set({
+          status: 'dropped',
+          isTop3: false,
+          updatedAt: now,
+        })
+        .where(and(eq(tasks.id, item.taskId), eq(tasks.userId, userId)));
+    }
+  }
+
+  // 2. Patch daily_logs and mark shutdown_done = true
+  const [existingLog] = await db
+    .select()
+    .from(dailyLogs)
+    .where(and(eq(dailyLogs.userId, userId), eq(dailyLogs.date, date)));
+
+  const logUpdates: Record<string, unknown> = {
+    shutdownDone: true,
+    updatedAt: now,
+  };
+  if (dailyLogPatch?.phoneMinsManual !== undefined) {
+    logUpdates.phoneMinsManual = dailyLogPatch.phoneMinsManual;
+  }
+  if (dailyLogPatch?.energyScore !== undefined) {
+    logUpdates.energyScore = dailyLogPatch.energyScore;
+  }
+  if (dailyLogPatch?.reflectionWin !== undefined) {
+    logUpdates.reflectionWin = dailyLogPatch.reflectionWin;
+  }
+  if (dailyLogPatch?.reflectionBlocker !== undefined) {
+    logUpdates.reflectionBlocker = dailyLogPatch.reflectionBlocker;
+  }
+  if (dailyLogPatch?.reflectionNext !== undefined) {
+    logUpdates.reflectionNext = dailyLogPatch.reflectionNext;
+  }
+
+  if (existingLog) {
+    await db
+      .update(dailyLogs)
+      .set(logUpdates)
+      .where(and(eq(dailyLogs.userId, userId), eq(dailyLogs.date, date)));
+  } else {
+    await db.insert(dailyLogs).values({
+      userId,
+      date,
+      phoneMinsManual: dailyLogPatch?.phoneMinsManual ?? null,
+      energyScore: dailyLogPatch?.energyScore ?? null,
+      reflectionWin: dailyLogPatch?.reflectionWin ?? '',
+      reflectionBlocker: dailyLogPatch?.reflectionBlocker ?? '',
+      reflectionNext: dailyLogPatch?.reflectionNext ?? '',
+      shutdownDone: true,
+    });
+  }
+
+  // 3. Set Tomorrow's Top 3 (up to 3 total across selected existing IDs + newly typed titles)
+  const totalRequested = tomorrowTop3Ids.length + tomorrowNewTop3Titles.length;
+  if (totalRequested > 0) {
+    // Unpin existing tomorrow Top 3 first so selection is authoritative
+    await db
+      .update(tasks)
+      .set({ isTop3: false, updatedAt: now })
+      .where(
+        and(
+          eq(tasks.userId, userId),
+          eq(tasks.scheduledDate, tomorrowDate),
+          eq(tasks.isTop3, true),
+        ),
+      );
+
+    const cappedIds = tomorrowTop3Ids.slice(0, 3);
+    if (cappedIds.length > 0) {
+      await db
+        .update(tasks)
+        .set({
+          scheduledDate: tomorrowDate,
+          isTop3: true,
+          status: 'todo',
+          updatedAt: now,
+        })
+        .where(and(eq(tasks.userId, userId), inArray(tasks.id, cappedIds)));
+    }
+
+    const remainingSlots = Math.max(0, 3 - cappedIds.length);
+    const titlesToCreate = tomorrowNewTop3Titles.slice(0, remainingSlots);
+    for (let i = 0; i < titlesToCreate.length; i++) {
+      await db.insert(tasks).values({
+        userId,
+        title: titlesToCreate[i]!,
+        listName: 'Inbox',
+        scheduledDate: tomorrowDate,
+        isTop3: true,
+        position: 500 + i * 100,
+      });
+    }
+  }
+
+  return c.json({
+    ok: true,
+    date,
+    tomorrowDate,
+    shutdownDone: true,
+  });
+});

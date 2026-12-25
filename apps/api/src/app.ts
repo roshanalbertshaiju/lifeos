@@ -1,0 +1,46 @@
+import { Hono } from 'hono';
+import { cors } from 'hono/cors';
+import { ensureDbReady } from './db/client.js';
+import { authMiddleware, type AuthVariables } from './middleware/auth.js';
+import { healthRoutes } from './routes/health.js';
+import { settingsRoutes } from './routes/settings.js';
+import { todayRoutes } from './routes/today.js';
+import { habitRoutes } from './routes/habits.js';
+import { taskRoutes } from './routes/tasks.js';
+import { shutdownRoutes } from './routes/shutdown.js';
+import { vaultRoutes } from './routes/vault.js';
+import { focusRoutes } from './routes/focus.js';
+
+export const app = new Hono<{ Variables: AuthVariables }>().basePath('/api');
+
+app.use(
+  '*',
+  cors({
+    origin: (origin) => origin || '*',
+    allowHeaders: ['Content-Type', 'Authorization'],
+    allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  }),
+);
+
+// Ensure local PGlite migrations are ready before handling requests
+app.use('*', async (_c, next) => {
+  await ensureDbReady();
+  return next();
+});
+
+app.route('/', healthRoutes);
+
+// All authenticated Daily OS endpoints
+app.use('*', authMiddleware);
+app.route('/', settingsRoutes);
+app.route('/', todayRoutes);
+app.route('/', habitRoutes);
+app.route('/', taskRoutes);
+app.route('/', shutdownRoutes);
+app.route('/', vaultRoutes);
+app.route('/', focusRoutes);
+
+app.onError((err, c) => {
+  console.error('[api] Unhandled error:', err);
+  return c.json({ error: 'Internal server error' }, 500);
+});

@@ -1,0 +1,25 @@
+{
+  "name": "daily-os",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -n api,web -c cyan,magenta \"pnpm --filter @daily-os/api dev\" \"pnpm --filter @daily-os/web dev\"",
+    "dev:api": "pnpm --filter @daily-os/api dev",
+    "dev:web": "pnpm --filter @daily-os/web dev",
+    "build": "pnpm --filter @daily-os/shared build && pnpm --filter @daily-os/api build && pnpm --filter @daily-os/web build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "pnpm --filter @daily-os/api db:migrate",
+    "db:seed": "pnpm --filter @daily-os/api db:seed",
+    "db:seed:demo": "pnpm --filter @daily-os/api db:seed:demo"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "drizzle-kit": "^0.30.5",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "vitest": "^3.0.8"
+  }
+}

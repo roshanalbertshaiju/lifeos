@@ -1,0 +1,369 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Check, Plus } from 'lucide-react';
+import { api, type TodayPayloadDto } from '@/lib/api';
+
+interface ShutdownModalProps {
+  open: boolean;
+  onClose: () => void;
+  todayData: TodayPayloadDto | undefined;
+}
+
+type TriageAction = 'tomorrow' | 'backlog' | 'drop' | 'keep';
+
+export function ShutdownModal({ open, onClose, todayData }: ShutdownModalProps) {
+  const queryClient = useQueryClient();
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [triageMap, setTriageMap] = useState<Record<string, TriageAction>>({});
+  const [phoneMins, setPhoneMins] = useState('');
+  const [energy, setEnergy] = useState<number | null>(null);
+  const [selectedTop3Ids, setSelectedTop3Ids] = useState<string[]>([]);
+  const [newTop3Titles, setNewTop3Titles] = useState<string[]>([]);
+  const [newTitleInput, setNewTitleInput] = useState('');
+
+  const unfinishedTasks = useMemo(() => {
+    if (!todayData) return [];
+    return [...todayData.top3, ...todayData.todayTasks].filter((t) => t.status === 'todo');
+  }, [todayData]);
+
+  useEffect(() => {
+    if (!open || !todayData) return;
+    setStep(1);
+    const defaults: Record<string, TriageAction> = {};
+    for (const t of unfinishedTasks) {
+      defaults[t.id] = 'tomorrow';
+    }
+    setTriageMap(defaults);
+    setPhoneMins(
+      todayData.dailyLog.phoneMinsManual != null ? String(todayData.dailyLog.phoneMinsManual) : '',
+    );
+    setEnergy(todayData.dailyLog.energyScore);
+    setSelectedTop3Ids(todayData.tomorrowTop3.map((t) => t.id));
+    setNewTop3Titles([]);
+    setNewTitleInput('');
+  }, [open, todayData, unfinishedTasks]);
+
+  const habitMutation = useMutation({
+    mutationFn: ({ habitId, completed }: { habitId: string; completed: boolean }) =>
+      api.logHabit(habitId, { date: todayData!.date, completed }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['today'] }),
+  });
+
+  const commitMutation = useMutation({
+    mutationFn: api.commitShutdown,
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['today'] });
+      onClose();
+    },
+  });
+
+  if (!open || !todayData) return null;
+
+  const remainingHabits = todayData.habits.filter(
+    (h) => h.isScheduledToday && !h.log?.completed,
+  );
+
+  // Candidates for Tomorrow's Top 3 = tasks triaged to tomorrow + existing tomorrowTop3 + backlog
+  const tomorrowCandidates = [
+    ...unfinishedTasks.filter((t) => triageMap[t.id] === 'tomorrow'),
+    ...todayData.tomorrowTop3,
+    ...todayData.backlogCandidates,
+  ].filter((item, idx, arr) => arr.findIndex((x) => x.id === item.id) === idx);
+
+  const totalPicked = selectedTop3Ids.length + newTop3Titles.length;
+
+  const togglePick = (id: string) => {
+    setSelectedTop3Ids((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      if (prev.length + newTop3Titles.length >= 3) return prev;
+      return [...prev, id];
+    });
+  };
+
+  const addNewTop3Title = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newTitleInput.trim();
+    if (!clean || totalPicked >= 3) return;
+    setNewTop3Titles((prev) => [...prev, clean]);
+    setNewTitleInput('');
+  };
+
+  const handleFinish = () => {
+    const parsedPhone = phoneMins.trim() ? Number.parseInt(phoneMins.trim(), 10) : null;
+    commitMutation.mutate({
+      date: todayData.date,
+      tomorrowDate: todayData.tomorrowDate,
+      triage: unfinishedTasks.map((t) => ({
+        taskId: t.id,
+        action: triageMap[t.id] ?? 'tomorrow',
+      })),
+      dailyLogPatch: {
+        phoneMinsManual: parsedPhone != null && !Number.isNaN(parsedPhone) ? parsedPhone : undefined,
+        energyScore: energy ?? undefined,
+      },
+      tomorrowTop3Ids: selectedTop3Ids,
+      tomorrowNewTop3Titles: newTop3Titles,
+    });
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      style={{ background: 'rgba(0,0,0,0.78)', backdropFilter: 'blur(10px)' }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="obsidian-tile live-shine-edge w-full max-w-lg p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="os-mono text-xs uppercase tracking-wider" style={{ color: 'var(--os-shine-bright)' }}>
+              Step {step} of 3 · 60-Second Shutdown
+            </p>
+            <h2 className="os-display text-lg mt-0.5">
+              {step === 1
+                ? 'Task Triage (Smart Rollover)'
+                : step === 2
+                  ? 'Daily Log Check'
+                  : "Set Tomorrow's Top 3"}
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="os-snap px-2 py-1 text-xs well cursor-pointer os-mono"
+            style={{ color: 'var(--os-ink-muted)' }}
+          >
+            Esc
+          </button>
+        </div>
+
+        {/* CARD 1: TASK TRIAGE */}
+        {step === 1 && (
+          <div className="space-y-2.5 max-h-[52vh] overflow-y-auto pr-1 text-xs">
+            {unfinishedTasks.length === 0 ? (
+              <div className="p-4 well text-center" style={{ color: 'var(--os-ink-muted)' }}>
+                Clean sweep — zero unfinished tasks today.
+              </div>
+            ) : (
+              unfinishedTasks.map((t) => {
+                const selected = triageMap[t.id] ?? 'tomorrow';
+                return (
+                  <div key={t.id} className="p-3 well space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium">{t.title}</span>
+                      {t.rolloverCount > 0 && (
+                        <span
+                          className="os-mono px-1.5 py-0.5 rounded shrink-0"
+                          style={{
+                            border: '1px solid var(--os-shine-rim)',
+                            color: 'var(--os-shine-bright)',
+                            background: 'var(--os-shine-soft)',
+                          }}
+                        >
+                          ×{t.rolloverCount}
+                        </span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          ['tomorrow', '→ Tomorrow'],
+                          ['backlog', 'Backlog'],
+                          ['drop', 'Drop'],
+                        ] as const
+                      ).map(([action, label]) => (
+                        <button
+                          key={action}
+                          type="button"
+                          onClick={() => setTriageMap((m) => ({ ...m, [t.id]: action }))}
+                          className={`os-snap py-1.5 rounded-lg cursor-pointer ${
+                            selected === action ? 'chrome-btn font-semibold' : 'well'
+                          }`}
+                          style={selected === action ? undefined : { color: 'var(--os-ink-muted)' }}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
+
+        {/* CARD 2: DAILY LOG CHECK */}
+        {step === 2 && (
+          <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="p-3 well space-y-1.5">
+                <label className="block" style={{ color: 'var(--os-ink-muted)' }}>
+                  Phone Screen Time (mins)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={1440}
+                  value={phoneMins}
+                  onChange={(e) => setPhoneMins(e.target.value)}
+                  placeholder="e.g., 45"
+                  className="w-full os-mono text-base font-semibold bg-transparent focus:outline-none"
+                />
+              </div>
+
+              <div className="p-3 well space-y-1.5">
+                <span className="block" style={{ color: 'var(--os-ink-muted)' }}>
+                  Energy Score (1–5)
+                </span>
+                <div className="flex items-center gap-1.5 pt-0.5">
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => setEnergy(n)}
+                      className={`os-snap w-6 h-6 rounded os-mono cursor-pointer ${
+                        energy === n ? 'chrome-btn font-semibold' : 'well'
+                      }`}
+                    >
+                      {n}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="os-mono uppercase tracking-wider" style={{ color: 'var(--os-ink-dim)' }}>
+                Remaining Habits ({remainingHabits.length})
+              </div>
+              {remainingHabits.length === 0 ? (
+                <div className="p-3 well" style={{ color: 'var(--os-ink-muted)' }}>
+                  All scheduled habits logged for today.
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-1.5">
+                  {remainingHabits.map((h) => (
+                    <button
+                      key={h.id}
+                      type="button"
+                      onClick={() => habitMutation.mutate({ habitId: h.id, completed: true })}
+                      className="os-snap p-2.5 well text-left flex items-center justify-between cursor-pointer"
+                    >
+                      <span className="truncate">{h.name}</span>
+                      <span className="os-mono" style={{ color: 'var(--os-shine-bright)' }}>
+                        + Log
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* CARD 3: TOMORROW'S TOP 3 */}
+        {step === 3 && (
+          <div className="space-y-3 text-xs">
+            <div className="flex items-center justify-between">
+              <span style={{ color: 'var(--os-ink-muted)' }}>
+                Select or type up to 3 non-negotiables for {todayData.tomorrowDate}
+              </span>
+              <span className="os-mono font-semibold">{totalPicked}/3</span>
+            </div>
+
+            <form onSubmit={addNewTop3Title} className="flex items-center gap-2 px-2.5 py-2 well">
+              <Plus className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--os-ink-dim)' }} />
+              <input
+                value={newTitleInput}
+                onChange={(e) => setNewTitleInput(e.target.value)}
+                disabled={totalPicked >= 3}
+                placeholder={
+                  totalPicked >= 3 ? 'Top 3 full — unselect one to add more' : 'Type a new Top 3 priority & press Enter...'
+                }
+                className="w-full bg-transparent focus:outline-none"
+              />
+            </form>
+
+            {newTop3Titles.length > 0 && (
+              <div className="space-y-1.5">
+                {newTop3Titles.map((title, idx) => (
+                  <button
+                    key={`${title}-${idx}`}
+                    type="button"
+                    onClick={() => setNewTop3Titles((prev) => prev.filter((_, i) => i !== idx))}
+                    className="os-snap w-full flex items-center justify-between px-3 py-2 rounded-lg text-left cursor-pointer"
+                    style={{ background: 'var(--os-done-bg)', border: '1px solid var(--os-shine-rim)' }}
+                  >
+                    <span className="font-medium">{title}</span>
+                    <span className="os-mono" style={{ color: 'var(--os-ink-muted)' }}>
+                      new ×
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+              {tomorrowCandidates.map((t) => {
+                const picked = selectedTop3Ids.includes(t.id);
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => togglePick(t.id)}
+                    className="os-snap w-full flex items-center justify-between px-3 py-2 rounded-lg text-left cursor-pointer"
+                    style={{
+                      background: picked ? 'var(--os-done-bg)' : 'var(--os-inset-bg)',
+                      border: `1px solid ${picked ? 'var(--os-shine-rim)' : 'var(--os-border)'}`,
+                    }}
+                  >
+                    <span className="truncate">{t.title}</span>
+                    <span className="w-4 h-4 rounded flex items-center justify-center shrink-0">
+                      {picked && <Check className="w-3.5 h-3.5" style={{ color: 'var(--os-shine-bright)' }} />}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Footer Step Controls */}
+        <div
+          className="flex items-center justify-between pt-3 text-xs"
+          style={{ borderTop: '1px solid var(--os-border)' }}
+        >
+          <button
+            type="button"
+            disabled={step === 1}
+            onClick={() => setStep((s) => (s > 1 ? ((s - 1) as 1 | 2 | 3) : s))}
+            className="os-snap px-3 py-1.5 well cursor-pointer disabled:opacity-35"
+            style={{ color: 'var(--os-ink-muted)' }}
+          >
+            ← Back
+          </button>
+
+          {step < 3 ? (
+            <button
+              type="button"
+              onClick={() => setStep((s) => ((s + 1) as 1 | 2 | 3))}
+              className="os-snap chrome-btn px-4 py-1.5 rounded-lg font-semibold cursor-pointer"
+            >
+              Next Card →
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={commitMutation.isPending}
+              onClick={handleFinish}
+              className="os-snap chrome-btn px-4 py-1.5 rounded-lg font-semibold cursor-pointer"
+            >
+              {commitMutation.isPending ? 'Saving...' : 'Complete Shutdown ✓'}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
