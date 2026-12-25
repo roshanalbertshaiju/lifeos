@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import './env.js';
 import { serve } from '@hono/node-server';
 import { app } from './app.js';
 import { ensureDbReady, getDriverMode } from './db/client.js';

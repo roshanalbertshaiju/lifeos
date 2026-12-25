@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import '../env.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,7 +18,8 @@ async function runMigrations() {
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl) throw new Error('DATABASE_URL is required for Postgres migration');
 
-  const sql = postgres(databaseUrl, { max: 1, prepare: false });
+  const isLocal = databaseUrl.includes('localhost') || databaseUrl.includes('127.0.0.1');
+  const sql = postgres(databaseUrl, { max: 1, prepare: false, ssl: isLocal ? false : 'require' });
   try {
     const drizzleDir = path.join(repoRoot, 'drizzle');
     const sqlFiles = fs

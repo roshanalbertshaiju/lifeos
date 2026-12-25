@@ -28,7 +28,12 @@ export function getDb(): AppDb {
   if (databaseUrl) {
     driverMode = 'postgres';
     // Supabase Supavisor Transaction Pooler (port 6543) requires prepare: false
-    const client = postgres(databaseUrl, { prepare: false, max: 5 });
+    const isLocal = databaseUrl.includes('localhost') || databaseUrl.includes('127.0.0.1');
+    const client = postgres(databaseUrl, {
+      prepare: false,
+      max: 5,
+      ssl: isLocal ? false : 'require',
+    });
     dbInstance = drizzlePostgres(client, { schema });
     return dbInstance;
   }
