@@ -142,43 +142,50 @@ export function CommandPalette({
   return (
     <div
       className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4"
-      style={{ background: 'rgba(0,0,0,0.74)', backdropFilter: 'blur(10px)' }}
+      style={{ background: 'rgba(4, 4, 6, 0.82)', backdropFilter: 'blur(12px)' }}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="obsidian-tile live-shine-edge w-full max-w-xl p-4 space-y-3">
-        <form onSubmit={handleSubmit} className="flex items-center gap-2.5 pb-3" style={{ borderBottom: '1px solid var(--os-border)' }}>
+      <div className="obsidian-tile obsidian-tile-raised w-full max-w-xl p-5 space-y-3.5">
+        <form
+          onSubmit={handleSubmit}
+          className="flex items-center gap-3 pb-3.5"
+          style={{ borderBottom: '1px solid var(--os-border-subtle)' }}
+        >
           <Search className="w-4 h-4 shrink-0" style={{ color: 'var(--os-ink-muted)' }} />
           <input
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Jump, or type /task, /note, /focus (supports #work @tomorrow !top3)..."
-            className="w-full bg-transparent text-sm focus:outline-none"
+            placeholder="Jump, or type /task, /note, /focus (#work @tomorrow !top3)..."
+            className="w-full bg-transparent text-sm focus:outline-none placeholder:text-[var(--os-ink-dim)]"
             style={{ color: 'var(--os-ink)' }}
           />
-          <span className="os-mono text-xs px-1.5 py-0.5 well" style={{ color: 'var(--os-ink-muted)' }}>
+          <span className="os-mono text-[11px] px-2 py-0.5 well" style={{ color: 'var(--os-ink-muted)' }}>
             Esc
           </span>
         </form>
 
         {statusMsg && (
-          <div className="text-xs px-3 py-2 well" style={{ borderColor: 'var(--os-shine-rim)', color: 'var(--os-shine-bright)' }}>
+          <div
+            className="text-xs px-3 py-2 well"
+            style={{ borderColor: 'var(--os-border-strong)', color: 'var(--os-ink)' }}
+          >
             {statusMsg}
           </div>
         )}
 
         {/* Quick Slash Shortcuts */}
         {!trimmed && (
-          <div className="grid grid-cols-3 gap-1.5 text-xs">
+          <div className="grid grid-cols-3 gap-2 text-xs">
             <button
               type="button"
               onClick={() => setQuery('/task ')}
-              className="os-snap p-2.5 well text-left cursor-pointer space-y-1"
+              className="os-snap p-3 shadow-item text-left cursor-pointer space-y-1"
             >
-              <div className="flex items-center gap-1.5 font-medium">
-                <CheckSquare className="w-3.5 h-3.5" style={{ color: 'var(--os-shine-bright)' }} />
+              <div className="flex items-center gap-1.5 font-medium" style={{ color: 'var(--os-ink)' }}>
+                <CheckSquare className="w-3.5 h-3.5" />
                 <span className="os-mono">/task</span>
               </div>
               <div style={{ color: 'var(--os-ink-muted)' }}>Capture task fast</div>
@@ -186,10 +193,10 @@ export function CommandPalette({
             <button
               type="button"
               onClick={() => setQuery('/note ')}
-              className="os-snap p-2.5 well text-left cursor-pointer space-y-1"
+              className="os-snap p-3 shadow-item text-left cursor-pointer space-y-1"
             >
-              <div className="flex items-center gap-1.5 font-medium">
-                <FileText className="w-3.5 h-3.5" style={{ color: 'var(--os-shine-bright)' }} />
+              <div className="flex items-center gap-1.5 font-medium" style={{ color: 'var(--os-ink)' }}>
+                <FileText className="w-3.5 h-3.5" />
                 <span className="os-mono">/note</span>
               </div>
               <div style={{ color: 'var(--os-ink-muted)' }}>Save to Idea Vault</div>
@@ -197,10 +204,10 @@ export function CommandPalette({
             <button
               type="button"
               onClick={() => setQuery('/focus ')}
-              className="os-snap p-2.5 well text-left cursor-pointer space-y-1"
+              className="os-snap p-3 shadow-item text-left cursor-pointer space-y-1"
             >
-              <div className="flex items-center gap-1.5 font-medium">
-                <Play className="w-3.5 h-3.5" style={{ color: 'var(--os-shine-bright)' }} />
+              <div className="flex items-center gap-1.5 font-medium" style={{ color: 'var(--os-ink)' }}>
+                <Play className="w-3.5 h-3.5" />
                 <span className="os-mono">/focus</span>
               </div>
               <div style={{ color: 'var(--os-ink-muted)' }}>Start focus timer</div>
@@ -210,7 +217,7 @@ export function CommandPalette({
 
         {/* Live Action Preview when typing */}
         {trimmed && (
-          <div className="space-y-1.5 text-xs">
+          <div className="space-y-2 text-xs">
             <button
               type="button"
               disabled={busy}
@@ -219,28 +226,29 @@ export function CommandPalette({
                 else if (slashMode === 'focus') runFocusLaunch(trimmed);
                 else void runTaskCapture(trimmed);
               }}
-              className="os-snap w-full flex items-center justify-between px-3 py-2.5 rounded-lg cursor-pointer chrome-btn font-semibold"
+              className="os-snap w-full flex items-center justify-between px-3.5 py-2.5 rounded-[10px] cursor-pointer chrome-btn font-semibold"
             >
-              <span className="truncate">
+              <span className="truncate text-[13px]">
                 {slashMode === 'note'
                   ? `Save Vault Note: "${trimmed.replace(/^\/note\s*/i, '') || '...'}"`
                   : slashMode === 'focus'
                     ? `Start Focus Timer: "${trimmed.replace(/^\/focus\s*/i, '') || 'Deep Work'}"`
                     : `Add Task: "${trimmed.replace(/^\/task\s*/i, '')}"`}
               </span>
-              <span className="os-mono text-xs opacity-75 shrink-0 ml-2">Enter ↵</span>
+              <span className="os-mono text-[11px] opacity-70 shrink-0 ml-2">Enter ↵</span>
             </button>
 
             {!slashMode && (
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => void runTaskCapture(trimmed, true)}
-                  className="os-snap px-3 py-2 well text-left cursor-pointer flex items-center justify-between"
+                  className="os-snap px-3 py-2.5 shadow-item text-left cursor-pointer flex items-center justify-between"
+                  style={{ color: 'var(--os-ink-secondary)' }}
                 >
                   <span className="flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--os-shine-bright)' }} />
+                    <Sparkles className="w-3.5 h-3.5" />
                     Pin as Daily Top 3
                   </span>
                   <ArrowRight className="w-3.5 h-3.5" style={{ color: 'var(--os-ink-dim)' }} />
@@ -249,7 +257,8 @@ export function CommandPalette({
                   type="button"
                   disabled={busy}
                   onClick={() => void runNoteCapture(trimmed)}
-                  className="os-snap px-3 py-2 well text-left cursor-pointer flex items-center justify-between"
+                  className="os-snap px-3 py-2.5 shadow-item text-left cursor-pointer flex items-center justify-between"
+                  style={{ color: 'var(--os-ink-secondary)' }}
                 >
                   <span className="flex items-center gap-1.5">
                     <FileText className="w-3.5 h-3.5" style={{ color: 'var(--os-ink-muted)' }} />
@@ -264,15 +273,16 @@ export function CommandPalette({
 
         {/* Navigation Commands */}
         {filteredNav.length > 0 && (
-          <div className="space-y-1 max-h-56 overflow-y-auto pt-1">
+          <div className="space-y-1 max-h-60 overflow-y-auto pt-1">
             {filteredNav.map((action) => (
               <button
                 key={action.label}
                 type="button"
                 onClick={action.run}
-                className="os-snap w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs text-left cursor-pointer hover:bg-white/5"
+                className="os-snap w-full flex items-center justify-between px-3 py-2.5 rounded-[9px] text-[13px] text-left cursor-pointer hover:bg-white/[0.04]"
+                style={{ color: 'var(--os-ink-secondary)' }}
               >
-                <span className="flex items-center gap-2">
+                <span className="flex items-center gap-2.5">
                   {action.hint === 'Theme' ? (
                     theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />
                   ) : (
@@ -280,7 +290,7 @@ export function CommandPalette({
                   )}
                   <span>{action.label}</span>
                 </span>
-                <span className="os-mono" style={{ color: 'var(--os-ink-dim)' }}>
+                <span className="os-mono text-[11px]" style={{ color: 'var(--os-ink-dim)' }}>
                   {action.hint}
                 </span>
               </button>

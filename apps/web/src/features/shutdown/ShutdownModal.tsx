@@ -109,56 +109,68 @@ export function ShutdownModal({ open, onClose, todayData }: ShutdownModalProps) 
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ background: 'rgba(0,0,0,0.78)', backdropFilter: 'blur(10px)' }}
+      style={{ background: 'rgba(4, 4, 6, 0.84)', backdropFilter: 'blur(12px)' }}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="obsidian-tile live-shine-edge w-full max-w-lg p-5 space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="os-mono text-xs uppercase tracking-wider" style={{ color: 'var(--os-shine-bright)' }}>
-              Step {step} of 3 · 60-Second Shutdown
-            </p>
-            <h2 className="os-display text-lg mt-0.5">
-              {step === 1
-                ? 'Task Triage (Smart Rollover)'
-                : step === 2
-                  ? 'Daily Log Check'
-                  : "Set Tomorrow's Top 3"}
-            </h2>
+      <div className="obsidian-tile obsidian-tile-raised w-full max-w-lg p-6 space-y-5">
+        <div className="space-y-3">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <p className="os-mono text-[11px] uppercase tracking-[0.09em]" style={{ color: 'var(--os-ink-muted)' }}>
+                Step {step} of 3 · 60-Second Shutdown
+              </p>
+              <h2 className="os-display text-lg mt-0.5" style={{ color: 'var(--os-ink)' }}>
+                {step === 1
+                  ? 'Task Triage (Smart Rollover)'
+                  : step === 2
+                    ? 'Daily Log Check'
+                    : "Set Tomorrow's Top 3"}
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="os-snap px-2.5 py-1 text-[11px] well well-interactive cursor-pointer os-mono"
+              style={{ color: 'var(--os-ink-muted)' }}
+            >
+              Esc
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="os-snap px-2 py-1 text-xs well cursor-pointer os-mono"
-            style={{ color: 'var(--os-ink-muted)' }}
-          >
-            Esc
-          </button>
+
+          {/* 3-Segment Step Progress Track */}
+          <div className="grid grid-cols-3 gap-1.5">
+            {[1, 2, 3].map((s) => (
+              <div key={s} className="h-1 progress-track">
+                <div className="h-full progress-fill" style={{ width: step >= s ? '100%' : '0%' }} />
+              </div>
+            ))}
+          </div>
         </div>
 
         {/* CARD 1: TASK TRIAGE */}
         {step === 1 && (
           <div className="space-y-2.5 max-h-[52vh] overflow-y-auto pr-1 text-xs">
             {unfinishedTasks.length === 0 ? (
-              <div className="p-4 well text-center" style={{ color: 'var(--os-ink-muted)' }}>
+              <div className="p-5 well text-center" style={{ color: 'var(--os-ink-muted)' }}>
                 Clean sweep — zero unfinished tasks today.
               </div>
             ) : (
               unfinishedTasks.map((t) => {
                 const selected = triageMap[t.id] ?? 'tomorrow';
                 return (
-                  <div key={t.id} className="p-3 well space-y-2.5">
+                  <div key={t.id} className="p-3.5 shadow-item space-y-3">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium">{t.title}</span>
+                      <span className="text-[13.5px] font-medium" style={{ color: 'var(--os-ink)' }}>
+                        {t.title}
+                      </span>
                       {t.rolloverCount > 0 && (
                         <span
-                          className="os-mono px-1.5 py-0.5 rounded shrink-0"
+                          className="os-mono text-[11px] px-2 py-0.5 rounded-full well shrink-0"
                           style={{
-                            border: '1px solid var(--os-shine-rim)',
-                            color: 'var(--os-shine-bright)',
-                            background: 'var(--os-shine-soft)',
+                            borderColor: 'var(--os-border-strong)',
+                            color: 'var(--os-ink-secondary)',
                           }}
                         >
                           ×{t.rolloverCount}
@@ -172,19 +184,26 @@ export function ShutdownModal({ open, onClose, todayData }: ShutdownModalProps) 
                           ['backlog', 'Backlog'],
                           ['drop', 'Drop'],
                         ] as const
-                      ).map(([action, label]) => (
-                        <button
-                          key={action}
-                          type="button"
-                          onClick={() => setTriageMap((m) => ({ ...m, [t.id]: action }))}
-                          className={`os-snap py-1.5 rounded-lg cursor-pointer ${
-                            selected === action ? 'chrome-btn font-semibold' : 'well'
-                          }`}
-                          style={selected === action ? undefined : { color: 'var(--os-ink-muted)' }}
-                        >
-                          {label}
-                        </button>
-                      ))}
+                      ).map(([action, label]) => {
+                        const active = selected === action;
+                        return (
+                          <button
+                            key={action}
+                            type="button"
+                            onClick={() => setTriageMap((m) => ({ ...m, [t.id]: action }))}
+                            className={`os-snap py-1.5 rounded-[8px] cursor-pointer ${
+                              active ? 'shadow-item font-medium' : 'well well-interactive'
+                            }`}
+                            style={{
+                              background: active ? 'var(--os-inset-active)' : undefined,
+                              color: active ? 'var(--os-ink)' : 'var(--os-ink-muted)',
+                              borderColor: active ? 'var(--os-border-strong)' : undefined,
+                            }}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 );
@@ -195,11 +214,11 @@ export function ShutdownModal({ open, onClose, todayData }: ShutdownModalProps) 
 
         {/* CARD 2: DAILY LOG CHECK */}
         {step === 2 && (
-          <div className="space-y-3 text-xs">
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="p-3 well space-y-1.5">
-                <label className="block" style={{ color: 'var(--os-ink-muted)' }}>
-                  Phone Screen Time (mins)
+          <div className="space-y-4 text-xs">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="p-3.5 well well-interactive space-y-1.5">
+                <label className="block os-mono text-[10px] uppercase tracking-[0.08em]" style={{ color: 'var(--os-ink-muted)' }}>
+                  Phone Screen Time (min)
                 </label>
                 <input
                   type="number"
@@ -207,51 +226,60 @@ export function ShutdownModal({ open, onClose, todayData }: ShutdownModalProps) 
                   max={1440}
                   value={phoneMins}
                   onChange={(e) => setPhoneMins(e.target.value)}
-                  placeholder="e.g., 45"
-                  className="w-full os-mono text-base font-semibold bg-transparent focus:outline-none"
+                  placeholder="45"
+                  className="w-full os-mono text-lg font-semibold bg-transparent focus:outline-none"
+                  style={{ color: 'var(--os-ink)' }}
                 />
               </div>
 
-              <div className="p-3 well space-y-1.5">
-                <span className="block" style={{ color: 'var(--os-ink-muted)' }}>
+              <div className="p-3.5 well space-y-2">
+                <span className="block os-mono text-[10px] uppercase tracking-[0.08em]" style={{ color: 'var(--os-ink-muted)' }}>
                   Energy Score (1–5)
                 </span>
-                <div className="flex items-center gap-1.5 pt-0.5">
-                  {[1, 2, 3, 4, 5].map((n) => (
-                    <button
-                      key={n}
-                      type="button"
-                      onClick={() => setEnergy(n)}
-                      className={`os-snap w-6 h-6 rounded os-mono cursor-pointer ${
-                        energy === n ? 'chrome-btn font-semibold' : 'well'
-                      }`}
-                    >
-                      {n}
-                    </button>
-                  ))}
+                <div className="flex items-center gap-1.5">
+                  {[1, 2, 3, 4, 5].map((n) => {
+                    const active = (energy ?? 0) >= n;
+                    return (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setEnergy(n)}
+                        className="os-snap flex-1 h-7 rounded-[6px] os-mono cursor-pointer font-medium"
+                        style={{
+                          background: active ? 'var(--os-inset-active)' : 'var(--os-well-bg)',
+                          color: active ? 'var(--os-ink)' : 'var(--os-ink-dim)',
+                          border: `1px solid ${energy === n ? 'var(--os-border-strong)' : 'var(--os-border)'}`,
+                        }}
+                      >
+                        {n}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <div className="os-mono uppercase tracking-wider" style={{ color: 'var(--os-ink-dim)' }}>
+            <div className="space-y-2">
+              <div className="os-mono text-[11px] uppercase tracking-[0.09em]" style={{ color: 'var(--os-ink-dim)' }}>
                 Remaining Habits ({remainingHabits.length})
               </div>
               {remainingHabits.length === 0 ? (
-                <div className="p-3 well" style={{ color: 'var(--os-ink-muted)' }}>
+                <div className="p-3.5 well" style={{ color: 'var(--os-ink-muted)' }}>
                   All scheduled habits logged for today.
                 </div>
               ) : (
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="grid grid-cols-2 gap-2">
                   {remainingHabits.map((h) => (
                     <button
                       key={h.id}
                       type="button"
                       onClick={() => habitMutation.mutate({ habitId: h.id, completed: true })}
-                      className="os-snap p-2.5 well text-left flex items-center justify-between cursor-pointer"
+                      className="os-snap p-3 shadow-item text-left flex items-center justify-between gap-2 cursor-pointer"
                     >
-                      <span className="truncate">{h.name}</span>
-                      <span className="os-mono" style={{ color: 'var(--os-shine-bright)' }}>
+                      <span className="truncate text-[13px]" style={{ color: 'var(--os-ink)' }}>
+                        {h.name}
+                      </span>
+                      <span className="os-mono text-[11px] shrink-0" style={{ color: 'var(--os-ink-secondary)' }}>
                         + Log
                       </span>
                     </button>
@@ -269,11 +297,13 @@ export function ShutdownModal({ open, onClose, todayData }: ShutdownModalProps) 
               <span style={{ color: 'var(--os-ink-muted)' }}>
                 Select or type up to 3 non-negotiables for {todayData.tomorrowDate}
               </span>
-              <span className="os-mono font-semibold">{totalPicked}/3</span>
+              <span className="os-mono font-semibold" style={{ color: 'var(--os-ink)' }}>
+                {totalPicked}/3
+              </span>
             </div>
 
-            <form onSubmit={addNewTop3Title} className="flex items-center gap-2 px-2.5 py-2 well">
-              <Plus className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--os-ink-dim)' }} />
+            <form onSubmit={addNewTop3Title} className="flex items-center gap-2.5 px-3 py-2.5 well well-interactive">
+              <Plus className="w-4 h-4 shrink-0" style={{ color: 'var(--os-ink-dim)' }} />
               <input
                 value={newTitleInput}
                 onChange={(e) => setNewTitleInput(e.target.value)}
@@ -281,7 +311,8 @@ export function ShutdownModal({ open, onClose, todayData }: ShutdownModalProps) 
                 placeholder={
                   totalPicked >= 3 ? 'Top 3 full — unselect one to add more' : 'Type a new Top 3 priority & press Enter...'
                 }
-                className="w-full bg-transparent focus:outline-none"
+                className="w-full bg-transparent text-[13px] focus:outline-none placeholder:text-[var(--os-ink-dim)]"
+                style={{ color: 'var(--os-ink)' }}
               />
             </form>
 
@@ -292,11 +323,13 @@ export function ShutdownModal({ open, onClose, todayData }: ShutdownModalProps) 
                     key={`${title}-${idx}`}
                     type="button"
                     onClick={() => setNewTop3Titles((prev) => prev.filter((_, i) => i !== idx))}
-                    className="os-snap w-full flex items-center justify-between px-3 py-2 rounded-lg text-left cursor-pointer"
-                    style={{ background: 'var(--os-done-bg)', border: '1px solid var(--os-shine-rim)' }}
+                    className="os-snap w-full flex items-center justify-between px-3.5 py-2.5 shadow-item text-left cursor-pointer"
+                    style={{ borderColor: 'var(--os-border-strong)' }}
                   >
-                    <span className="font-medium">{title}</span>
-                    <span className="os-mono" style={{ color: 'var(--os-ink-muted)' }}>
+                    <span className="text-[13px] font-medium" style={{ color: 'var(--os-ink)' }}>
+                      {title}
+                    </span>
+                    <span className="os-mono text-[11px]" style={{ color: 'var(--os-ink-muted)' }}>
                       new ×
                     </span>
                   </button>
@@ -304,7 +337,7 @@ export function ShutdownModal({ open, onClose, todayData }: ShutdownModalProps) 
               </div>
             )}
 
-            <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+            <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
               {tomorrowCandidates.map((t) => {
                 const picked = selectedTop3Ids.includes(t.id);
                 return (
@@ -312,15 +345,22 @@ export function ShutdownModal({ open, onClose, todayData }: ShutdownModalProps) 
                     key={t.id}
                     type="button"
                     onClick={() => togglePick(t.id)}
-                    className="os-snap w-full flex items-center justify-between px-3 py-2 rounded-lg text-left cursor-pointer"
+                    className={`os-snap w-full flex items-center justify-between px-3.5 py-2.5 text-left cursor-pointer ${
+                      picked ? 'shadow-item' : 'well well-interactive'
+                    }`}
                     style={{
-                      background: picked ? 'var(--os-done-bg)' : 'var(--os-inset-bg)',
-                      border: `1px solid ${picked ? 'var(--os-shine-rim)' : 'var(--os-border)'}`,
+                      background: picked ? 'var(--os-inset-active)' : undefined,
+                      borderColor: picked ? 'var(--os-border-strong)' : undefined,
                     }}
                   >
-                    <span className="truncate">{t.title}</span>
+                    <span
+                      className="truncate text-[13px]"
+                      style={{ color: picked ? 'var(--os-ink)' : 'var(--os-ink-secondary)' }}
+                    >
+                      {t.title}
+                    </span>
                     <span className="w-4 h-4 rounded flex items-center justify-center shrink-0">
-                      {picked && <Check className="w-3.5 h-3.5" style={{ color: 'var(--os-shine-bright)' }} />}
+                      {picked && <Check className="w-3.5 h-3.5" style={{ color: 'var(--os-ink)' }} />}
                     </span>
                   </button>
                 );
@@ -331,14 +371,14 @@ export function ShutdownModal({ open, onClose, todayData }: ShutdownModalProps) 
 
         {/* Footer Step Controls */}
         <div
-          className="flex items-center justify-between pt-3 text-xs"
-          style={{ borderTop: '1px solid var(--os-border)' }}
+          className="flex items-center justify-between pt-4 text-xs"
+          style={{ borderTop: '1px solid var(--os-border-subtle)' }}
         >
           <button
             type="button"
             disabled={step === 1}
             onClick={() => setStep((s) => (s > 1 ? ((s - 1) as 1 | 2 | 3) : s))}
-            className="os-snap px-3 py-1.5 well cursor-pointer disabled:opacity-35"
+            className="os-snap px-3.5 py-2 well well-interactive cursor-pointer disabled:opacity-35"
             style={{ color: 'var(--os-ink-muted)' }}
           >
             ← Back
@@ -348,7 +388,7 @@ export function ShutdownModal({ open, onClose, todayData }: ShutdownModalProps) 
             <button
               type="button"
               onClick={() => setStep((s) => ((s + 1) as 1 | 2 | 3))}
-              className="os-snap chrome-btn px-4 py-1.5 rounded-lg font-semibold cursor-pointer"
+              className="os-snap chrome-btn px-4 py-2 rounded-[10px] font-semibold cursor-pointer"
             >
               Next Card →
             </button>
@@ -357,7 +397,7 @@ export function ShutdownModal({ open, onClose, todayData }: ShutdownModalProps) 
               type="button"
               disabled={commitMutation.isPending}
               onClick={handleFinish}
-              className="os-snap chrome-btn px-4 py-1.5 rounded-lg font-semibold cursor-pointer"
+              className="os-snap chrome-btn px-4 py-2 rounded-[10px] font-semibold cursor-pointer"
             >
               {commitMutation.isPending ? 'Saving...' : 'Complete Shutdown ✓'}
             </button>

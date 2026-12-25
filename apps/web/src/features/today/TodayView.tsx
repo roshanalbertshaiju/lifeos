@@ -114,8 +114,20 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
           WebkitBackdropFilter: 'blur(18px)',
           boxShadow: '0 8px 24px -16px rgba(0, 0, 0, 0.85)',
         }}
-        className="sticky top-0 z-20 px-4 sm:px-6 lg:px-7 py-3.5"
+        className="sticky top-0 z-20 px-4 sm:px-6 lg:px-7 py-3.5 relative"
       >
+        {/* Mobile edge-to-edge daily progress hairline */}
+        {totalCoreUnits > 0 && (
+          <div
+            className="sm:hidden absolute bottom-0 left-0 right-0 h-[2px] overflow-hidden"
+            style={{ background: 'var(--os-well-bg)' }}
+          >
+            <div
+              className="h-full progress-fill"
+              style={{ width: `${dailyCompletionPct}%`, borderRadius: 0 }}
+            />
+          </div>
+        )}
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
             {/* Date Stepper */}

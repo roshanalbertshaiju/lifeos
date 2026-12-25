@@ -48,12 +48,18 @@ function LibraryCard({
       : null;
 
   return (
-    <ObsidianTile liveEdge={item.status === 'reading'} className="p-4 flex flex-col justify-between gap-3">
-      <div className="space-y-2.5">
-        <div className="flex items-start justify-between gap-2">
+    <ObsidianTile
+      variant={item.status === 'reading' ? 'raised' : item.status === 'completed' ? 'quiet' : 'default'}
+      className="p-5 flex flex-col justify-between gap-4"
+    >
+      <div className="space-y-3">
+        <div className="flex items-start justify-between gap-2.5">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="os-mono text-xs uppercase px-1.5 py-0.5 rounded well" style={{ color: 'var(--os-ink-muted)' }}>
+              <span
+                className="os-mono text-[10px] uppercase tracking-[0.08em] px-2 py-0.5 rounded-full well"
+                style={{ color: 'var(--os-ink-muted)' }}
+              >
                 {item.type}
               </span>
               {item.url && (
@@ -61,17 +67,19 @@ function LibraryCard({
                   href={item.url}
                   target="_blank"
                   rel="noreferrer"
-                  className="os-snap p-1 rounded well inline-flex items-center gap-1 text-xs"
-                  style={{ color: 'var(--os-shine-bright)', borderColor: 'var(--os-shine-rim)' }}
+                  className="os-snap p-1 rounded-md well well-interactive inline-flex items-center text-xs"
+                  style={{ color: 'var(--os-ink-secondary)' }}
                   title="Open source link"
                 >
                   <ExternalLink className="w-3 h-3" />
                 </a>
               )}
             </div>
-            <h3 className="os-display text-sm mt-1.5 leading-snug">{item.title}</h3>
+            <h3 className="os-display text-[15px] mt-2 leading-snug" style={{ color: 'var(--os-ink)' }}>
+              {item.title}
+            </h3>
             {item.author && (
-              <p className="text-xs truncate" style={{ color: 'var(--os-ink-muted)' }}>
+              <p className="text-xs truncate mt-0.5" style={{ color: 'var(--os-ink-muted)' }}>
                 {item.author}
               </p>
             )}
@@ -80,8 +88,8 @@ function LibraryCard({
           <select
             value={item.status}
             onChange={(e) => onUpdate(item.id, { status: e.target.value as LibraryItemStatus })}
-            className="os-mono text-xs px-2 py-1 well capitalize cursor-pointer shrink-0"
-            style={{ background: 'var(--os-canvas)', color: 'var(--os-ink)' }}
+            className="os-mono text-[11px] px-2.5 py-1 well well-interactive capitalize cursor-pointer shrink-0 focus:outline-none"
+            style={{ background: 'var(--os-well-bg)', color: 'var(--os-ink-secondary)' }}
           >
             <option value="reading">Reading</option>
             <option value="completed">Completed</option>
@@ -90,43 +98,40 @@ function LibraryCard({
           </select>
         </div>
 
-        {/* Progress Bar + Steppers */}
-        <div className="space-y-1.5">
+        {/* Carved Progress Track + Restrained Steppers */}
+        <div className="space-y-2">
           <div className="flex items-center justify-between text-xs os-mono">
             <span style={{ color: 'var(--os-ink)' }}>
               {item.progressCurrent}
               {item.progressTotal ? ` / ${item.progressTotal}` : ''}{' '}
-              <span style={{ color: 'var(--os-ink-muted)' }}>{item.progressUnit}</span>
+              <span style={{ color: 'var(--os-ink-dim)' }}>{item.progressUnit}</span>
             </span>
             {pct !== null && (
-              <span style={{ color: 'var(--os-shine-bright)' }}>{pct}%</span>
+              <span className="text-[11px]" style={{ color: 'var(--os-ink-secondary)' }}>
+                {pct}%
+              </span>
             )}
           </div>
           {pct !== null && (
-            <div className="h-1.5 rounded-full overflow-hidden" style={{ background: 'var(--os-inset-bg)' }}>
-              <div
-                className="h-full rounded-full transition-all"
-                style={{
-                  width: `${pct}%`,
-                  background: 'linear-gradient(90deg, rgba(255,255,255,0.45), var(--os-shine))',
-                }}
-              />
+            <div className="h-1.5 w-full progress-track">
+              <div className="h-full progress-fill" style={{ width: `${pct}%` }} />
             </div>
           )}
 
           <div className="flex items-center justify-between gap-2 pt-1">
-            <div className="flex items-center gap-1 text-xs os-mono">
+            <div className="flex items-center gap-1.5 text-xs os-mono">
               <button
                 type="button"
                 onClick={() => onProgress(item.id, { delta: 1, date: currentDate })}
-                className="os-snap chrome-btn px-2.5 py-1 rounded-md font-semibold cursor-pointer"
+                className="os-snap shadow-item px-3 py-1 font-semibold cursor-pointer"
+                style={{ color: 'var(--os-ink)', borderColor: 'var(--os-border-strong)' }}
               >
                 +1
               </button>
               <button
                 type="button"
                 onClick={() => onProgress(item.id, { delta: 10, date: currentDate })}
-                className="os-snap px-2 py-1 well cursor-pointer"
+                className="os-snap px-2.5 py-1 well well-interactive cursor-pointer"
                 style={{ color: 'var(--os-ink-muted)' }}
               >
                 +10
@@ -155,7 +160,8 @@ function LibraryCard({
                   }
                 }}
                 aria-label="Jump to progress"
-                className="w-16 px-2 py-1 well bg-transparent os-mono text-right focus:outline-none"
+                className="w-16 px-2.5 py-1 well well-interactive bg-transparent os-mono text-right focus:outline-none"
+                style={{ color: 'var(--os-ink)' }}
               />
             </form>
           </div>
@@ -163,7 +169,7 @@ function LibraryCard({
       </div>
 
       {/* Rating & Notes Toggle */}
-      <div className="pt-2.5 space-y-2" style={{ borderTop: '1px solid var(--os-border)' }}>
+      <div className="pt-3 space-y-2.5" style={{ borderTop: '1px solid var(--os-border-subtle)' }}>
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-0.5">
             {[1, 2, 3, 4, 5].map((star) => {
@@ -175,7 +181,7 @@ function LibraryCard({
                   onClick={() => onUpdate(item.id, { rating: item.rating === star ? null : star })}
                   aria-label={`Rate ${star}`}
                   className="os-snap p-0.5 cursor-pointer"
-                  style={{ color: active ? 'var(--os-shine-bright)' : 'var(--os-ink-dim)' }}
+                  style={{ color: active ? 'var(--os-signal)' : 'var(--os-ink-dim)' }}
                 >
                   <Star className={`w-3.5 h-3.5 ${active ? 'fill-current' : ''}`} />
                 </button>
@@ -204,14 +210,14 @@ function LibraryCard({
                 if (notes !== item.notesMd) onUpdate(item.id, { notesMd: notes });
               }}
               placeholder="Quotes, key ideas, takeaways (Markdown)..."
-              className="w-full p-2.5 os-mono well bg-transparent focus:outline-none resize-none"
+              className="w-full p-2.5 os-mono well well-interactive bg-transparent focus:outline-none resize-none placeholder:text-[var(--os-ink-dim)]"
             />
             <div className="flex justify-end">
               <button
                 type="button"
                 onClick={() => onDelete(item.id)}
-                className="os-snap px-2 py-1 well cursor-pointer flex items-center gap-1"
-                style={{ color: 'var(--os-ink-dim)' }}
+                className="os-snap px-2.5 py-1 well well-interactive cursor-pointer flex items-center gap-1"
+                style={{ color: 'var(--os-ink-muted)' }}
               >
                 <Trash2 className="w-3 h-3" />
                 <span>Remove</span>
@@ -288,16 +294,20 @@ export function LibraryShelfTab({ currentDate }: LibraryShelfTabProps) {
       {/* Filter Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 text-xs">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex flex-wrap p-0.5 well">
+          <div className="inline-flex flex-wrap p-1 well gap-1">
             {STATUS_FILTERS.map((f) => (
               <button
                 key={f.value}
                 type="button"
                 onClick={() => setStatusFilter(f.value)}
-                className={`os-snap px-2.5 py-1 rounded-md cursor-pointer ${
-                  statusFilter === f.value ? 'chrome-btn font-semibold' : ''
+                className={`os-snap px-2.5 py-1 rounded-[7px] cursor-pointer ${
+                  statusFilter === f.value ? 'shadow-item font-medium' : 'hover:bg-white/[0.04]'
                 }`}
-                style={statusFilter === f.value ? undefined : { color: 'var(--os-ink-muted)' }}
+                style={{
+                  background: statusFilter === f.value ? 'var(--os-inset-active)' : 'transparent',
+                  color: statusFilter === f.value ? 'var(--os-ink)' : 'var(--os-ink-muted)',
+                  border: statusFilter === f.value ? '1px solid var(--os-border-strong)' : '1px solid transparent',
+                }}
               >
                 {f.label}
               </button>
@@ -307,8 +317,8 @@ export function LibraryShelfTab({ currentDate }: LibraryShelfTabProps) {
           <select
             value={typeFilter}
             onChange={(e) => setTypeFilter(e.target.value)}
-            className="os-mono px-2.5 py-1.5 well cursor-pointer"
-            style={{ background: 'var(--os-canvas)', color: 'var(--os-ink)' }}
+            className="os-mono text-[11px] px-3 py-2 well well-interactive cursor-pointer focus:outline-none"
+            style={{ background: 'var(--os-well-bg)', color: 'var(--os-ink)' }}
           >
             {TYPE_FILTERS.map((t) => (
               <option key={t.value} value={t.value}>{t.label}</option>
@@ -319,7 +329,7 @@ export function LibraryShelfTab({ currentDate }: LibraryShelfTabProps) {
         <button
           type="button"
           onClick={() => setAdding((v) => !v)}
-          className="os-snap chrome-btn px-3.5 py-1.5 rounded-lg font-semibold cursor-pointer flex items-center gap-1.5"
+          className="os-snap chrome-btn px-3.5 py-2 rounded-[10px] font-semibold cursor-pointer flex items-center gap-1.5"
         >
           <Plus className="w-3.5 h-3.5" />
           <span>Add Item</span>
@@ -328,21 +338,21 @@ export function LibraryShelfTab({ currentDate }: LibraryShelfTabProps) {
 
       {/* Add Library Item Form */}
       {adding && (
-        <ObsidianTile liveEdge className="p-4">
+        <ObsidianTile variant="raised" className="p-5">
           <form onSubmit={handleCreate} className="space-y-3 text-xs">
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
               <input
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Title (book, webnovel, article, video...)"
-                className="sm:col-span-5 px-3 py-2 well bg-transparent focus:outline-none"
+                className="sm:col-span-5 px-3 py-2 well well-interactive bg-transparent text-[13px] focus:outline-none"
                 autoFocus
               />
               <input
                 value={author}
                 onChange={(e) => setAuthor(e.target.value)}
                 placeholder="Author / Source"
-                className="sm:col-span-3 px-3 py-2 well bg-transparent focus:outline-none"
+                className="sm:col-span-3 px-3 py-2 well well-interactive bg-transparent text-[13px] focus:outline-none"
               />
               <select
                 value={type}
@@ -354,8 +364,8 @@ export function LibraryShelfTab({ currentDate }: LibraryShelfTabProps) {
                   else if (next === 'media') setProgressUnit('episodes');
                   else setProgressUnit('pages');
                 }}
-                className="sm:col-span-2 px-2.5 py-2 well"
-                style={{ background: 'var(--os-canvas)', color: 'var(--os-ink)' }}
+                className="sm:col-span-2 px-2.5 py-2 well well-interactive focus:outline-none"
+                style={{ background: 'var(--os-well-bg)', color: 'var(--os-ink)' }}
               >
                 <option value="book">Book</option>
                 <option value="webnovel">Webnovel</option>
@@ -365,8 +375,8 @@ export function LibraryShelfTab({ currentDate }: LibraryShelfTabProps) {
               <select
                 value={status}
                 onChange={(e) => setStatus(e.target.value as LibraryItemStatus)}
-                className="sm:col-span-2 px-2.5 py-2 well"
-                style={{ background: 'var(--os-canvas)', color: 'var(--os-ink)' }}
+                className="sm:col-span-2 px-2.5 py-2 well well-interactive focus:outline-none"
+                style={{ background: 'var(--os-well-bg)', color: 'var(--os-ink)' }}
               >
                 <option value="reading">Reading</option>
                 <option value="queued">Queued</option>
@@ -374,20 +384,20 @@ export function LibraryShelfTab({ currentDate }: LibraryShelfTabProps) {
                 <option value="dropped">Dropped</option>
               </select>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
               <input
                 type="number"
                 min={1}
                 value={progressTotal}
                 onChange={(e) => setProgressTotal(e.target.value)}
                 placeholder="Total (e.g., 420)"
-                className="sm:col-span-3 px-3 py-2 well bg-transparent os-mono focus:outline-none"
+                className="sm:col-span-3 px-3 py-2 well well-interactive bg-transparent os-mono focus:outline-none"
               />
               <select
                 value={progressUnit}
                 onChange={(e) => setProgressUnit(e.target.value as ProgressUnit)}
-                className="sm:col-span-3 px-2.5 py-2 well"
-                style={{ background: 'var(--os-canvas)', color: 'var(--os-ink)' }}
+                className="sm:col-span-3 px-2.5 py-2 well well-interactive focus:outline-none"
+                style={{ background: 'var(--os-well-bg)', color: 'var(--os-ink)' }}
               >
                 <option value="pages">Pages</option>
                 <option value="chapters">Chapters</option>
@@ -399,14 +409,14 @@ export function LibraryShelfTab({ currentDate }: LibraryShelfTabProps) {
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
                 placeholder="Optional URL (resume webnovel/article in 1 click)"
-                className="sm:col-span-6 px-3 py-2 well bg-transparent focus:outline-none"
+                className="sm:col-span-6 px-3 py-2 well well-interactive bg-transparent text-[13px] focus:outline-none"
               />
             </div>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setAdding(false)}
-                className="px-3 py-1.5 well cursor-pointer"
+                className="os-snap px-3 py-1.5 well well-interactive cursor-pointer"
                 style={{ color: 'var(--os-ink-muted)' }}
               >
                 Cancel
@@ -421,11 +431,11 @@ export function LibraryShelfTab({ currentDate }: LibraryShelfTabProps) {
 
       {/* Media Cards Grid */}
       {items.length === 0 ? (
-        <ObsidianTile className="p-8 text-center text-xs" style={{ color: 'var(--os-ink-dim)' }}>
+        <ObsidianTile variant="quiet" className="p-10 text-center text-xs" style={{ color: 'var(--os-ink-dim)' }}>
           No items match these filters yet.
         </ObsidianTile>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {items.map((item) => (
             <LibraryCard
               key={item.id}

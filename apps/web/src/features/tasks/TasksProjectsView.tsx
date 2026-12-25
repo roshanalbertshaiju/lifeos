@@ -106,21 +106,19 @@ function SortableTaskRow({
       ref={setNodeRef}
       style={{
         ...style,
-        background: done ? 'transparent' : 'var(--os-inset-bg)',
-        border: `1px solid ${expanded ? 'var(--os-shine-rim)' : done ? 'transparent' : 'var(--os-border)'}`,
-        borderRadius: 'var(--os-radius-sm)',
+        borderColor: expanded ? 'var(--os-border-strong)' : undefined,
       }}
-      className="transition-colors"
+      className={done ? 'shadow-settled' : 'shadow-item'}
     >
-      <div className="flex items-center justify-between gap-2 px-2.5 py-2 text-xs">
-        <div className="flex items-center gap-2 min-w-0 flex-1">
+      <div className="group flex items-center justify-between gap-2.5 px-3 py-2.5">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <button
             type="button"
             {...attributes}
             {...listeners}
             aria-label="Drag to reorder"
-            className="cursor-grab active:cursor-grabbing p-0.5 shrink-0"
-            style={{ color: 'var(--os-ink-dim)' }}
+            className="cursor-grab active:cursor-grabbing p-0.5 shrink-0 opacity-40 group-hover:opacity-90 transition-opacity"
+            style={{ color: 'var(--os-ink-muted)' }}
           >
             <GripVertical className="w-3.5 h-3.5" />
           </button>
@@ -128,45 +126,57 @@ function SortableTaskRow({
           <button
             type="button"
             onClick={() => void onUpdate(task.id, { status: done ? 'todo' : 'done' })}
-            className="os-snap flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+            className="os-snap flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
           >
             <span
-              className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 ${
-                done ? 'chrome-btn font-bold' : ''
-              }`}
-              style={done ? undefined : { border: '1.5px solid var(--os-border-strong)' }}
+              className="w-[17px] h-[17px] rounded-full flex items-center justify-center shrink-0 transition-colors"
+              style={
+                done
+                  ? {
+                      background: 'var(--os-inset-active)',
+                      border: '1px solid var(--os-border-strong)',
+                      color: 'var(--os-ink)',
+                    }
+                  : {
+                      background: 'var(--os-well-bg)',
+                      border: '1.5px solid var(--os-border-strong)',
+                      boxShadow: 'inset 0 1px 2px rgba(0,0,0,0.7)',
+                    }
+              }
             >
               {done && <Check className="w-2.5 h-2.5" strokeWidth={2.6} />}
             </span>
-            <span className={`truncate ${done ? 'line-through opacity-45' : 'font-medium'}`}>
+            <span
+              className={`text-[13.5px] leading-snug truncate ${done ? 'line-through' : 'font-medium'}`}
+              style={{ color: done ? 'var(--os-ink-dim)' : 'var(--os-ink)' }}
+            >
               {task.title}
             </span>
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0 text-xs">
           {subtasks.length > 0 && (
-            <span className="os-mono px-1.5 py-0.5 rounded well" style={{ color: 'var(--os-ink-muted)' }}>
+            <span className="os-mono text-[11px] px-2 py-0.5 rounded-full well" style={{ color: 'var(--os-ink-muted)' }}>
               {doneSubs}/{subtasks.length}
             </span>
           )}
           {task.recurrenceRule && (
-            <span title={`Repeats: ${task.recurrenceRule}`} style={{ color: 'var(--os-ink-muted)' }}>
-              <Repeat className="w-3 h-3" />
+            <span title={`Repeats: ${task.recurrenceRule}`} style={{ color: 'var(--os-ink-dim)' }}>
+              <Repeat className="w-3.5 h-3.5" />
             </span>
           )}
           {task.scheduledDate && (
-            <span className="os-mono hidden sm:inline" style={{ color: 'var(--os-ink-dim)' }}>
+            <span className="os-mono text-[11px] hidden sm:inline" style={{ color: 'var(--os-ink-dim)' }}>
               {task.scheduledDate === currentDate ? 'Today' : task.scheduledDate.slice(5)}
             </span>
           )}
           {task.dueDate && (
             <span
-              className="os-mono px-1.5 py-0.5 rounded"
+              className="os-mono text-[11px] px-2 py-0.5 rounded-full well"
               style={{
-                border: '1px solid var(--os-shine-rim)',
-                color: 'var(--os-shine-bright)',
-                background: 'var(--os-shine-soft)',
+                borderColor: 'var(--os-border-strong)',
+                color: 'var(--os-ink-secondary)',
               }}
             >
               due {task.dueDate.slice(5)}
@@ -182,8 +192,10 @@ function SortableTaskRow({
                 })
               }
               title={task.isTop3 ? 'Unpin from Daily Top 3' : 'Pin to Daily Top 3'}
-              className="os-snap p-1 rounded hover:bg-white/10 cursor-pointer"
-              style={{ color: task.isTop3 ? 'var(--os-shine-bright)' : 'var(--os-ink-dim)' }}
+              className={`os-snap p-1 rounded-md hover:bg-white/[0.06] cursor-pointer ${
+                task.isTop3 ? 'opacity-100' : 'opacity-40 group-hover:opacity-100'
+              }`}
+              style={{ color: task.isTop3 ? 'var(--os-ink)' : 'var(--os-ink-muted)' }}
             >
               <Star className={`w-3.5 h-3.5 ${task.isTop3 ? 'fill-current' : ''}`} />
             </button>
@@ -195,8 +207,8 @@ function SortableTaskRow({
                 startFocus({ taskId: task.id, projectId: task.projectId, label: task.title })
               }
               title="Start Focus Timer"
-              className="os-snap p-1 rounded hover:bg-white/10 cursor-pointer"
-              style={{ color: 'var(--os-ink-muted)' }}
+              className="os-snap p-1 rounded-md opacity-45 group-hover:opacity-100 hover:bg-white/[0.06] cursor-pointer"
+              style={{ color: 'var(--os-ink-secondary)' }}
             >
               <Play className="w-3.5 h-3.5" />
             </button>
@@ -205,8 +217,8 @@ function SortableTaskRow({
             type="button"
             onClick={onToggleExpand}
             aria-label="Toggle task details"
-            className="os-snap p-1 rounded hover:bg-white/10 cursor-pointer"
-            style={{ color: 'var(--os-ink-dim)' }}
+            className="os-snap p-1 rounded-md opacity-45 group-hover:opacity-100 hover:bg-white/[0.06] cursor-pointer"
+            style={{ color: 'var(--os-ink-muted)' }}
           >
             {expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
           </button>
@@ -214,34 +226,43 @@ function SortableTaskRow({
       </div>
 
       {expanded && (
-        <div className="px-3 pb-3 pt-2 space-y-3 text-xs" style={{ borderTop: '1px solid var(--os-border)' }}>
+        <div
+          className="px-3.5 pb-3.5 pt-3 space-y-3.5 text-xs"
+          style={{ borderTop: '1px solid var(--os-border-subtle)' }}
+        >
           {/* Schedule / Deadline / List / Project / Recurrence controls */}
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
             <label className="space-y-1">
-              <span className="block os-mono" style={{ color: 'var(--os-ink-dim)' }}>Do Date</span>
+              <span className="block os-mono text-[10px] uppercase tracking-[0.08em]" style={{ color: 'var(--os-ink-dim)' }}>
+                Do Date
+              </span>
               <input
                 type="date"
                 value={task.scheduledDate || ''}
                 onChange={(e) => void onUpdate(task.id, { scheduledDate: e.target.value || null })}
-                className="w-full px-2 py-1 well bg-transparent os-mono"
+                className="w-full px-2.5 py-1.5 well well-interactive bg-transparent os-mono focus:outline-none"
               />
             </label>
             <label className="space-y-1">
-              <span className="block os-mono" style={{ color: 'var(--os-ink-dim)' }}>Deadline</span>
+              <span className="block os-mono text-[10px] uppercase tracking-[0.08em]" style={{ color: 'var(--os-ink-dim)' }}>
+                Deadline
+              </span>
               <input
                 type="date"
                 value={task.dueDate || ''}
                 onChange={(e) => void onUpdate(task.id, { dueDate: e.target.value || null })}
-                className="w-full px-2 py-1 well bg-transparent os-mono"
+                className="w-full px-2.5 py-1.5 well well-interactive bg-transparent os-mono focus:outline-none"
               />
             </label>
             <label className="space-y-1">
-              <span className="block os-mono" style={{ color: 'var(--os-ink-dim)' }}>List</span>
+              <span className="block os-mono text-[10px] uppercase tracking-[0.08em]" style={{ color: 'var(--os-ink-dim)' }}>
+                List
+              </span>
               <select
                 value={task.listName}
                 onChange={(e) => void onUpdate(task.id, { listName: e.target.value })}
-                className="w-full px-2 py-1 well"
-                style={{ background: 'var(--os-canvas)', color: 'var(--os-ink)' }}
+                className="w-full px-2.5 py-1.5 well well-interactive focus:outline-none"
+                style={{ background: 'var(--os-well-bg)', color: 'var(--os-ink)' }}
               >
                 {lists.map((l) => (
                   <option key={l} value={l}>{l}</option>
@@ -249,12 +270,14 @@ function SortableTaskRow({
               </select>
             </label>
             <label className="space-y-1">
-              <span className="block os-mono" style={{ color: 'var(--os-ink-dim)' }}>Project</span>
+              <span className="block os-mono text-[10px] uppercase tracking-[0.08em]" style={{ color: 'var(--os-ink-dim)' }}>
+                Project
+              </span>
               <select
                 value={task.projectId || ''}
                 onChange={(e) => void onUpdate(task.id, { projectId: e.target.value || null })}
-                className="w-full px-2 py-1 well"
-                style={{ background: 'var(--os-canvas)', color: 'var(--os-ink)' }}
+                className="w-full px-2.5 py-1.5 well well-interactive focus:outline-none"
+                style={{ background: 'var(--os-well-bg)', color: 'var(--os-ink)' }}
               >
                 <option value="">None</option>
                 {projects.map((p) => (
@@ -263,12 +286,14 @@ function SortableTaskRow({
               </select>
             </label>
             <label className="space-y-1 col-span-2 sm:col-span-1">
-              <span className="block os-mono" style={{ color: 'var(--os-ink-dim)' }}>Repeat</span>
+              <span className="block os-mono text-[10px] uppercase tracking-[0.08em]" style={{ color: 'var(--os-ink-dim)' }}>
+                Repeat
+              </span>
               <select
                 value={task.recurrenceRule || ''}
                 onChange={(e) => void onUpdate(task.id, { recurrenceRule: e.target.value || null })}
-                className="w-full px-2 py-1 well"
-                style={{ background: 'var(--os-canvas)', color: 'var(--os-ink)' }}
+                className="w-full px-2.5 py-1.5 well well-interactive focus:outline-none"
+                style={{ background: 'var(--os-well-bg)', color: 'var(--os-ink)' }}
               >
                 {RECURRENCE_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -278,38 +303,50 @@ function SortableTaskRow({
           </div>
 
           {/* Subtasks */}
-          <div className="space-y-1.5">
-            <span className="os-mono uppercase tracking-wider" style={{ color: 'var(--os-ink-dim)' }}>
+          <div className="space-y-2">
+            <span className="os-mono text-[10px] uppercase tracking-[0.09em]" style={{ color: 'var(--os-ink-dim)' }}>
               Subtasks ({doneSubs}/{subtasks.length})
             </span>
             {subtasks.map((s) => {
               const sDone = s.status === 'done';
               return (
-                <div key={s.id} className="flex items-center justify-between gap-2 px-2 py-1.5 well">
+                <div key={s.id} className="flex items-center justify-between gap-2 px-3 py-2 well">
                   <button
                     type="button"
                     onClick={() => void onUpdate(s.id, { status: sDone ? 'todo' : 'done' })}
-                    className="os-snap flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                    className="os-snap flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
                   >
                     <span
-                      className={`w-3.5 h-3.5 rounded flex items-center justify-center shrink-0 ${
-                        sDone ? 'chrome-btn font-bold' : ''
-                      }`}
-                      style={sDone ? undefined : { border: '1.5px solid var(--os-border-strong)' }}
+                      className="w-4 h-4 rounded-[4px] flex items-center justify-center shrink-0"
+                      style={
+                        sDone
+                          ? {
+                              background: 'var(--os-inset-active)',
+                              border: '1px solid var(--os-border-strong)',
+                              color: 'var(--os-ink)',
+                            }
+                          : {
+                              background: 'var(--os-well-bg)',
+                              border: '1.5px solid var(--os-border-strong)',
+                            }
+                      }
                     >
-                      {sDone && <Check className="w-2.5 h-2.5" strokeWidth={2.8} />}
+                      {sDone && <Check className="w-2.5 h-2.5" strokeWidth={2.7} />}
                     </span>
-                    <span className={`truncate ${sDone ? 'line-through opacity-45' : ''}`}>
+                    <span
+                      className={`text-[13px] truncate ${sDone ? 'line-through' : ''}`}
+                      style={{ color: sDone ? 'var(--os-ink-dim)' : 'var(--os-ink-secondary)' }}
+                    >
                       {s.title}
                     </span>
                   </button>
                   <button
                     type="button"
                     onClick={() => onDelete(s.id)}
-                    className="p-0.5 cursor-pointer"
+                    className="p-1 rounded hover:bg-white/[0.06] cursor-pointer"
                     style={{ color: 'var(--os-ink-dim)' }}
                   >
-                    <Trash2 className="w-3 h-3" />
+                    <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
               );
@@ -321,14 +358,14 @@ function SortableTaskRow({
                 await onAddSubtask(task.id, subDraft.trim(), task.listName);
                 setSubDraft('');
               }}
-              className="flex items-center gap-2 px-2 py-1.5 well"
+              className="flex items-center gap-2 px-3 py-2 well well-interactive"
             >
-              <Plus className="w-3 h-3 shrink-0" style={{ color: 'var(--os-ink-dim)' }} />
+              <Plus className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--os-ink-dim)' }} />
               <input
                 value={subDraft}
                 onChange={(e) => setSubDraft(e.target.value)}
                 placeholder="Add subtask..."
-                className="w-full bg-transparent focus:outline-none"
+                className="w-full bg-transparent text-[13px] focus:outline-none placeholder:text-[var(--os-ink-dim)]"
               />
             </form>
           </div>
@@ -343,16 +380,16 @@ function SortableTaskRow({
                 if (notes !== task.notesMd) void onUpdate(task.id, { notesMd: notes });
               }}
               placeholder="Markdown task notes..."
-              className="w-full p-2 os-mono well bg-transparent focus:outline-none resize-none"
+              className="w-full p-2.5 os-mono well well-interactive bg-transparent focus:outline-none resize-none placeholder:text-[var(--os-ink-dim)]"
             />
             <div className="flex justify-end">
               <button
                 type="button"
                 onClick={() => onDelete(task.id)}
-                className="os-snap px-2.5 py-1 well cursor-pointer flex items-center gap-1"
-                style={{ color: 'var(--os-ink-dim)' }}
+                className="os-snap px-3 py-1.5 well well-interactive cursor-pointer flex items-center gap-1.5"
+                style={{ color: 'var(--os-ink-muted)' }}
               >
-                <Trash2 className="w-3 h-3" />
+                <Trash2 className="w-3.5 h-3.5" />
                 <span>Delete task</span>
               </button>
             </div>
@@ -484,11 +521,11 @@ export function TasksProjectsView({ currentDate }: TasksProjectsViewProps) {
             : filter.listName;
 
   return (
-    <div className="p-4 sm:p-6 max-w-7xl mx-auto">
-      <div className="grid grid-cols-1 md:grid-cols-[240px_minmax(0,1fr)] gap-4 items-start">
-        {/* Left Navigation + Weekly/Monthly Targets Rail */}
-        <div className="space-y-3">
-          <ObsidianTile className="p-3 space-y-2 text-xs">
+    <div className="p-4 sm:p-6 lg:p-7 max-w-7xl mx-auto">
+      <div className="grid grid-cols-1 md:grid-cols-[252px_minmax(0,1fr)] gap-5 items-start">
+        {/* Left Navigation + Weekly/Monthly Targets Rail (Quiet Plane 2B) */}
+        <div className="space-y-4">
+          <ObsidianTile variant="quiet" className="p-3.5 space-y-3 text-[13px]">
             <div className="space-y-1">
               {(
                 [
@@ -505,20 +542,28 @@ export function TasksProjectsView({ currentDate }: TasksProjectsViewProps) {
                     key={item.kind}
                     type="button"
                     onClick={() => setFilter({ kind: item.kind })}
-                    className="os-snap w-full flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer"
+                    className={`os-snap relative w-full flex items-center justify-between px-3 py-2 rounded-[9px] cursor-pointer ${
+                      active ? 'shadow-item' : 'hover:bg-white/[0.03]'
+                    }`}
                     style={{
-                      background: active ? 'var(--os-inset-active)' : 'transparent',
-                      border: active ? '1px solid var(--os-border-strong)' : '1px solid transparent',
+                      background: active ? 'var(--os-inset-active)' : undefined,
+                      border: active ? '1px solid var(--os-border)' : '1px solid transparent',
                       color: active ? 'var(--os-ink)' : 'var(--os-ink-muted)',
-                      fontWeight: active ? 600 : 400,
+                      fontWeight: active ? 500 : 400,
                     }}
                   >
-                    <span className="flex items-center gap-2">
-                      <Icon className="w-3.5 h-3.5" />
+                    {active && (
+                      <span
+                        className="absolute left-0 top-1/2 -translate-y-1/2 w-[2px] h-3.5 rounded-r-full"
+                        style={{ background: 'var(--os-signal)' }}
+                      />
+                    )}
+                    <span className="flex items-center gap-2.5">
+                      <Icon className="w-4 h-4" strokeWidth={active ? 1.9 : 1.55} />
                       <span>{item.label}</span>
                     </span>
                     {item.kind === 'projects' && (
-                      <span className="os-mono" style={{ color: 'var(--os-ink-dim)' }}>
+                      <span className="os-mono text-[11px]" style={{ color: 'var(--os-ink-dim)' }}>
                         {projects.filter((p) => p.status !== 'done').length}
                       </span>
                     )}
@@ -527,15 +572,15 @@ export function TasksProjectsView({ currentDate }: TasksProjectsViewProps) {
               })}
             </div>
 
-            <div className="pt-2 space-y-1" style={{ borderTop: '1px solid var(--os-border)' }}>
-              <div className="flex items-center justify-between px-2 py-1">
-                <span className="os-mono uppercase tracking-wider" style={{ color: 'var(--os-ink-dim)' }}>
+            <div className="pt-3 space-y-1" style={{ borderTop: '1px solid var(--os-border-subtle)' }}>
+              <div className="flex items-center justify-between px-2.5 py-1">
+                <span className="os-mono text-[11px] uppercase tracking-[0.09em]" style={{ color: 'var(--os-ink-dim)' }}>
                   Lists
                 </span>
                 <button
                   type="button"
                   onClick={() => setAddingList((v) => !v)}
-                  className="cursor-pointer"
+                  className="p-0.5 rounded hover:bg-white/[0.06] cursor-pointer"
                   style={{ color: 'var(--os-ink-muted)' }}
                   title="New List"
                 >
@@ -554,13 +599,13 @@ export function TasksProjectsView({ currentDate }: TasksProjectsViewProps) {
                     setNewListName('');
                     setAddingList(false);
                   }}
-                  className="px-2 pb-1"
+                  className="px-1 pb-1.5"
                 >
                   <input
                     value={newListName}
                     onChange={(e) => setNewListName(e.target.value)}
                     placeholder="List name + Enter"
-                    className="w-full px-2 py-1 well bg-transparent focus:outline-none"
+                    className="w-full px-2.5 py-1.5 text-xs well well-interactive bg-transparent focus:outline-none"
                     autoFocus
                   />
                 </form>
@@ -574,18 +619,27 @@ export function TasksProjectsView({ currentDate }: TasksProjectsViewProps) {
                     key={listName}
                     type="button"
                     onClick={() => setFilter({ kind: 'list', listName })}
-                    className="os-snap w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg cursor-pointer"
+                    className={`os-snap relative w-full flex items-center justify-between px-3 py-2 rounded-[9px] cursor-pointer ${
+                      active ? 'shadow-item' : 'hover:bg-white/[0.03]'
+                    }`}
                     style={{
-                      background: active ? 'var(--os-inset-active)' : 'transparent',
-                      border: active ? '1px solid var(--os-border-strong)' : '1px solid transparent',
+                      background: active ? 'var(--os-inset-active)' : undefined,
+                      border: active ? '1px solid var(--os-border)' : '1px solid transparent',
                       color: active ? 'var(--os-ink)' : 'var(--os-ink-muted)',
+                      fontWeight: active ? 500 : 400,
                     }}
                   >
-                    <span className="flex items-center gap-2">
-                      <List className="w-3.5 h-3.5" />
-                      <span>{listName}</span>
+                    {active && (
+                      <span
+                        className="absolute left-0 top-1/2 -translate-y-1/2 w-[2px] h-3.5 rounded-r-full"
+                        style={{ background: 'var(--os-signal)' }}
+                      />
+                    )}
+                    <span className="flex items-center gap-2.5 truncate">
+                      <List className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{listName}</span>
                     </span>
-                    <span className="os-mono" style={{ color: 'var(--os-ink-dim)' }}>
+                    <span className="os-mono text-[11px]" style={{ color: 'var(--os-ink-dim)' }}>
                       {count}
                     </span>
                   </button>
@@ -602,19 +656,24 @@ export function TasksProjectsView({ currentDate }: TasksProjectsViewProps) {
           {filter.kind === 'projects' ? (
             <ProjectsPane currentDate={currentDate} projects={projects} />
           ) : (
-            <ObsidianTile className="p-4 sm:p-5 space-y-3.5">
+            <ObsidianTile className="p-5 sm:p-6 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <p className="os-mono text-xs uppercase tracking-wider" style={{ color: 'var(--os-ink-dim)' }}>
+                  <p className="os-mono text-[11px] uppercase tracking-[0.09em]" style={{ color: 'var(--os-ink-dim)' }}>
                     Works to Do · Drag to prioritize
                   </p>
-                  <h1 className="os-display text-lg">{viewTitle}</h1>
+                  <h1 className="os-display text-xl mt-0.5" style={{ color: 'var(--os-ink)' }}>
+                    {viewTitle}
+                  </h1>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowCompleted((v) => !v)}
-                  className="os-snap px-2.5 py-1 well text-xs cursor-pointer"
-                  style={{ color: showCompleted ? 'var(--os-shine-bright)' : 'var(--os-ink-muted)' }}
+                  className="os-snap px-3 py-1.5 well well-interactive text-xs cursor-pointer"
+                  style={{
+                    color: showCompleted ? 'var(--os-ink)' : 'var(--os-ink-muted)',
+                    borderColor: showCompleted ? 'var(--os-border-strong)' : undefined,
+                  }}
                 >
                   {showCompleted ? 'Hide Completed' : 'Show Completed'}
                 </button>
@@ -622,20 +681,20 @@ export function TasksProjectsView({ currentDate }: TasksProjectsViewProps) {
 
               {feedback && (
                 <div
-                  className="text-xs px-3 py-2 well"
-                  style={{ borderColor: 'var(--os-shine-rim)', color: 'var(--os-shine-bright)' }}
+                  className="text-xs px-3.5 py-2 well"
+                  style={{ borderColor: 'var(--os-border-strong)', color: 'var(--os-ink)' }}
                 >
                   {feedback}
                 </div>
               )}
 
-              <form onSubmit={handleQuickAdd} className="flex items-center gap-2 px-3 py-2.5 well">
+              <form onSubmit={handleQuickAdd} className="flex items-center gap-2.5 px-3.5 py-2.5 well well-interactive">
                 <Plus className="w-4 h-4 shrink-0" style={{ color: 'var(--os-ink-dim)' }} />
                 <input
                   value={quickTitle}
                   onChange={(e) => setQuickTitle(e.target.value)}
-                  placeholder={`Add task to ${viewTitle} (supports #work @tomorrow !top3)...`}
-                  className="w-full bg-transparent text-xs focus:outline-none"
+                  placeholder={`Add task to ${viewTitle} (#work @tomorrow !top3)...`}
+                  className="w-full bg-transparent text-[13.5px] focus:outline-none placeholder:text-[var(--os-ink-dim)]"
                   style={{ color: 'var(--os-ink)' }}
                 />
               </form>
@@ -647,7 +706,7 @@ export function TasksProjectsView({ currentDate }: TasksProjectsViewProps) {
                 >
                   <div className="space-y-2">
                     {filteredTasks.length === 0 && (
-                      <div className="py-8 text-center text-xs" style={{ color: 'var(--os-ink-dim)' }}>
+                      <div className="py-10 text-center text-xs" style={{ color: 'var(--os-ink-dim)' }}>
                         No tasks in {viewTitle}. Press Enter above or ⌘K to capture one.
                       </div>
                     )}

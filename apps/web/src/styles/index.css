@@ -181,6 +181,19 @@ input[type="number"] {
   -moz-appearance: textfield;
 }
 
+input[type="time"]::-webkit-calendar-picker-indicator,
+input[type="date"]::-webkit-calendar-picker-indicator {
+  filter: invert(0.72);
+  opacity: 0.55;
+  cursor: pointer;
+}
+
+html.light input[type="time"]::-webkit-calendar-picker-indicator,
+html.light input[type="date"]::-webkit-calendar-picker-indicator {
+  filter: none;
+  opacity: 0.6;
+}
+
 /* Monochrome Scrollbars */
 ::-webkit-scrollbar {
   width: 6px;

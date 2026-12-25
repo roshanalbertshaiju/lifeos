@@ -32,31 +32,34 @@ function VaultNoteCard({
   };
 
   return (
-    <ObsidianTile liveEdge={note.pinned} className="p-4 flex flex-col justify-between gap-3">
+    <ObsidianTile
+      variant={note.pinned ? 'raised' : 'default'}
+      className="p-5 flex flex-col justify-between gap-4"
+    >
       {editing ? (
-        <div className="space-y-2 text-xs">
+        <div className="space-y-2.5 text-xs">
           <input
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            className="w-full px-2.5 py-1.5 well bg-transparent font-medium focus:outline-none"
+            className="w-full px-3 py-2 well well-interactive bg-transparent text-[13.5px] font-medium focus:outline-none"
           />
           <textarea
             rows={4}
             value={content}
             onChange={(e) => setContent(e.target.value)}
-            className="w-full p-2.5 os-mono well bg-transparent focus:outline-none resize-none"
+            className="w-full p-3 os-mono well well-interactive bg-transparent focus:outline-none resize-none"
           />
           <input
             value={tagsRaw}
             onChange={(e) => setTagsRaw(e.target.value)}
             placeholder="tags (comma separated)"
-            className="w-full px-2.5 py-1.5 os-mono well bg-transparent focus:outline-none"
+            className="w-full px-3 py-2 os-mono well well-interactive bg-transparent focus:outline-none"
           />
-          <div className="flex justify-end gap-1.5">
+          <div className="flex justify-end gap-2">
             <button
               type="button"
               onClick={() => setEditing(false)}
-              className="px-2.5 py-1 well cursor-pointer"
+              className="os-snap px-3 py-1.5 well well-interactive cursor-pointer"
               style={{ color: 'var(--os-ink-muted)' }}
             >
               Cancel
@@ -64,7 +67,7 @@ function VaultNoteCard({
             <button
               type="button"
               onClick={saveEdit}
-              className="os-snap chrome-btn px-3 py-1 rounded-md font-semibold cursor-pointer"
+              className="os-snap chrome-btn px-3.5 py-1.5 rounded-md font-semibold cursor-pointer"
             >
               Save
             </button>
@@ -72,23 +75,24 @@ function VaultNoteCard({
         </div>
       ) : (
         <>
-          <div className="space-y-2">
-            <div className="flex items-start justify-between gap-2">
+          <div className="space-y-2.5">
+            <div className="flex items-start justify-between gap-2.5">
               <button
                 type="button"
                 onClick={() => setEditing(true)}
-                className="os-display text-sm text-left hover:opacity-85 cursor-pointer"
+                className="os-display text-[15px] text-left hover:opacity-85 cursor-pointer leading-snug"
+                style={{ color: 'var(--os-ink)' }}
               >
                 {note.title}
               </button>
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="flex items-center gap-1.5 shrink-0">
                 {note.url && (
                   <a
                     href={note.url}
                     target="_blank"
                     rel="noreferrer"
-                    className="os-snap p-1 rounded well"
-                    style={{ color: 'var(--os-shine-bright)', borderColor: 'var(--os-shine-rim)' }}
+                    className="os-snap p-1.5 rounded-md well well-interactive"
+                    style={{ color: 'var(--os-ink-secondary)' }}
                     title="Open URL"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
@@ -98,10 +102,10 @@ function VaultNoteCard({
                   type="button"
                   onClick={() => onUpdate(note.id, { pinned: !note.pinned })}
                   title={note.pinned ? 'Unpin' : 'Pin note'}
-                  className="os-snap p-1 rounded well cursor-pointer"
+                  className="os-snap p-1.5 rounded-md well well-interactive cursor-pointer"
                   style={{
-                    color: note.pinned ? 'var(--os-shine-bright)' : 'var(--os-ink-dim)',
-                    borderColor: note.pinned ? 'var(--os-shine-rim)' : 'var(--os-border)',
+                    color: note.pinned ? 'var(--os-ink)' : 'var(--os-ink-dim)',
+                    borderColor: note.pinned ? 'var(--os-border-strong)' : undefined,
                   }}
                 >
                   <Pin className="w-3.5 h-3.5" />
@@ -112,7 +116,7 @@ function VaultNoteCard({
             {note.contentMd && (
               <p
                 onClick={() => setEditing(true)}
-                className="text-xs os-mono whitespace-pre-wrap leading-relaxed cursor-pointer line-clamp-5"
+                className="text-[12.5px] os-mono whitespace-pre-wrap leading-relaxed cursor-pointer line-clamp-5"
                 style={{ color: 'var(--os-ink-muted)' }}
               >
                 {note.contentMd}
@@ -121,12 +125,16 @@ function VaultNoteCard({
           </div>
 
           <div
-            className="pt-2 flex flex-wrap items-center justify-between gap-2 text-xs"
-            style={{ borderTop: '1px solid var(--os-border)' }}
+            className="pt-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+            style={{ borderTop: '1px solid var(--os-border-subtle)' }}
           >
-            <div className="flex flex-wrap gap-1">
+            <div className="flex flex-wrap gap-1.5">
               {note.tags.map((t) => (
-                <span key={t} className="os-mono px-1.5 py-0.5 rounded well" style={{ color: 'var(--os-ink-muted)' }}>
+                <span
+                  key={t}
+                  className="os-mono text-[11px] px-2 py-0.5 rounded-full well"
+                  style={{ color: 'var(--os-ink-muted)' }}
+                >
                   #{t}
                 </span>
               ))}
@@ -134,7 +142,7 @@ function VaultNoteCard({
             <button
               type="button"
               onClick={() => onDelete(note.id)}
-              className="os-snap p-1 cursor-pointer"
+              className="os-snap p-1 rounded hover:bg-white/[0.06] cursor-pointer"
               style={{ color: 'var(--os-ink-dim)' }}
               aria-label="Delete note"
             >
@@ -198,23 +206,23 @@ export function IdeaVaultTab({ onJumpToScratchpadDate }: IdeaVaultTabProps) {
   const allTags = vaultQuery.data?.allTags ?? [];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {/* Unified Search + Capture Bar */}
       <div className="flex flex-wrap items-center gap-2.5 text-xs">
-        <div className="flex-1 min-w-[220px] flex items-center gap-2 px-3 py-2 well">
-          <Search className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--os-ink-dim)' }} />
+        <div className="flex-1 min-w-[220px] flex items-center gap-2.5 px-3.5 py-2.5 well well-interactive">
+          <Search className="w-4 h-4 shrink-0" style={{ color: 'var(--os-ink-dim)' }} />
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Instant full-text search across Idea Vault & past Daily Scratchpads..."
-            className="w-full bg-transparent focus:outline-none"
+            className="w-full bg-transparent text-[13.5px] focus:outline-none placeholder:text-[var(--os-ink-dim)]"
             style={{ color: 'var(--os-ink)' }}
           />
           {search && (
             <button
               type="button"
               onClick={() => setSearch('')}
-              className="os-mono cursor-pointer"
+              className="os-mono text-[11px] cursor-pointer"
               style={{ color: 'var(--os-ink-muted)' }}
             >
               Clear
@@ -225,7 +233,7 @@ export function IdeaVaultTab({ onJumpToScratchpadDate }: IdeaVaultTabProps) {
         <button
           type="button"
           onClick={() => setCapturing((v) => !v)}
-          className="os-snap chrome-btn px-3.5 py-2 rounded-lg font-semibold cursor-pointer flex items-center gap-1.5"
+          className="os-snap chrome-btn px-3.5 py-2.5 rounded-[10px] font-semibold cursor-pointer flex items-center gap-1.5"
         >
           <Plus className="w-3.5 h-3.5" />
           <span>New Note</span>
@@ -234,56 +242,67 @@ export function IdeaVaultTab({ onJumpToScratchpadDate }: IdeaVaultTabProps) {
 
       {/* Tag Chips */}
       {allTags.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 text-xs os-mono">
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px] os-mono">
           <button
             type="button"
             onClick={() => setSelectedTag('')}
-            className={`os-snap px-2.5 py-1 rounded-full cursor-pointer ${
-              !selectedTag ? 'chrome-btn font-semibold' : 'well'
+            className={`os-snap px-3 py-1 rounded-full cursor-pointer ${
+              !selectedTag ? 'shadow-item font-medium' : 'well well-interactive'
             }`}
-            style={selectedTag ? { color: 'var(--os-ink-muted)' } : undefined}
+            style={{
+              background: !selectedTag ? 'var(--os-inset-active)' : undefined,
+              color: !selectedTag ? 'var(--os-ink)' : 'var(--os-ink-muted)',
+              borderColor: !selectedTag ? 'var(--os-border-strong)' : undefined,
+            }}
           >
             All Tags
           </button>
-          {allTags.map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => setSelectedTag(selectedTag === t ? '' : t)}
-              className={`os-snap px-2.5 py-1 rounded-full cursor-pointer ${
-                selectedTag === t ? 'chrome-btn font-semibold' : 'well'
-              }`}
-              style={selectedTag === t ? undefined : { color: 'var(--os-ink-muted)' }}
-            >
-              #{t}
-            </button>
-          ))}
+          {allTags.map((t) => {
+            const active = selectedTag === t;
+            return (
+              <button
+                key={t}
+                type="button"
+                onClick={() => setSelectedTag(active ? '' : t)}
+                className={`os-snap px-3 py-1 rounded-full cursor-pointer ${
+                  active ? 'shadow-item font-medium' : 'well well-interactive'
+                }`}
+                style={{
+                  background: active ? 'var(--os-inset-active)' : undefined,
+                  color: active ? 'var(--os-ink)' : 'var(--os-ink-muted)',
+                  borderColor: active ? 'var(--os-border-strong)' : undefined,
+                }}
+              >
+                #{t}
+              </button>
+            );
+          })}
         </div>
       )}
 
       {/* Fast Capture Card */}
       {capturing && (
-        <ObsidianTile liveEdge className="p-4">
-          <form onSubmit={handleCreate} className="space-y-2.5 text-xs">
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+        <ObsidianTile variant="raised" className="p-5">
+          <form onSubmit={handleCreate} className="space-y-3 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
               <input
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Idea / Note title..."
-                className="sm:col-span-6 px-3 py-2 well bg-transparent focus:outline-none"
+                className="sm:col-span-6 px-3 py-2 well well-interactive bg-transparent text-[13px] focus:outline-none"
                 autoFocus
               />
               <input
                 value={tagsInput}
                 onChange={(e) => setTagsInput(e.target.value)}
                 placeholder="#tags (e.g., startup, architecture)"
-                className="sm:col-span-3 px-3 py-2 os-mono well bg-transparent focus:outline-none"
+                className="sm:col-span-3 px-3 py-2 os-mono well well-interactive bg-transparent focus:outline-none"
               />
               <input
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
                 placeholder="Optional link URL"
-                className="sm:col-span-3 px-3 py-2 well bg-transparent focus:outline-none"
+                className="sm:col-span-3 px-3 py-2 well well-interactive bg-transparent focus:outline-none"
               />
             </div>
             <textarea
@@ -291,13 +310,13 @@ export function IdeaVaultTab({ onJumpToScratchpadDate }: IdeaVaultTabProps) {
               value={contentMd}
               onChange={(e) => setContentMd(e.target.value)}
               placeholder="Markdown content..."
-              className="w-full p-2.5 os-mono well bg-transparent focus:outline-none resize-none"
+              className="w-full p-3 os-mono well well-interactive bg-transparent focus:outline-none resize-none"
             />
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setCapturing(false)}
-                className="px-3 py-1.5 well cursor-pointer"
+                className="os-snap px-3 py-1.5 well well-interactive cursor-pointer"
                 style={{ color: 'var(--os-ink-muted)' }}
               >
                 Cancel
@@ -311,16 +330,16 @@ export function IdeaVaultTab({ onJumpToScratchpadDate }: IdeaVaultTabProps) {
       )}
 
       {/* Vault Notes Grid */}
-      <div className="space-y-2">
-        <div className="os-mono text-xs uppercase tracking-wider" style={{ color: 'var(--os-ink-dim)' }}>
+      <div className="space-y-3">
+        <div className="os-mono text-[11px] uppercase tracking-[0.09em]" style={{ color: 'var(--os-ink-dim)' }}>
           Vault Notes ({notes.length})
         </div>
         {notes.length === 0 ? (
-          <ObsidianTile className="p-6 text-center text-xs" style={{ color: 'var(--os-ink-dim)' }}>
+          <ObsidianTile variant="quiet" className="p-8 text-center text-xs" style={{ color: 'var(--os-ink-dim)' }}>
             No matching Vault notes.
           </ObsidianTile>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
             {notes.map((n) => (
               <VaultNoteCard
                 key={n.id}
@@ -335,26 +354,26 @@ export function IdeaVaultTab({ onJumpToScratchpadDate }: IdeaVaultTabProps) {
 
       {/* Unified Past Daily Scratchpads Section */}
       {!selectedTag && (
-        <div className="space-y-2 pt-2">
-          <div className="os-mono text-xs uppercase tracking-wider" style={{ color: 'var(--os-ink-dim)' }}>
+        <div className="space-y-3 pt-2">
+          <div className="os-mono text-[11px] uppercase tracking-[0.09em]" style={{ color: 'var(--os-ink-dim)' }}>
             Daily Scratchpad Archive ({scratchpads.length})
           </div>
           {scratchpads.length === 0 ? (
-            <ObsidianTile className="p-5 text-center text-xs" style={{ color: 'var(--os-ink-dim)' }}>
+            <ObsidianTile variant="quiet" className="p-6 text-center text-xs" style={{ color: 'var(--os-ink-dim)' }}>
               No matching Daily Scratchpad entries.
             </ObsidianTile>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {scratchpads.map((s) => (
-                <ObsidianTile key={s.date} className="p-4 space-y-2 text-xs">
+                <ObsidianTile key={s.date} variant="quiet" className="p-4 space-y-2.5 text-xs">
                   <div className="flex items-center justify-between">
-                    <span className="os-mono font-semibold" style={{ color: 'var(--os-shine-bright)' }}>
+                    <span className="os-mono font-semibold" style={{ color: 'var(--os-ink)' }}>
                       {s.date}
                     </span>
                     <button
                       type="button"
                       onClick={() => onJumpToScratchpadDate(s.date)}
-                      className="os-snap px-2 py-0.5 well cursor-pointer flex items-center gap-1"
+                      className="os-snap px-2.5 py-1 well well-interactive cursor-pointer flex items-center gap-1"
                       style={{ color: 'var(--os-ink-muted)' }}
                     >
                       <span>Open Day</span>

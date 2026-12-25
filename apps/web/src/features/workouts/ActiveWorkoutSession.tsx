@@ -22,6 +22,7 @@ interface ActiveWorkoutSessionProps {
 }
 
 const REST_STORAGE_KEY = 'daily-os-rest-timer-end-v1';
+const REST_TOTAL_STORAGE_KEY = 'daily-os-rest-timer-total-v1';
 
 function playRestChime() {
   try {
@@ -87,12 +88,17 @@ export function ActiveWorkoutSession({
     Math.max(0, Math.floor((Date.now() - Date.parse(workout.startedAt)) / 60_000)),
   );
 
-  // Reload-resilient Rest Timer
+  // Reload-resilient Rest Timer with total duration for draining progress hairline
   const [restEndEpoch, setRestEndEpoch] = useState<number | null>(() => {
     const saved = localStorage.getItem(REST_STORAGE_KEY);
     if (!saved) return null;
     const n = Number(saved);
     return !Number.isNaN(n) && n > Date.now() ? n : null;
+  });
+  const [restTotalSec, setRestTotalSec] = useState<number>(() => {
+    const saved = localStorage.getItem(REST_TOTAL_STORAGE_KEY);
+    const n = saved ? Number(saved) : 90;
+    return !Number.isNaN(n) && n > 0 ? n : 90;
   });
   const [restLeftSec, setRestLeftSec] = useState(0);
   const chimedRef = useRef(false);
@@ -111,10 +117,12 @@ export function ActiveWorkoutSession({
   useEffect(() => {
     if (!restEndEpoch) {
       localStorage.removeItem(REST_STORAGE_KEY);
+      localStorage.removeItem(REST_TOTAL_STORAGE_KEY);
       setRestLeftSec(0);
       return;
     }
     localStorage.setItem(REST_STORAGE_KEY, String(restEndEpoch));
+    localStorage.setItem(REST_TOTAL_STORAGE_KEY, String(restTotalSec));
     chimedRef.current = false;
 
     const tick = () => {
@@ -129,9 +137,9 @@ export function ActiveWorkoutSession({
       }
     };
     tick();
-    const id = window.setInterval(tick, 400);
+    const id = window.setInterval(tick, 350);
     return () => window.clearInterval(id);
-  }, [restEndEpoch]);
+  }, [restEndEpoch, restTotalSec]);
 
   const exerciseMap = useMemo(() => new Map(exercises.map((e) => [e.id, e])), [exercises]);
 
@@ -153,14 +161,21 @@ export function ActiveWorkoutSession({
   }, [sets]);
 
   const startRest = (sec: number) => {
-    setRestEndEpoch(Date.now() + Math.max(5, sec) * 1000);
+    const dur = Math.max(5, sec);
+    setRestTotalSec(dur);
+    setRestEndEpoch(Date.now() + dur * 1000);
   };
 
   const nudgeRest = (deltaSec: number) => {
     if (!restEndEpoch) return;
     const next = restEndEpoch + deltaSec * 1000;
-    if (next <= Date.now()) setRestEndEpoch(null);
-    else setRestEndEpoch(next);
+    if (next <= Date.now()) {
+      setRestEndEpoch(null);
+    } else {
+      const newLeft = Math.ceil((next - Date.now()) / 1000);
+      if (newLeft > restTotalSec) setRestTotalSec(newLeft);
+      setRestEndEpoch(next);
+    }
   };
 
   const persistSet = (nextSet: WorkoutSetDto) => {
@@ -191,7 +206,7 @@ export function ActiveWorkoutSession({
     let nextReps = s.reps;
     let nextDur = s.durationSec;
 
-    // 1-tap "Accept Previous" ghost auto-fill when confirming an empty row!
+    // 1-tap "Accept Previous" ghost auto-fill when confirming an empty row
     if (nextCompleted && ghost) {
       if (ex?.type === 'timed') {
         if (nextDur == null) nextDur = ghost.durationSec;
@@ -277,18 +292,24 @@ export function ActiveWorkoutSession({
   };
 
   const completedSetsCount = sets.filter((s) => s.completed).length;
+  const sessionPct = sets.length > 0 ? Math.round((completedSetsCount / sets.length) * 100) : 0;
+  const restPct =
+    restTotalSec > 0 ? Math.min(100, Math.max(0, Math.round((restLeftSec / restTotalSec) * 100))) : 0;
 
   return (
-    <div className="max-w-2xl mx-auto space-y-3 pb-24">
-      {/* Active Session Header */}
-      <ObsidianTile liveEdge className="p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="max-w-2xl mx-auto space-y-4 pb-28">
+      {/* Active Session Header (Plane 3: Raised) */}
+      <ObsidianTile variant="raised" className="p-5 space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="flex items-center gap-2 os-mono text-xs uppercase tracking-wider" style={{ color: 'var(--os-shine-bright)' }}>
-              <span className="w-2 h-2 rounded-full animate-pulse" style={{ background: 'var(--os-shine)', boxShadow: '0 0 8px var(--os-shine)' }} />
+            <div className="flex items-center gap-2 os-mono text-[11px] uppercase tracking-[0.09em]" style={{ color: 'var(--os-ink-secondary)' }}>
+              <span
+                className="w-2 h-2 rounded-full animate-pulse"
+                style={{ background: 'var(--os-signal)', boxShadow: '0 0 8px rgba(255,255,255,0.4)' }}
+              />
               <span>Active Session · Offline-Safe</span>
             </div>
-            <h1 className="os-display text-lg mt-0.5">
+            <h1 className="os-display text-lg mt-1" style={{ color: 'var(--os-ink)' }}>
               {workout.date} · {completedSetsCount}/{sets.length} sets logged
             </h1>
           </div>
@@ -297,7 +318,7 @@ export function ActiveWorkoutSession({
             <button
               type="button"
               onClick={() => void handleDiscard()}
-              className="os-snap px-2.5 py-1.5 well cursor-pointer"
+              className="os-snap px-3 py-2 well well-interactive cursor-pointer"
               style={{ color: 'var(--os-ink-muted)' }}
             >
               Discard
@@ -306,7 +327,7 @@ export function ActiveWorkoutSession({
               type="button"
               disabled={finishing}
               onClick={() => void handleFinish()}
-              className="os-snap chrome-btn px-3.5 py-1.5 rounded-lg font-semibold cursor-pointer flex items-center gap-1.5"
+              className="os-snap chrome-btn px-4 py-2 rounded-[10px] font-semibold cursor-pointer flex items-center gap-1.5"
             >
               <Trophy className="w-3.5 h-3.5" />
               <span>{finishing ? 'Finishing...' : 'Finish Workout'}</span>
@@ -314,9 +335,16 @@ export function ActiveWorkoutSession({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 text-xs pt-2" style={{ borderTop: '1px solid var(--os-border)' }}>
-          <label className="flex items-center gap-1.5 well px-2.5 py-1">
-            <span style={{ color: 'var(--os-ink-muted)' }}>BW ({weightUnit}):</span>
+        {/* Session Set Progress Track */}
+        <div className="h-1.5 w-full progress-track">
+          <div className="h-full progress-fill" style={{ width: `${sessionPct}%` }} />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 text-xs pt-1">
+          <label className="flex items-center gap-2 well well-interactive px-3 py-1.5">
+            <span className="os-mono text-[11px]" style={{ color: 'var(--os-ink-muted)' }}>
+              BW ({weightUnit})
+            </span>
             <input
               type="number"
               step="0.1"
@@ -329,10 +357,11 @@ export function ActiveWorkoutSession({
                 }
               }}
               placeholder="74.0"
-              className="w-14 bg-transparent os-mono font-semibold focus:outline-none"
+              className="w-14 bg-transparent os-mono font-semibold focus:outline-none text-right"
+              style={{ color: 'var(--os-ink)' }}
             />
           </label>
-          <span className="os-mono px-2.5 py-1 well" style={{ color: 'var(--os-ink-muted)' }}>
+          <span className="os-mono text-[11px] px-3 py-1.5 well" style={{ color: 'var(--os-ink-muted)' }}>
             {elapsedMins}m elapsed
           </span>
         </div>
@@ -346,18 +375,20 @@ export function ActiveWorkoutSession({
         let workingIndex = 0;
 
         return (
-          <ObsidianTile key={`${block.exerciseOrder}-${block.exerciseId}`} className="p-4 space-y-3">
+          <ObsidianTile key={`${block.exerciseOrder}-${block.exerciseId}`} className="p-5 space-y-3.5">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <h2 className="os-display text-sm">{ex?.name ?? 'Exercise'}</h2>
-                <div className="os-mono text-xs" style={{ color: 'var(--os-ink-muted)' }}>
+                <h2 className="os-display text-[15px]" style={{ color: 'var(--os-ink)' }}>
+                  {ex?.name ?? 'Exercise'}
+                </h2>
+                <div className="os-mono text-[11px] mt-0.5" style={{ color: 'var(--os-ink-dim)' }}>
                   {ex?.muscleGroup} · {exType} · rest {ex?.defaultRestSec ?? 90}s
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => handleAddSet(block.exerciseId, block.exerciseOrder, block.sets)}
-                className="os-snap text-xs px-2.5 py-1 well cursor-pointer flex items-center gap-1"
+                className="os-snap text-xs px-3 py-1.5 well well-interactive cursor-pointer flex items-center gap-1"
                 style={{ color: 'var(--os-ink-muted)' }}
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -365,8 +396,8 @@ export function ActiveWorkoutSession({
               </button>
             </div>
 
-            <div className="space-y-1.5 text-xs">
-              <div className="grid grid-cols-12 px-2 os-mono" style={{ color: 'var(--os-ink-dim)' }}>
+            <div className="space-y-2 text-xs">
+              <div className="grid grid-cols-12 px-2.5 os-mono text-[10px] uppercase tracking-[0.08em]" style={{ color: 'var(--os-ink-dim)' }}>
                 <span className="col-span-2">SET</span>
                 <span className="col-span-3">PREV</span>
                 {exType === 'timed' ? (
@@ -388,28 +419,31 @@ export function ActiveWorkoutSession({
                 return (
                   <div
                     key={s.id}
-                    className="grid grid-cols-12 items-center gap-1 px-2 py-2 rounded-lg transition-all"
-                    style={{
-                      background: s.completed ? 'var(--os-done-bg)' : 'var(--os-inset-bg)',
-                      border: `1px solid ${s.completed ? 'var(--os-done-border)' : 'var(--os-border)'}`,
-                    }}
+                    className={`grid grid-cols-12 items-center gap-1.5 px-2.5 py-2.5 ${
+                      s.completed ? 'shadow-settled' : 'shadow-item'
+                    }`}
                   >
                     {/* Set # + Tag cycler (W / ● / F) */}
-                    <div className="col-span-2 flex items-center gap-1">
-                      <span className="os-mono">{s.setNo}</span>
+                    <div className="col-span-2 flex items-center gap-1.5">
+                      <span
+                        className="os-mono text-xs"
+                        style={{ color: s.completed ? 'var(--os-ink-dim)' : 'var(--os-ink-secondary)' }}
+                      >
+                        {s.setNo}
+                      </span>
                       <button
                         type="button"
                         onClick={() => cycleTag(s)}
                         title={`Tag: ${s.tag} (tap to cycle Warmup / Working / Failure)`}
-                        className="os-snap os-mono px-1.5 py-0.5 rounded well cursor-pointer text-xs"
+                        className="os-snap os-mono px-1.5 py-0.5 rounded well well-interactive cursor-pointer text-[11px]"
                         style={{
                           color:
                             s.tag === 'warmup'
                               ? 'var(--os-ink-dim)'
                               : s.tag === 'failure'
-                                ? 'var(--os-shine-bright)'
-                                : 'var(--os-ink)',
-                          borderColor: s.tag === 'failure' ? 'var(--os-shine-rim)' : 'var(--os-border)',
+                                ? 'var(--os-ink)'
+                                : 'var(--os-ink-secondary)',
+                          borderColor: s.tag === 'failure' ? 'var(--os-border-strong)' : undefined,
                         }}
                       >
                         {s.tag === 'warmup' ? 'W' : s.tag === 'failure' ? 'F' : '●'}
@@ -417,7 +451,7 @@ export function ActiveWorkoutSession({
                     </div>
 
                     {/* Ghost text */}
-                    <span className="col-span-3 os-mono truncate" style={{ color: 'var(--os-ink-muted)' }}>
+                    <span className="col-span-3 os-mono text-[11px] truncate" style={{ color: 'var(--os-ink-dim)' }}>
                       {fmtGhost(ghost, exType)}
                     </span>
 
@@ -433,7 +467,8 @@ export function ActiveWorkoutSession({
                             const v = e.target.value === '' ? null : Number.parseInt(e.target.value, 10);
                             persistSet({ ...s, durationSec: v != null && !Number.isNaN(v) ? v : null });
                           }}
-                          className="w-20 px-2 py-1 well bg-transparent os-mono font-semibold focus:outline-none"
+                          className="w-20 px-2.5 py-1.5 well well-interactive bg-transparent os-mono text-[13px] font-semibold focus:outline-none"
+                          style={{ color: s.completed ? 'var(--os-ink-muted)' : 'var(--os-ink)' }}
                         />
                       </div>
                     ) : exType === 'bodyweight' ? (
@@ -447,7 +482,8 @@ export function ActiveWorkoutSession({
                             const v = e.target.value === '' ? null : Number.parseInt(e.target.value, 10);
                             persistSet({ ...s, reps: v != null && !Number.isNaN(v) ? v : null });
                           }}
-                          className="w-20 px-2 py-1 well bg-transparent os-mono font-semibold focus:outline-none"
+                          className="w-20 px-2.5 py-1.5 well well-interactive bg-transparent os-mono text-[13px] font-semibold focus:outline-none"
+                          style={{ color: s.completed ? 'var(--os-ink-muted)' : 'var(--os-ink)' }}
                         />
                       </div>
                     ) : (
@@ -462,7 +498,8 @@ export function ActiveWorkoutSession({
                               const v = e.target.value === '' ? null : Number.parseFloat(e.target.value);
                               persistSet({ ...s, weightKg: v != null && !Number.isNaN(v) ? v : null });
                             }}
-                            className="w-full px-1.5 py-1 well bg-transparent os-mono font-semibold focus:outline-none"
+                            className="w-full px-2 py-1.5 well well-interactive bg-transparent os-mono text-[13px] font-semibold focus:outline-none"
+                            style={{ color: s.completed ? 'var(--os-ink-muted)' : 'var(--os-ink)' }}
                           />
                         </div>
                         <div className="col-span-2">
@@ -475,29 +512,34 @@ export function ActiveWorkoutSession({
                               const v = e.target.value === '' ? null : Number.parseInt(e.target.value, 10);
                               persistSet({ ...s, reps: v != null && !Number.isNaN(v) ? v : null });
                             }}
-                            className="w-full px-1.5 py-1 well bg-transparent os-mono font-semibold focus:outline-none"
+                            className="w-full px-2 py-1.5 well well-interactive bg-transparent os-mono text-[13px] font-semibold focus:outline-none"
+                            style={{ color: s.completed ? 'var(--os-ink-muted)' : 'var(--os-ink)' }}
                           />
                         </div>
                       </>
                     )}
 
-                    {/* 1-Tap Log & Delete */}
-                    <div className="col-span-3 flex items-center justify-end gap-1">
+                    {/* 1-Tap Log & Delete (Flipped Hierarchy: pending crisp, completed recessed) */}
+                    <div className="col-span-3 flex items-center justify-end gap-1.5">
                       <button
                         type="button"
                         onClick={() => handleToggleComplete(s, ghost, ex)}
-                        className={`os-snap px-2.5 py-1 rounded-md os-mono cursor-pointer ${
-                          s.completed ? 'chrome-btn font-bold' : 'well'
+                        className={`os-snap px-3 py-1.5 rounded-[8px] os-mono text-[11px] font-semibold cursor-pointer flex items-center justify-center ${
+                          s.completed ? 'well' : 'shadow-item'
                         }`}
-                        style={s.completed ? undefined : { color: 'var(--os-ink)' }}
+                        style={
+                          s.completed
+                            ? { color: 'var(--os-ink-secondary)', borderColor: 'var(--os-border-strong)' }
+                            : { color: 'var(--os-ink)', borderColor: 'var(--os-border-strong)' }
+                        }
                       >
-                        {s.completed ? <Check className="w-3.5 h-3.5" strokeWidth={2.8} /> : 'Log'}
+                        {s.completed ? <Check className="w-3.5 h-3.5" strokeWidth={2.6} /> : 'Log'}
                       </button>
                       <button
                         type="button"
                         onClick={() => handleDeleteSet(s.id)}
                         aria-label="Delete set"
-                        className="p-1 cursor-pointer"
+                        className="p-1 rounded hover:bg-white/[0.06] cursor-pointer"
                         style={{ color: 'var(--os-ink-dim)' }}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -512,13 +554,13 @@ export function ActiveWorkoutSession({
       })}
 
       {/* Add Exercise + Session Notes */}
-      <ObsidianTile className="p-4 space-y-3 text-xs">
+      <ObsidianTile variant="quiet" className="p-5 space-y-3 text-xs">
         <div className="flex items-center gap-2">
           <select
             value={addingExId}
             onChange={(e) => setAddingExId(e.target.value)}
-            className="flex-1 px-3 py-2 well"
-            style={{ background: 'var(--os-canvas)', color: 'var(--os-ink)' }}
+            className="flex-1 px-3 py-2 well well-interactive focus:outline-none"
+            style={{ background: 'var(--os-well-bg)', color: 'var(--os-ink)' }}
           >
             <option value="">+ Add exercise to session...</option>
             {exercises.map((ex) => (
@@ -531,7 +573,7 @@ export function ActiveWorkoutSession({
             type="button"
             disabled={!addingExId}
             onClick={handleAddExercise}
-            className="os-snap chrome-btn px-3.5 py-2 rounded-lg font-semibold cursor-pointer disabled:opacity-40"
+            className="os-snap chrome-btn px-4 py-2 rounded-[10px] font-semibold cursor-pointer disabled:opacity-35"
           >
             Add
           </button>
@@ -543,41 +585,53 @@ export function ActiveWorkoutSession({
           onChange={(e) => setNotes(e.target.value)}
           onBlur={() => void api.updateWorkout(workout.id, { notes })}
           placeholder="Session notes (sleep feel, joint cues, next session target)..."
-          className="w-full p-2.5 os-mono well bg-transparent focus:outline-none resize-none"
+          className="w-full p-3 os-mono well well-interactive bg-transparent focus:outline-none resize-none placeholder:text-[var(--os-ink-dim)]"
         />
       </ObsidianTile>
 
-      {/* Auto-Starting Sticky Rest Timer Pill */}
+      {/* Auto-Starting Sticky Rest Timer Pill with Live Draining Progress Hairline */}
       {restEndEpoch && restLeftSec > 0 && (
-        <div className="fixed bottom-20 md:bottom-5 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-md">
-          <div className="obsidian-tile live-shine-edge px-4 py-3 flex items-center justify-between">
+        <div className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-md">
+          <div className="obsidian-tile obsidian-tile-raised relative overflow-hidden px-4 py-3 flex items-center justify-between">
+            {/* Live Draining Top Hairline */}
+            <div
+              className="absolute top-0 left-0 h-[2px] progress-fill"
+              style={{ width: `${restPct}%`, borderRadius: 0 }}
+            />
+
             <div className="flex items-center gap-2.5">
               <span
                 className="w-2 h-2 rounded-full animate-pulse"
-                style={{ background: 'var(--os-shine)', boxShadow: '0 0 10px var(--os-shine)' }}
+                style={{ background: 'var(--os-signal)', boxShadow: '0 0 10px rgba(255,255,255,0.45)' }}
               />
-              <span className="text-xs font-medium">Rest Timer</span>
-              <span className="os-mono text-base font-bold">{fmtSec(restLeftSec)}</span>
+              <span className="text-xs font-medium" style={{ color: 'var(--os-ink-muted)' }}>
+                Rest
+              </span>
+              <span className="os-mono text-base font-semibold" style={{ color: 'var(--os-ink)' }}>
+                {fmtSec(restLeftSec)}
+              </span>
             </div>
             <div className="flex items-center gap-1.5 text-xs os-mono">
               <button
                 type="button"
                 onClick={() => nudgeRest(-15)}
-                className="os-snap px-2 py-1 well cursor-pointer"
+                className="os-snap px-2.5 py-1 well well-interactive cursor-pointer"
+                style={{ color: 'var(--os-ink-muted)' }}
               >
                 -15s
               </button>
               <button
                 type="button"
                 onClick={() => nudgeRest(15)}
-                className="os-snap px-2 py-1 well cursor-pointer"
+                className="os-snap px-2.5 py-1 well well-interactive cursor-pointer"
+                style={{ color: 'var(--os-ink-secondary)' }}
               >
                 +15s
               </button>
               <button
                 type="button"
                 onClick={() => setRestEndEpoch(null)}
-                className="os-snap chrome-btn px-2.5 py-1 rounded-md font-semibold cursor-pointer"
+                className="os-snap chrome-btn px-3 py-1 rounded-md font-semibold cursor-pointer"
               >
                 Skip
               </button>

@@ -59,29 +59,40 @@ export function TargetsBox({ currentDate }: TargetsBoxProps) {
   };
 
   return (
-    <ObsidianTile className="p-3.5 space-y-2.5 text-xs">
+    <ObsidianTile variant="quiet" className="p-4 space-y-3 text-xs">
       <div className="flex items-center justify-between gap-2">
-        <span className="os-display text-xs uppercase tracking-wider" style={{ color: 'var(--os-ink-muted)' }}>
+        <span
+          className="os-mono text-[11px] uppercase tracking-[0.09em]"
+          style={{ color: 'var(--os-ink-muted)' }}
+        >
           Targets
         </span>
-        <div className="inline-flex p-0.5 well os-mono">
+        <div className="inline-flex p-0.5 well os-mono text-[11px]">
           <button
             type="button"
             onClick={() => setPeriodTab('weekly')}
-            className={`os-snap px-2 py-0.5 rounded cursor-pointer ${
-              periodTab === 'weekly' ? 'chrome-btn font-semibold' : ''
+            className={`os-snap px-2 py-0.5 rounded-[7px] cursor-pointer ${
+              periodTab === 'weekly' ? 'shadow-item font-medium' : ''
             }`}
-            style={periodTab === 'weekly' ? undefined : { color: 'var(--os-ink-muted)' }}
+            style={{
+              background: periodTab === 'weekly' ? 'var(--os-inset-active)' : 'transparent',
+              color: periodTab === 'weekly' ? 'var(--os-ink)' : 'var(--os-ink-muted)',
+              border: periodTab === 'weekly' ? '1px solid var(--os-border-strong)' : '1px solid transparent',
+            }}
           >
             {weekKey.slice(5)}
           </button>
           <button
             type="button"
             onClick={() => setPeriodTab('monthly')}
-            className={`os-snap px-2 py-0.5 rounded cursor-pointer ${
-              periodTab === 'monthly' ? 'chrome-btn font-semibold' : ''
+            className={`os-snap px-2 py-0.5 rounded-[7px] cursor-pointer ${
+              periodTab === 'monthly' ? 'shadow-item font-medium' : ''
             }`}
-            style={periodTab === 'monthly' ? undefined : { color: 'var(--os-ink-muted)' }}
+            style={{
+              background: periodTab === 'monthly' ? 'var(--os-inset-active)' : 'transparent',
+              color: periodTab === 'monthly' ? 'var(--os-ink)' : 'var(--os-ink-muted)',
+              border: periodTab === 'monthly' ? '1px solid var(--os-border-strong)' : '1px solid transparent',
+            }}
           >
             {monthKey}
           </button>
@@ -97,26 +108,36 @@ export function TargetsBox({ currentDate }: TargetsBoxProps) {
         {items.map((t) => (
           <div
             key={t.id}
-            className="group flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg"
-            style={{
-              background: t.completed ? 'var(--os-done-bg)' : 'var(--os-inset-bg)',
-              border: `1px solid ${t.completed ? 'var(--os-done-border)' : 'var(--os-border)'}`,
-            }}
+            className={`group flex items-center justify-between gap-2 px-2.5 py-2 ${
+              t.completed ? 'shadow-settled' : 'shadow-item'
+            }`}
           >
             <button
               type="button"
               onClick={() => updateMutation.mutate({ id: t.id, completed: !t.completed })}
-              className="os-snap flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+              className="os-snap flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
             >
               <span
-                className={`w-3.5 h-3.5 rounded flex items-center justify-center shrink-0 ${
-                  t.completed ? 'chrome-btn font-bold' : ''
-                }`}
-                style={t.completed ? undefined : { border: '1.5px solid var(--os-border-strong)' }}
+                className="w-4 h-4 rounded-[4px] flex items-center justify-center shrink-0"
+                style={
+                  t.completed
+                    ? {
+                        background: 'var(--os-inset-active)',
+                        border: '1px solid var(--os-border-strong)',
+                        color: 'var(--os-ink)',
+                      }
+                    : {
+                        background: 'var(--os-well-bg)',
+                        border: '1.5px solid var(--os-border-strong)',
+                      }
+                }
               >
-                {t.completed && <Check className="w-2.5 h-2.5" strokeWidth={2.8} />}
+                {t.completed && <Check className="w-2.5 h-2.5" strokeWidth={2.7} />}
               </span>
-              <span className={`truncate ${t.completed ? 'line-through opacity-50' : ''}`}>
+              <span
+                className={`text-[13px] truncate ${t.completed ? 'line-through' : ''}`}
+                style={{ color: t.completed ? 'var(--os-ink-dim)' : 'var(--os-ink-secondary)' }}
+              >
                 {t.title}
               </span>
             </button>
@@ -127,19 +148,19 @@ export function TargetsBox({ currentDate }: TargetsBoxProps) {
               className="opacity-0 group-hover:opacity-100 p-0.5 cursor-pointer transition-opacity"
               style={{ color: 'var(--os-ink-dim)' }}
             >
-              <Trash2 className="w-3 h-3" />
+              <Trash2 className="w-3.5 h-3.5" />
             </button>
           </div>
         ))}
       </div>
 
-      <form onSubmit={handleAdd} className="flex items-center gap-1.5 px-2 py-1.5 well">
+      <form onSubmit={handleAdd} className="flex items-center gap-2 px-2.5 py-2 well well-interactive">
         <Plus className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--os-ink-dim)' }} />
         <input
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           placeholder={`Add ${periodTab} target...`}
-          className="w-full bg-transparent focus:outline-none"
+          className="w-full bg-transparent text-[13px] focus:outline-none placeholder:text-[var(--os-ink-dim)]"
           style={{ color: 'var(--os-ink)' }}
         />
       </form>

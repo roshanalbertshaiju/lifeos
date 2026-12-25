@@ -19,6 +19,26 @@ function formatClock(iso: string | null): string {
   return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
 }
 
+function toInputTime(iso: string | null, fallback: string): string {
+  const formatted = formatClock(iso);
+  return formatted === '--:--' ? fallback : formatted;
+}
+
+function buildSleepWindowIso(date: string, bedTime: string, wakeTime: string): { sleepStart: string; sleepEnd: string } | null {
+  const [bh, bm] = bedTime.split(':').map(Number);
+  const [wh, wm] = wakeTime.split(':').map(Number);
+  if (bh == null || bm == null || wh == null || wm == null || Number.isNaN(bh) || Number.isNaN(wh)) {
+    return null;
+  }
+  const bedDate = bh >= 12 ? addDays(date, -1) : date;
+  const start = new Date(`${bedDate}T${String(bh).padStart(2, '0')}:${String(bm).padStart(2, '0')}:00.000Z`);
+  let end = new Date(`${date}T${String(wh).padStart(2, '0')}:${String(wm).padStart(2, '0')}:00.000Z`);
+  if (end.getTime() <= start.getTime()) {
+    end = new Date(end.getTime() + 24 * 60 * 60_000);
+  }
+  return { sleepStart: start.toISOString(), sleepEnd: end.toISOString() };
+}
+
 const ENERGY_BAR_HEIGHTS = [42, 56, 70, 85, 100];
 
 export function VitalsStrip({
@@ -35,6 +55,9 @@ export function VitalsStrip({
   const [bwInput, setBwInput] = useState(
     dailyLog.bodyweightKg != null ? String(dailyLog.bodyweightKg) : '',
   );
+  const [editingSleep, setEditingSleep] = useState(false);
+  const [bedDraft, setBedDraft] = useState(() => toInputTime(dailyLog.sleepStart, '23:30'));
+  const [wakeDraft, setWakeDraft] = useState(() => toInputTime(dailyLog.sleepEnd, '07:00'));
 
   useEffect(() => {
     setPhoneInput(dailyLog.phoneMinsManual != null ? String(dailyLog.phoneMinsManual) : '');
@@ -43,6 +66,11 @@ export function VitalsStrip({
   useEffect(() => {
     setBwInput(dailyLog.bodyweightKg != null ? String(dailyLog.bodyweightKg) : '');
   }, [dailyLog.bodyweightKg, date]);
+
+  useEffect(() => {
+    setBedDraft(toInputTime(dailyLog.sleepStart, '23:30'));
+    setWakeDraft(toInputTime(dailyLog.sleepEnd, '07:00'));
+  }, [dailyLog.sleepStart, dailyLog.sleepEnd, date]);
 
   const sleepMins = calculateSleepMinutes(dailyLog.sleepStart, dailyLog.sleepEnd);
 
@@ -62,6 +90,16 @@ export function VitalsStrip({
     const endMs = Date.parse(dailyLog.sleepEnd) + deltaMins * 60_000;
     if (endMs <= startMs + 30 * 60_000) return;
     onPatchDailyLog({ sleepEnd: new Date(endMs).toISOString() });
+  };
+
+  const commitSleepTimes = (nextBed: string, nextWake: string) => {
+    const built = buildSleepWindowIso(date, nextBed, nextWake);
+    if (!built) return;
+    onPatchDailyLog({
+      sleepStart: built.sleepStart,
+      sleepEnd: built.sleepEnd,
+      sleepQuality: dailyLog.sleepQuality ?? 4,
+    });
   };
 
   const cycleSleepQuality = () => {
@@ -98,16 +136,25 @@ export function VitalsStrip({
       {/* Sleep (4 cols desktop, full width mobile) */}
       <ObsidianTile className="p-4 col-span-2 lg:col-span-4 flex flex-col justify-between gap-3">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0">
             <span
-              className="os-mono text-[11px] uppercase tracking-[0.08em]"
+              className="os-mono text-[11px] uppercase tracking-[0.08em] shrink-0"
               style={{ color: 'var(--os-ink-muted)' }}
             >
               Sleep
             </span>
-            <span className="os-mono text-[11px] truncate" style={{ color: 'var(--os-ink-dim)' }}>
+            <button
+              type="button"
+              onClick={() => setEditingSleep((v) => !v)}
+              title="Click to edit bedtime & wake time"
+              className="os-snap os-mono text-[11px] px-1.5 py-0.5 rounded-md truncate cursor-pointer hover:bg-white/[0.05]"
+              style={{
+                color: editingSleep ? 'var(--os-ink)' : 'var(--os-ink-dim)',
+                border: editingSleep ? '1px solid var(--os-border-strong)' : '1px solid transparent',
+              }}
+            >
               {formatClock(dailyLog.sleepStart)} → {formatClock(dailyLog.sleepEnd)}
-            </span>
+            </button>
           </div>
           <button
             type="button"
@@ -120,29 +167,76 @@ export function VitalsStrip({
           </button>
         </div>
 
-        <div className="flex items-end justify-between gap-2">
-          <div className="os-display os-mono text-[23px] leading-none" style={{ color: 'var(--os-ink)' }}>
-            {formatMinutesAsHm(sleepMins)}
-          </div>
-          <div className="flex items-center gap-1">
+        {editingSleep ? (
+          <div className="flex items-center gap-1.5">
+            <label className="flex-1 well well-interactive px-2 py-1 flex items-center justify-between gap-1">
+              <span className="os-mono text-[10px] uppercase" style={{ color: 'var(--os-ink-dim)' }}>
+                Bed
+              </span>
+              <input
+                type="time"
+                value={bedDraft}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setBedDraft(v);
+                  if (v) commitSleepTimes(v, wakeDraft);
+                }}
+                aria-label="Bedtime"
+                className="os-mono text-xs bg-transparent focus:outline-none w-[72px]"
+                style={{ color: 'var(--os-ink)' }}
+              />
+            </label>
+            <label className="flex-1 well well-interactive px-2 py-1 flex items-center justify-between gap-1">
+              <span className="os-mono text-[10px] uppercase" style={{ color: 'var(--os-ink-dim)' }}>
+                Wake
+              </span>
+              <input
+                type="time"
+                value={wakeDraft}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setWakeDraft(v);
+                  if (v) commitSleepTimes(bedDraft, v);
+                }}
+                aria-label="Wake time"
+                className="os-mono text-xs bg-transparent focus:outline-none w-[72px]"
+                style={{ color: 'var(--os-ink)' }}
+              />
+            </label>
             <button
               type="button"
-              onClick={() => nudgeSleep(-15)}
-              className="os-snap os-mono text-[11px] px-2 py-1.5 well well-interactive cursor-pointer"
-              style={{ color: 'var(--os-ink-muted)' }}
-            >
-              -15m
-            </button>
-            <button
-              type="button"
-              onClick={() => nudgeSleep(15)}
-              className="os-snap os-mono text-[11px] px-2 py-1.5 well well-interactive cursor-pointer"
+              onClick={() => setEditingSleep(false)}
+              className="os-snap os-mono text-[11px] px-2 py-1.5 well well-interactive cursor-pointer shrink-0"
               style={{ color: 'var(--os-ink-secondary)' }}
             >
-              +15m
+              OK
             </button>
           </div>
-        </div>
+        ) : (
+          <div className="flex items-end justify-between gap-2">
+            <div className="os-display os-mono text-[23px] leading-none" style={{ color: 'var(--os-ink)' }}>
+              {formatMinutesAsHm(sleepMins)}
+            </div>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => nudgeSleep(-15)}
+                className="os-snap os-mono text-[11px] px-2 py-1.5 well well-interactive cursor-pointer"
+                style={{ color: 'var(--os-ink-muted)' }}
+              >
+                -15m
+              </button>
+              <button
+                type="button"
+                onClick={() => nudgeSleep(15)}
+                className="os-snap os-mono text-[11px] px-2 py-1.5 well well-interactive cursor-pointer"
+                style={{ color: 'var(--os-ink-secondary)' }}
+              >
+                +15m
+              </button>
+            </div>
+          </div>
+        )}
       </ObsidianTile>
 
       {/* Phone Screen Time (3 cols desktop) */}

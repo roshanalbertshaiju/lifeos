@@ -163,6 +163,17 @@ export function InsightsView() {
   const data = insightsQuery.data;
   const wr = data.weeklyReview;
 
+  const phoneDays = data.phoneVsFocus.series.filter((p) => p.phoneHours != null);
+  const avgPhoneHrs =
+    phoneDays.length > 0
+      ? phoneDays.reduce((acc, p) => acc + (p.phoneHours ?? 0), 0) / phoneDays.length
+      : null;
+  const avgFocusHrs =
+    data.phoneVsFocus.series.length > 0
+      ? data.phoneVsFocus.series.reduce((acc, p) => acc + p.deepWorkHours, 0) /
+        data.phoneVsFocus.series.length
+      : null;
+
   return (
     <div className="p-4 sm:p-6 lg:p-7 max-w-7xl mx-auto space-y-5">
       {/* Header + Range Selector */}
@@ -496,14 +507,14 @@ export function InsightsView() {
               >
                 Phone vs. Deep Work (hrs)
               </div>
-              <div className="flex items-center gap-4 mt-1.5 text-xs os-mono">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1.5 text-xs os-mono">
                 <span className="flex items-center gap-1.5" style={{ color: 'var(--os-ink-muted)' }}>
                   <span className="w-2.5 h-2.5 rounded-[3px] inline-block" style={{ background: '#3F3F48' }} />
-                  Phone
+                  Phone {avgPhoneHrs != null ? `(${avgPhoneHrs.toFixed(1)}h avg)` : ''}
                 </span>
                 <span className="flex items-center gap-1.5" style={{ color: 'var(--os-ink)' }}>
                   <span className="w-2.5 h-2.5 rounded-[3px] inline-block" style={{ background: '#EAEAEF' }} />
-                  Deep Work
+                  Deep Work {avgFocusHrs != null ? `(${avgFocusHrs.toFixed(1)}h avg)` : ''}
                 </span>
               </div>
             </div>
