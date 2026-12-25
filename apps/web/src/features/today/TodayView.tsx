@@ -68,14 +68,14 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
 
   if (todayQuery.isLoading) {
     return (
-      <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-3">
-        <div className="h-12 rounded-xl well animate-pulse" />
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-          <div className="lg:col-span-8 space-y-3">
+      <div className="p-4 sm:p-6 lg:p-7 max-w-7xl mx-auto space-y-4">
+        <div className="h-14 rounded-2xl well animate-pulse" />
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div className="lg:col-span-8 space-y-4">
             <div className="h-24 rounded-2xl well animate-pulse" />
-            <div className="h-72 rounded-2xl well animate-pulse" />
+            <div className="h-80 rounded-2xl well animate-pulse" />
           </div>
-          <div className="lg:col-span-4 h-96 rounded-2xl well animate-pulse" />
+          <div className="lg:col-span-4 h-[420px] rounded-2xl well animate-pulse" />
         </div>
       </div>
     );
@@ -95,6 +95,13 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
   }
 
   const data = todayQuery.data;
+  const top3Done = data.top3.filter((t) => t.status === 'done').length;
+  const scheduledHabits = data.habits.filter((h) => h.isScheduledToday);
+  const habitsDone = scheduledHabits.filter((h) => h.log?.completed).length;
+  const totalCoreUnits = data.top3.length + scheduledHabits.length;
+  const completedCoreUnits = top3Done + habitsDone;
+  const dailyCompletionPct =
+    totalCoreUnits > 0 ? Math.round((completedCoreUnits / totalCoreUnits) * 100) : 0;
 
   return (
     <div className="flex flex-col min-h-full">
@@ -102,42 +109,44 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
       <header
         style={{
           borderBottom: '1px solid var(--os-border)',
-          background: 'var(--os-sidebar)',
-          backdropFilter: 'blur(20px)',
-          WebkitBackdropFilter: 'blur(20px)',
+          background: 'var(--os-header)',
+          backdropFilter: 'blur(18px)',
+          WebkitBackdropFilter: 'blur(18px)',
+          boxShadow: '0 8px 24px -16px rgba(0, 0, 0, 0.85)',
         }}
-        className="sticky top-0 z-20 px-4 sm:px-6 py-3"
+        className="sticky top-0 z-20 px-4 sm:px-6 lg:px-7 py-3.5"
       >
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-2.5">
+        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            {/* Date Stepper */}
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => onChangeDate(addDays(date, -1))}
                 aria-label="Previous day"
-                className="os-snap p-1.5 well cursor-pointer"
+                className="os-snap p-1.5 well well-interactive cursor-pointer"
                 style={{ color: 'var(--os-ink-muted)' }}
               >
-                <ChevronLeft className="w-3.5 h-3.5" />
+                <ChevronLeft className="w-4 h-4" />
               </button>
-              <h1 className="os-display text-base sm:text-lg px-1.5">
+              <h1 className="os-display text-[17px] sm:text-lg px-2" style={{ color: 'var(--os-ink)' }}>
                 {formatReadableDate(date)}
               </h1>
               <button
                 type="button"
                 onClick={() => onChangeDate(addDays(date, 1))}
                 aria-label="Next day"
-                className="os-snap p-1.5 well cursor-pointer"
+                className="os-snap p-1.5 well well-interactive cursor-pointer"
                 style={{ color: 'var(--os-ink-muted)' }}
               >
-                <ChevronRight className="w-3.5 h-3.5" />
+                <ChevronRight className="w-4 h-4" />
               </button>
               {!isViewingToday && (
                 <button
                   type="button"
                   onClick={() => onChangeDate(logicalToday)}
-                  className="os-snap os-mono text-xs px-2 py-1 well cursor-pointer"
-                  style={{ color: 'var(--os-shine-bright)', borderColor: 'var(--os-shine-rim)' }}
+                  className="os-snap os-mono text-[11px] px-2.5 py-1 well well-interactive cursor-pointer ml-1"
+                  style={{ color: 'var(--os-ink)', borderColor: 'var(--os-border-strong)' }}
                 >
                   Today
                 </button>
@@ -146,21 +155,21 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
 
             {/* Upcoming 14-day Deadline Countdown Pills */}
             {data.deadlines.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <div className="hidden sm:flex flex-wrap items-center gap-1.5 text-[11px]">
                 {data.deadlines.slice(0, 3).map((d) => {
                   const urgent = d.daysLeft <= 4;
                   return (
                     <span
                       key={`${d.kind}-${d.id}`}
-                      className="os-mono px-2.5 py-0.5 rounded-full well"
+                      className="os-mono px-2.5 py-1 rounded-full well"
                       style={
                         urgent
-                          ? { borderColor: 'var(--os-shine-rim)', color: 'var(--os-ink)' }
+                          ? { borderColor: 'var(--os-border-strong)', color: 'var(--os-ink)' }
                           : { color: 'var(--os-ink-muted)' }
                       }
                     >
                       {d.title.length > 20 ? `${d.title.slice(0, 20)}…` : d.title} ·{' '}
-                      <span style={urgent ? { color: 'var(--os-shine-bright)' } : undefined}>
+                      <span style={{ color: urgent ? 'var(--os-ink)' : 'var(--os-ink-dim)' }}>
                         {d.daysLeft < 0
                           ? `${Math.abs(d.daysLeft)}d late`
                           : d.daysLeft === 0
@@ -174,12 +183,30 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-3">
+            {/* Minimalist Daily Completion Progress Meter */}
+            {totalCoreUnits > 0 && (
+              <div
+                className="hidden sm:flex items-center gap-2.5 px-3 py-1.5 well"
+                title={`${completedCoreUnits} of ${totalCoreUnits} daily priorities & habits cleared`}
+              >
+                <div className="w-20 lg:w-24 h-1.5 progress-track">
+                  <div
+                    className="h-full progress-fill"
+                    style={{ width: `${dailyCompletionPct}%` }}
+                  />
+                </div>
+                <span className="os-mono text-[11px] font-medium" style={{ color: 'var(--os-ink-secondary)' }}>
+                  {dailyCompletionPct}%
+                </span>
+              </div>
+            )}
+
             <button
               type="button"
               onClick={toggleTheme}
               aria-label="Toggle theme"
-              className="md:hidden os-snap p-2 well cursor-pointer"
+              className="md:hidden os-snap p-2 well well-interactive cursor-pointer"
               style={{ color: 'var(--os-ink-muted)' }}
             >
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
@@ -188,23 +215,23 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
             <button
               type="button"
               onClick={onOpenShutdown}
-              className={`os-snap px-3.5 py-1.5 text-xs font-semibold cursor-pointer flex items-center gap-1.5 ${
-                data.dailyLog.shutdownDone ? 'well' : 'chrome-btn'
+              className={`os-snap px-3.5 py-2 text-xs font-semibold cursor-pointer flex items-center gap-2 ${
+                data.dailyLog.shutdownDone ? 'shadow-settled' : 'chrome-btn'
               }`}
               style={{
                 borderRadius: 'var(--os-radius-sm)',
-                borderColor: data.dailyLog.shutdownDone ? 'var(--os-shine-rim)' : undefined,
+                color: data.dailyLog.shutdownDone ? 'var(--os-ink-secondary)' : undefined,
               }}
             >
               {data.dailyLog.shutdownDone ? (
                 <>
-                  <Check className="w-3.5 h-3.5" style={{ color: 'var(--os-shine-bright)' }} />
+                  <Check className="w-3.5 h-3.5" style={{ color: 'var(--os-ink)' }} />
                   <span>Shutdown Done</span>
                 </>
               ) : (
                 <>
-                  <span>Start Shutdown</span>
-                  <span className="os-mono opacity-65">60s</span>
+                  <span>Shutdown</span>
+                  <span className="os-mono text-[11px] opacity-60">60s</span>
                 </>
               )}
             </button>
@@ -212,11 +239,11 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
         </div>
       </header>
 
-      {/* Main 12-Col Asymmetric Bento Grid (8-col Workspace + 4-col Scratchpad Rail) */}
-      <div className="p-4 sm:p-6 max-w-7xl w-full mx-auto">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
+      {/* Main 12-Col Asymmetric Bento Grid (8-col Workspace + 4-col Quiet Scratchpad Rail) */}
+      <div className="p-4 sm:p-6 lg:p-7 max-w-7xl w-full mx-auto">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
           {/* Left + Center Workspace (8 cols) */}
-          <div className="lg:col-span-8 space-y-3">
+          <div className="lg:col-span-8 space-y-4">
             <VitalsStrip
               date={date}
               dailyLog={data.dailyLog}
@@ -226,7 +253,7 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
               onPatchDailyLog={(patch) => dailyLogMutation.mutate(patch)}
             />
 
-            <div className="grid grid-cols-1 xl:grid-cols-12 gap-3 items-start">
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
               <div className="xl:col-span-7">
                 <ExecutionBento
                   date={date}
@@ -260,7 +287,7 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
             </div>
           </div>
 
-          {/* Right Writing Rail (4 cols, full height) */}
+          {/* Right Writing Rail (4 cols, quiet Plane 2B sidecar) */}
           <div className="lg:col-span-4 lg:self-stretch">
             <ScratchpadRail
               date={date}

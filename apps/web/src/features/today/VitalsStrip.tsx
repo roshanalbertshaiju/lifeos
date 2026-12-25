@@ -19,6 +19,8 @@ function formatClock(iso: string | null): string {
   return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
 }
 
+const ENERGY_BAR_HEIGHTS = [42, 56, 70, 85, 100];
+
 export function VitalsStrip({
   date,
   dailyLog,
@@ -92,33 +94,41 @@ export function VitalsStrip({
   };
 
   return (
-    <div className="grid grid-cols-2 lg:grid-cols-12 gap-3">
-      {/* Sleep (5 cols desktop, full width mobile) */}
-      <ObsidianTile className="p-3.5 col-span-2 lg:col-span-5 flex flex-col justify-between">
-        <div className="flex items-center justify-between text-xs" style={{ color: 'var(--os-ink-muted)' }}>
-          <span className="os-mono">
-            Sleep · {formatClock(dailyLog.sleepStart)} → {formatClock(dailyLog.sleepEnd)}
-          </span>
+    <div className="grid grid-cols-2 lg:grid-cols-12 gap-3.5">
+      {/* Sleep (4 cols desktop, full width mobile) */}
+      <ObsidianTile className="p-4 col-span-2 lg:col-span-4 flex flex-col justify-between gap-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className="os-mono text-[11px] uppercase tracking-[0.08em]"
+              style={{ color: 'var(--os-ink-muted)' }}
+            >
+              Sleep
+            </span>
+            <span className="os-mono text-[11px] truncate" style={{ color: 'var(--os-ink-dim)' }}>
+              {formatClock(dailyLog.sleepStart)} → {formatClock(dailyLog.sleepEnd)}
+            </span>
+          </div>
           <button
             type="button"
             onClick={cycleSleepQuality}
             title="Tap to cycle sleep quality (1-5)"
-            className="os-snap os-mono px-1.5 py-0.5 rounded cursor-pointer hover:bg-white/5"
-            style={{ color: dailyLog.sleepQuality ? 'var(--os-ink)' : 'var(--os-ink-dim)' }}
+            className="os-snap os-mono text-[11px] px-2 py-0.5 well well-interactive cursor-pointer shrink-0"
+            style={{ color: dailyLog.sleepQuality ? 'var(--os-ink-secondary)' : 'var(--os-ink-dim)' }}
           >
             ★ {dailyLog.sleepQuality ?? '–'}/5
           </button>
         </div>
 
-        <div className="flex items-end justify-between mt-2.5 gap-2">
-          <div className="os-display os-mono text-2xl leading-none">
+        <div className="flex items-end justify-between gap-2">
+          <div className="os-display os-mono text-[23px] leading-none" style={{ color: 'var(--os-ink)' }}>
             {formatMinutesAsHm(sleepMins)}
           </div>
           <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={() => nudgeSleep(-15)}
-              className="os-snap os-mono text-xs px-2 py-1 well cursor-pointer"
+              className="os-snap os-mono text-[11px] px-2 py-1.5 well well-interactive cursor-pointer"
               style={{ color: 'var(--os-ink-muted)' }}
             >
               -15m
@@ -126,8 +136,8 @@ export function VitalsStrip({
             <button
               type="button"
               onClick={() => nudgeSleep(15)}
-              className="os-snap os-mono text-xs px-2 py-1 well cursor-pointer"
-              style={{ color: 'var(--os-ink)' }}
+              className="os-snap os-mono text-[11px] px-2 py-1.5 well well-interactive cursor-pointer"
+              style={{ color: 'var(--os-ink-secondary)' }}
             >
               +15m
             </button>
@@ -136,14 +146,19 @@ export function VitalsStrip({
       </ObsidianTile>
 
       {/* Phone Screen Time (3 cols desktop) */}
-      <ObsidianTile className="p-3.5 col-span-1 lg:col-span-3 flex flex-col justify-between">
-        <div className="flex items-center justify-between text-xs" style={{ color: 'var(--os-ink-muted)' }}>
-          <span>Phone</span>
-          <span className="os-mono capitalize" style={{ color: 'var(--os-ink-dim)' }}>
+      <ObsidianTile className="p-4 col-span-1 lg:col-span-3 flex flex-col justify-between gap-3">
+        <div className="flex items-center justify-between gap-1">
+          <span
+            className="os-mono text-[11px] uppercase tracking-[0.08em]"
+            style={{ color: 'var(--os-ink-muted)' }}
+          >
+            Phone
+          </span>
+          <span className="os-mono text-[10px] capitalize" style={{ color: 'var(--os-ink-dim)' }}>
             {screenTimeSource}
           </span>
         </div>
-        <div className="mt-2.5 flex items-baseline gap-1">
+        <label className="well well-interactive px-3 py-1.5 flex items-baseline justify-between gap-1.5 cursor-text">
           <input
             type="number"
             min={0}
@@ -158,22 +173,34 @@ export function VitalsStrip({
               }
             }}
             aria-label="Phone screen time in minutes"
-            className="os-display os-mono text-xl w-16 bg-transparent focus:outline-none"
+            className="os-display os-mono text-[20px] leading-none w-full min-w-0 bg-transparent focus:outline-none"
             style={{ color: 'var(--os-ink)' }}
           />
-          <span className="os-mono text-xs" style={{ color: 'var(--os-ink-muted)' }}>
-            mins
+          <span className="os-mono text-[11px] shrink-0" style={{ color: 'var(--os-ink-dim)' }}>
+            min
           </span>
-        </div>
+        </label>
       </ObsidianTile>
 
-      {/* Energy Score 1-5 (2 cols desktop) */}
-      <ObsidianTile className="p-3.5 col-span-1 lg:col-span-2 flex flex-col justify-between">
-        <span className="text-xs" style={{ color: 'var(--os-ink-muted)' }}>
-          Energy
-        </span>
-        <div className="mt-2.5 flex items-center gap-1">
-          {[1, 2, 3, 4, 5].map((n) => {
+      {/* Energy Score 1-5 Precision Bar Gauge (2 cols desktop) */}
+      <ObsidianTile className="p-4 col-span-1 lg:col-span-2 flex flex-col justify-between gap-3">
+        <div className="flex items-center justify-between gap-1">
+          <span
+            className="os-mono text-[11px] uppercase tracking-[0.08em]"
+            style={{ color: 'var(--os-ink-muted)' }}
+          >
+            Energy
+          </span>
+          <span className="os-mono text-[11px]" style={{ color: 'var(--os-ink-dim)' }}>
+            {dailyLog.energyScore ?? '–'}/5
+          </span>
+        </div>
+        <div
+          className="well px-2.5 py-2 flex items-end justify-between gap-1.5 h-[36px]"
+          role="group"
+          aria-label="Energy level"
+        >
+          {[1, 2, 3, 4, 5].map((n, idx) => {
             const active = (dailyLog.energyScore ?? 0) >= n;
             return (
               <button
@@ -181,32 +208,33 @@ export function VitalsStrip({
                 type="button"
                 onClick={() => onPatchDailyLog({ energyScore: n })}
                 aria-label={`Energy ${n}`}
-                className={`os-snap w-5 h-6 rounded text-xs os-mono cursor-pointer ${
-                  active ? 'chrome-btn font-semibold' : ''
-                }`}
-                style={
-                  active
-                    ? undefined
-                    : {
-                        background: 'var(--os-inset-bg)',
-                        color: 'var(--os-ink-dim)',
-                        border: '1px solid var(--os-border)',
-                      }
-                }
+                aria-pressed={active}
+                title={`Set energy ${n}/5`}
+                className="os-snap flex-1 h-full flex items-end cursor-pointer group"
               >
-                {n}
+                <span
+                  className="w-full rounded-[3px] transition-all duration-150"
+                  style={{
+                    height: `${ENERGY_BAR_HEIGHTS[idx]}%`,
+                    background: active ? 'var(--os-signal)' : 'rgba(255, 255, 255, 0.08)',
+                    boxShadow: active ? '0 0 8px rgba(255, 255, 255, 0.22)' : 'none',
+                  }}
+                />
               </button>
             );
           })}
         </div>
       </ObsidianTile>
 
-      {/* Bodyweight (2 cols desktop, full width mobile) */}
-      <ObsidianTile className="p-3.5 col-span-2 lg:col-span-2 flex lg:flex-col items-center lg:items-start justify-between">
-        <span className="text-xs" style={{ color: 'var(--os-ink-muted)' }}>
+      {/* Bodyweight (3 cols desktop, full width mobile) */}
+      <ObsidianTile className="p-4 col-span-2 lg:col-span-3 flex lg:flex-col items-center lg:items-stretch justify-between gap-3">
+        <span
+          className="os-mono text-[11px] uppercase tracking-[0.08em]"
+          style={{ color: 'var(--os-ink-muted)' }}
+        >
           Weight
         </span>
-        <div className="lg:mt-2.5 flex items-baseline gap-1">
+        <label className="well well-interactive px-3 py-1.5 flex items-baseline justify-between gap-1.5 cursor-text min-w-[110px] lg:min-w-0">
           <input
             type="number"
             step="0.1"
@@ -220,13 +248,13 @@ export function VitalsStrip({
               if (e.key === 'Enter') e.currentTarget.blur();
             }}
             aria-label="Bodyweight"
-            className="os-display os-mono text-xl w-16 bg-transparent focus:outline-none text-right lg:text-left"
+            className="os-display os-mono text-[20px] leading-none w-full min-w-0 bg-transparent focus:outline-none text-right lg:text-left"
             style={{ color: 'var(--os-ink)' }}
           />
-          <span className="os-mono text-xs" style={{ color: 'var(--os-ink-muted)' }}>
+          <span className="os-mono text-[11px] shrink-0" style={{ color: 'var(--os-ink-dim)' }}>
             {weightUnit}
           </span>
-        </div>
+        </label>
       </ObsidianTile>
     </div>
   );

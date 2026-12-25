@@ -84,11 +84,16 @@ export function ScratchpadRail({
   };
 
   return (
-    <ObsidianTile className="p-4 flex flex-col justify-between gap-3 h-full">
-      <div className="space-y-2.5 flex-1 flex flex-col">
+    <ObsidianTile variant="quiet" className="p-5 flex flex-col justify-between gap-4 h-full">
+      <div className="space-y-3 flex-1 flex flex-col">
         <div className="flex items-center justify-between">
-          <h2 className="os-display text-sm">Daily Scratchpad</h2>
-          <span className="os-mono text-xs" style={{ color: 'var(--os-ink-dim)' }}>
+          <h2 className="os-display text-[15px]" style={{ color: 'var(--os-ink-secondary)' }}>
+            Daily Scratchpad
+          </h2>
+          <span
+            className="os-mono text-[11px]"
+            style={{ color: toast ? 'var(--os-ink)' : 'var(--os-ink-dim)' }}
+          >
             {toast || saveState}
           </span>
         </div>
@@ -101,16 +106,16 @@ export function ScratchpadRail({
             scheduleSave({ scratchpadMd: e.target.value });
           }}
           rows={12}
-          placeholder="Dump thoughts, meeting fragments, ideas... Select a line and promote it in 1 click."
-          className="w-full flex-1 min-h-[220px] resize-none p-3 text-xs leading-relaxed focus:outline-none os-mono well"
+          placeholder="Capture thoughts, meeting fragments, or ideas... Select a line and promote it in 1 click."
+          className="w-full flex-1 min-h-[240px] resize-none p-3.5 text-[13px] leading-relaxed focus:outline-none os-mono well well-interactive placeholder:text-[var(--os-ink-dim)]"
           style={{ color: 'var(--os-ink)' }}
         />
 
-        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
           <button
             type="button"
             onClick={() => void handlePromoteTask()}
-            className="os-snap px-2.5 py-1.5 well cursor-pointer flex items-center gap-1"
+            className="os-snap px-3 py-1.5 well well-interactive cursor-pointer flex items-center gap-1.5"
             style={{ color: 'var(--os-ink-muted)' }}
           >
             <ArrowUpRight className="w-3.5 h-3.5" />
@@ -119,7 +124,7 @@ export function ScratchpadRail({
           <button
             type="button"
             onClick={() => void handlePromoteVault()}
-            className="os-snap px-2.5 py-1.5 well cursor-pointer flex items-center gap-1"
+            className="os-snap px-3 py-1.5 well well-interactive cursor-pointer flex items-center gap-1.5"
             style={{ color: 'var(--os-ink-muted)' }}
           >
             <ArrowUpRight className="w-3.5 h-3.5" />
@@ -129,11 +134,11 @@ export function ScratchpadRail({
       </div>
 
       {/* Collapsible Micro-Reflection Footer */}
-      <div className="pt-3 space-y-2 text-xs" style={{ borderTop: '1px solid var(--os-border)' }}>
+      <div className="pt-4 space-y-2.5 text-xs" style={{ borderTop: '1px solid var(--os-border-subtle)' }}>
         <button
           type="button"
           onClick={() => setReflectionOpen((v) => !v)}
-          className="w-full flex items-center justify-between os-mono uppercase tracking-wider cursor-pointer"
+          className="w-full flex items-center justify-between os-mono text-[11px] uppercase tracking-[0.09em] cursor-pointer"
           style={{ color: 'var(--os-ink-dim)' }}
         >
           <span>Micro-Reflection</span>
@@ -141,9 +146,12 @@ export function ScratchpadRail({
         </button>
 
         {reflectionOpen && (
-          <div className="space-y-1.5">
-            <label className="flex items-center gap-2 px-2.5 py-1.5 well">
-              <span className="os-mono shrink-0 font-semibold" style={{ color: 'var(--os-ink)' }}>
+          <div className="space-y-2">
+            <label className="flex items-center gap-2.5 px-3 py-2 well well-interactive cursor-text">
+              <span
+                className="os-mono text-[11px] w-11 shrink-0 font-medium"
+                style={{ color: 'var(--os-ink-secondary)' }}
+              >
                 Win
               </span>
               <input
@@ -153,12 +161,15 @@ export function ScratchpadRail({
                   scheduleSave({ reflectionWin: e.target.value });
                 }}
                 placeholder="Key win today..."
-                className="w-full bg-transparent focus:outline-none"
+                className="w-full bg-transparent text-[13px] focus:outline-none placeholder:text-[var(--os-ink-dim)]"
                 style={{ color: 'var(--os-ink)' }}
               />
             </label>
-            <label className="flex items-center gap-2 px-2.5 py-1.5 well">
-              <span className="os-mono shrink-0" style={{ color: 'var(--os-ink-muted)' }}>
+            <label className="flex items-center gap-2.5 px-3 py-2 well well-interactive cursor-text">
+              <span
+                className="os-mono text-[11px] w-11 shrink-0"
+                style={{ color: 'var(--os-ink-muted)' }}
+              >
                 Block
               </span>
               <input
@@ -168,12 +179,15 @@ export function ScratchpadRail({
                   scheduleSave({ reflectionBlocker: e.target.value });
                 }}
                 placeholder="What slowed you down..."
-                className="w-full bg-transparent focus:outline-none"
+                className="w-full bg-transparent text-[13px] focus:outline-none placeholder:text-[var(--os-ink-dim)]"
                 style={{ color: 'var(--os-ink)' }}
               />
             </label>
-            <label className="flex items-center gap-2 px-2.5 py-1.5 well">
-              <span className="os-mono shrink-0" style={{ color: 'var(--os-shine-bright)' }}>
+            <label className="flex items-center gap-2.5 px-3 py-2 well well-interactive cursor-text">
+              <span
+                className="os-mono text-[11px] w-11 shrink-0"
+                style={{ color: 'var(--os-ink-secondary)' }}
+              >
                 Next
               </span>
               <input
@@ -183,7 +197,7 @@ export function ScratchpadRail({
                   scheduleSave({ reflectionNext: e.target.value });
                 }}
                 placeholder="First move tomorrow..."
-                className="w-full bg-transparent focus:outline-none"
+                className="w-full bg-transparent text-[13px] focus:outline-none placeholder:text-[var(--os-ink-dim)]"
                 style={{ color: 'var(--os-ink)' }}
               />
             </label>

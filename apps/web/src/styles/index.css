@@ -3,71 +3,160 @@
 :root,
 html.dark {
   color-scheme: dark;
-  --os-canvas: #030304;
-  --os-sidebar: rgba(8, 8, 10, 0.80);
-  --os-tile-bg: linear-gradient(
-    155deg,
-    rgba(255, 255, 255, 0.042) 0%,
-    rgba(16, 16, 19, 0.78) 38%,
-    rgba(8, 8, 10, 0.92) 100%
-  );
-  --os-inset-bg: rgba(255, 255, 255, 0.028);
-  --os-inset-active: rgba(255, 255, 255, 0.075);
-  --os-border: rgba(255, 255, 255, 0.078);
-  --os-border-strong: rgba(255, 255, 255, 0.17);
-  --os-ink: #F5F5F7;
-  --os-ink-muted: #86868F;
-  --os-ink-dim: #52525B;
-  --os-chrome-btn: linear-gradient(145deg, #FFFFFF 0%, #D8D8DF 55%, #A4A4AE 100%);
-  --os-chrome-ink: #050506;
-  --os-done-bg: linear-gradient(145deg, rgba(255, 255, 255, 0.095) 0%, rgba(255, 255, 255, 0.03) 100%);
-  --os-done-border: rgba(255, 255, 255, 0.22);
-  /* 2% Cold Blue Specular Shine — strictly light behavior, never solid fills */
-  --os-shine: #8CC2FF;
-  --os-shine-bright: #D6EAFF;
-  --os-shine-rim: rgba(140, 194, 255, 0.42);
-  --os-shine-soft: rgba(140, 194, 255, 0.11);
-  --os-shine-glow: rgba(120, 182, 255, 0.16);
-  --os-shadow: 0 14px 34px -16px rgba(0, 0, 0, 0.92), inset 0 1px 0 rgba(255, 255, 255, 0.10);
-  --os-skylight-opacity: 0.35;
-  --os-rim-opacity: 1;
-  --os-radius: 15px;
-  --os-radius-sm: 9px;
+
+  /* Plane 0: Obsidian Canvas — dark matte base where real shadows read cleanly */
+  --os-canvas: #09090B;
+  --os-sidebar: #070709;
+  --os-header: rgba(9, 9, 11, 0.86);
+
+  /* Planes 1-3: Recessed Wells, Standard Monolith, Quiet Sidecar, Raised Hero */
+  --os-well-bg: #050507;
+  --os-tile-bg: linear-gradient(180deg, #141418 0%, #0E0E11 100%);
+  --os-tile-quiet: linear-gradient(180deg, #0E0E11 0%, #0B0B0D 100%);
+  --os-tile-raised: linear-gradient(180deg, #19191E 0%, #121216 100%);
+
+  /* Interactive Item Surfaces */
+  --os-inset-bg: #0C0C0F;
+  --os-inset-hover: #141419;
+  --os-inset-active: #18181E;
+  --os-done-bg: #070709;
+  --os-done-border: rgba(255, 255, 255, 0.045);
+
+  /* Whisper Hairlines — Shadows carry depth, borders only define crisp edges */
+  --os-border: rgba(255, 255, 255, 0.055);
+  --os-border-subtle: rgba(255, 255, 255, 0.032);
+  --os-border-strong: rgba(255, 255, 255, 0.13);
+
+  /* Monochrome Ink Hierarchy (WCAG AA/AAA tuned, zero harsh #FFF glare) */
+  --os-ink: #F2F2F5;
+  --os-ink-secondary: #B4B4BE;
+  --os-ink-muted: #7C7C88;
+  --os-ink-dim: #4E4E58;
+
+  /* Pure Luminance Signal (Zero Hue — Silver/White Light Only) */
+  --os-signal: #E8E8ED;
+  --os-signal-bright: #FFFFFF;
+  --os-signal-rim: rgba(255, 255, 255, 0.18);
+  --os-signal-soft: rgba(255, 255, 255, 0.07);
+  --os-signal-glow: rgba(255, 255, 255, 0.038);
+
+  /* Legacy aliases mapped strictly to zero-hue monochrome */
+  --os-shine: var(--os-signal);
+  --os-shine-bright: var(--os-signal-bright);
+  --os-shine-rim: var(--os-signal-rim);
+  --os-shine-soft: var(--os-signal-soft);
+  --os-shine-glow: var(--os-signal-glow);
+
+  /* Primary Button (Matte Brushed Silver Pill) */
+  --os-chrome-btn: linear-gradient(180deg, #F4F4F6 0%, #DCDCE2 100%);
+  --os-chrome-ink: #09090B;
+
+  /* Layered Shadow Architecture (Contact + Ambient + Overhead Catchlight) */
+  --os-shadow:
+    0 2px 5px rgba(0, 0, 0, 0.72),
+    0 18px 38px -12px rgba(0, 0, 0, 0.92),
+    inset 0 1px 0 rgba(255, 255, 255, 0.068);
+  --os-shadow-quiet:
+    0 2px 4px rgba(0, 0, 0, 0.56),
+    0 12px 26px -12px rgba(0, 0, 0, 0.80),
+    inset 0 1px 0 rgba(255, 255, 255, 0.042);
+  --os-shadow-raised:
+    0 4px 10px rgba(0, 0, 0, 0.78),
+    0 26px 54px -14px rgba(0, 0, 0, 0.96),
+    inset 0 1px 0 rgba(255, 255, 255, 0.105);
+  --os-well-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.84),
+    inset 0 1px 1px rgba(0, 0, 0, 0.92),
+    0 1px 0 rgba(255, 255, 255, 0.045);
+  --os-item-shadow:
+    0 2px 5px rgba(0, 0, 0, 0.56),
+    0 8px 18px -8px rgba(0, 0, 0, 0.78),
+    inset 0 1px 0 rgba(255, 255, 255, 0.055);
+  --os-sidebar-shadow: 12px 0 36px -16px rgba(0, 0, 0, 0.88);
+
+  --os-skylight-opacity: 1;
+  --os-radius: 16px;
+  --os-radius-sm: 10px;
 }
 
 html.light {
   color-scheme: light;
-  --os-canvas: #EBEBEF;
-  --os-sidebar: rgba(246, 246, 249, 0.80);
-  --os-tile-bg: linear-gradient(
-    155deg,
-    rgba(255, 255, 255, 0.90) 0%,
-    rgba(247, 247, 250, 0.74) 55%,
-    rgba(235, 236, 241, 0.70) 100%
-  );
-  --os-inset-bg: rgba(10, 10, 14, 0.042);
-  --os-inset-active: rgba(10, 10, 14, 0.088);
-  --os-border: rgba(10, 10, 14, 0.095);
-  --os-border-strong: rgba(10, 10, 14, 0.20);
-  --os-ink: #09090B;
-  --os-ink-muted: #5A5A66;
-  --os-ink-dim: #7F7F8C;
-  --os-chrome-btn: linear-gradient(145deg, #27272D 0%, #111114 55%, #040406 100%);
+  --os-canvas: #ECECEF;
+  --os-sidebar: #E6E6EA;
+  --os-header: rgba(236, 236, 239, 0.86);
+
+  --os-well-bg: #E2E2E7;
+  --os-tile-bg: linear-gradient(180deg, #FFFFFF 0%, #F7F7F9 100%);
+  --os-tile-quiet: linear-gradient(180deg, #F6F6F8 0%, #F0F0F3 100%);
+  --os-tile-raised: linear-gradient(180deg, #FFFFFF 0%, #FAFAFC 100%);
+
+  --os-inset-bg: #F3F3F6;
+  --os-inset-hover: #EAEAEF;
+  --os-inset-active: #E4E4EA;
+  --os-done-bg: #EAEAEF;
+  --os-done-border: rgba(10, 10, 14, 0.06);
+
+  --os-border: rgba(10, 10, 14, 0.08);
+  --os-border-subtle: rgba(10, 10, 14, 0.05);
+  --os-border-strong: rgba(10, 10, 14, 0.18);
+
+  --os-ink: #111114;
+  --os-ink-secondary: #3E3E47;
+  --os-ink-muted: #686874;
+  --os-ink-dim: #92929F;
+
+  --os-signal: #141418;
+  --os-signal-bright: #09090B;
+  --os-signal-rim: rgba(10, 10, 14, 0.22);
+  --os-signal-soft: rgba(10, 10, 14, 0.07);
+  --os-signal-glow: rgba(10, 10, 14, 0.035);
+
+  --os-shine: var(--os-signal);
+  --os-shine-bright: var(--os-signal-bright);
+  --os-shine-rim: var(--os-signal-rim);
+  --os-shine-soft: var(--os-signal-soft);
+  --os-shine-glow: var(--os-signal-glow);
+
+  --os-chrome-btn: linear-gradient(180deg, #222228 0%, #111115 100%);
   --os-chrome-ink: #FAFAFC;
-  --os-done-bg: linear-gradient(145deg, rgba(10, 10, 14, 0.08) 0%, rgba(10, 10, 14, 0.025) 100%);
-  --os-done-border: rgba(10, 10, 14, 0.22);
-  --os-shine: #2563EB;
-  --os-shine-bright: #1D4ED8;
-  --os-shine-rim: rgba(37, 99, 235, 0.34);
-  --os-shine-soft: rgba(37, 99, 235, 0.09);
-  --os-shine-glow: rgba(37, 99, 235, 0.11);
-  --os-shadow: 0 10px 26px -14px rgba(10, 12, 20, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.96);
-  --os-skylight-opacity: 0.18;
-  --os-rim-opacity: 0.85;
+
+  --os-shadow:
+    0 1px 3px rgba(10, 10, 16, 0.06),
+    0 12px 28px -12px rgba(10, 10, 16, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --os-shadow-quiet:
+    0 1px 2px rgba(10, 10, 16, 0.04),
+    0 8px 20px -12px rgba(10, 10, 16, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --os-shadow-raised:
+    0 2px 6px rgba(10, 10, 16, 0.08),
+    0 18px 38px -14px rgba(10, 10, 16, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+  --os-well-shadow:
+    inset 0 2px 5px rgba(10, 10, 16, 0.09),
+    0 1px 0 rgba(255, 255, 255, 0.85);
+  --os-item-shadow:
+    0 1px 3px rgba(10, 10, 16, 0.06),
+    0 4px 10px -6px rgba(10, 10, 16, 0.10),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --os-sidebar-shadow: 8px 0 24px -14px rgba(10, 10, 16, 0.10);
+
+  --os-skylight-opacity: 0.45;
+  --os-radius: 16px;
+  --os-radius-sm: 10px;
 }
 
 * {
   box-sizing: border-box;
+}
+
+button:focus:not(:focus-visible) {
+  outline: none;
+}
+
+button:focus-visible {
+  outline: 1.5px solid rgba(255, 255, 255, 0.32);
+  outline-offset: 2px;
 }
 
 html,
@@ -76,21 +165,44 @@ body,
   min-height: 100%;
   background-color: var(--os-canvas);
   color: var(--os-ink);
-  font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-family: "Inter", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Remove harsh browser number spinners on sculpted vital inputs */
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"] {
+  -moz-appearance: textfield;
+}
+
+/* Monochrome Scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.10);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.18);
 }
 
 .black-metal-canvas {
   position: relative;
   background-color: var(--os-canvas);
-  background-image: repeating-linear-gradient(
-    132deg,
-    rgba(255, 255, 255, 0.011) 0px,
-    rgba(255, 255, 255, 0.011) 1px,
-    transparent 1px,
-    transparent 3px
-  );
 }
 
+/* Neutral overhead studio vignette — zero hue */
 .skylight-caustic {
   position: fixed;
   inset: 0;
@@ -98,42 +210,40 @@ body,
   opacity: var(--os-skylight-opacity);
   z-index: 0;
   background:
-    radial-gradient(46% 20% at 48% -2%, rgba(154, 206, 255, 0.16) 0%, rgba(96, 160, 255, 0.05) 45%, transparent 78%),
-    radial-gradient(24% 14% at 18% 0%, rgba(255, 255, 255, 0.07) 0%, transparent 72%);
+    radial-gradient(56% 28% at 50% -6%, rgba(255, 255, 255, 0.036) 0%, rgba(255, 255, 255, 0.01) 46%, transparent 76%),
+    radial-gradient(85% 65% at 50% 110%, rgba(0, 0, 0, 0.55) 0%, transparent 72%);
 }
 
+/* Plane 2: Standard Monolith Surface */
 .obsidian-tile {
   position: relative;
   background: var(--os-tile-bg);
-  backdrop-filter: blur(20px) saturate(110%);
-  -webkit-backdrop-filter: blur(20px) saturate(110%);
   border: 1px solid var(--os-border);
   border-radius: var(--os-radius);
   box-shadow: var(--os-shadow);
   overflow: hidden;
-  transition: border-color 140ms ease, transform 100ms ease;
+  transition: border-color 180ms ease, box-shadow 180ms ease, transform 120ms ease;
 }
 
-.obsidian-tile::before {
-  content: "";
-  position: absolute;
-  inset: -1px;
-  border-radius: inherit;
-  padding: 1px;
-  pointer-events: none;
-  opacity: var(--os-rim-opacity);
-  background: linear-gradient(
-    132deg,
-    rgba(220, 238, 255, 0.42) 0%,
-    var(--os-shine-rim) 11%,
-    rgba(255, 255, 255, 0.07) 34%,
-    transparent 62%
-  );
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
+/* Plane 2B: Quiet Sidecar Surface */
+.obsidian-tile-quiet {
+  background: var(--os-tile-quiet);
+  border-color: var(--os-border-subtle);
+  box-shadow: var(--os-shadow-quiet);
 }
 
+/* Plane 3: Raised Hero Surface */
+.obsidian-tile-raised {
+  background: var(--os-tile-raised);
+  border-color: rgba(255, 255, 255, 0.085);
+  box-shadow: var(--os-shadow-raised);
+}
+
+html.light .obsidian-tile-raised {
+  border-color: rgba(10, 10, 14, 0.11);
+}
+
+/* Subtle neutral pointer sheen — calm, never distracting */
 .obsidian-tile::after {
   content: "";
   position: absolute;
@@ -141,12 +251,11 @@ body,
   border-radius: inherit;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 200ms ease;
+  transition: opacity 240ms ease;
   background: radial-gradient(
-    260px circle at var(--mx, 50%) var(--my, 0%),
-    var(--os-shine-glow) 0%,
-    rgba(255, 255, 255, 0.03) 34%,
-    transparent 68%
+    320px circle at var(--mx, 50%) var(--my, 0%),
+    var(--os-signal-glow) 0%,
+    transparent 65%
   );
 }
 
@@ -155,45 +264,128 @@ body,
 }
 
 .obsidian-tile:hover {
-  border-color: var(--os-shine-rim);
+  border-color: rgba(255, 255, 255, 0.09);
+}
+
+html.light .obsidian-tile:hover {
+  border-color: rgba(10, 10, 14, 0.13);
 }
 
 .live-shine-edge {
-  border: 1px solid var(--os-shine-rim);
+  border: 1px solid var(--os-border-strong);
   box-shadow:
-    inset 0 1px 0 rgba(214, 234, 255, 0.30),
-    0 0 24px -10px var(--os-shine-rim);
+    var(--os-shadow-raised),
+    0 0 0 1px rgba(255, 255, 255, 0.04);
 }
 
+/* Primary Monochrome Action Button */
 .chrome-btn {
   background: var(--os-chrome-btn);
   color: var(--os-chrome-ink);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.85),
-    0 0 0 1px rgba(140, 194, 255, 0.20),
-    0 6px 18px -6px rgba(0, 0, 0, 0.65);
+    0 2px 6px rgba(0, 0, 0, 0.55),
+    0 8px 20px -6px rgba(0, 0, 0, 0.72);
+  transition: filter 140ms ease, transform 100ms ease, box-shadow 140ms ease;
 }
 
+.chrome-btn:hover {
+  filter: brightness(1.05);
+}
+
+/* Plane 1: Carved Recessed Well (inputs, tracks, secondary chips) */
 .well {
+  background: var(--os-well-bg);
+  border: 1px solid var(--os-border);
+  border-radius: var(--os-radius-sm);
+  box-shadow: var(--os-well-shadow);
+  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.well-interactive:hover {
+  border-color: rgba(255, 255, 255, 0.11);
+}
+
+html.light .well-interactive:hover {
+  border-color: rgba(10, 10, 14, 0.16);
+}
+
+.well-interactive:focus-within {
+  border-color: var(--os-border-strong);
+  box-shadow:
+    var(--os-well-shadow),
+    0 0 0 2px rgba(255, 255, 255, 0.06);
+}
+
+/* Raised interactive row / card inside a monolith */
+.shadow-item {
   background: var(--os-inset-bg);
   border: 1px solid var(--os-border);
   border-radius: var(--os-radius-sm);
+  box-shadow: var(--os-item-shadow);
+  transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease, transform 100ms ease;
+}
+
+.shadow-item:hover {
+  background: var(--os-inset-hover);
+  border-color: rgba(255, 255, 255, 0.095);
+}
+
+html.light .shadow-item:hover {
+  border-color: rgba(10, 10, 14, 0.13);
+}
+
+/* Recessed completed / settled item */
+.shadow-settled {
+  background: var(--os-done-bg);
+  border: 1px solid var(--os-done-border);
+  border-radius: var(--os-radius-sm);
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.65);
+  transition: background-color 150ms ease, border-color 150ms ease, opacity 150ms ease;
+}
+
+html.light .shadow-settled {
+  box-shadow: inset 0 1px 3px rgba(10, 10, 16, 0.07);
+}
+
+/* Recessed progress track + silver luminance fill */
+.progress-track {
+  background: var(--os-well-bg);
+  border-radius: 999px;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.85), 0 1px 0 rgba(255, 255, 255, 0.04);
+  overflow: hidden;
+}
+
+html.light .progress-track {
+  box-shadow: inset 0 1px 2px rgba(10, 10, 16, 0.12);
+}
+
+.progress-fill {
+  background: linear-gradient(90deg, rgba(232, 232, 237, 0.72) 0%, #FFFFFF 100%);
+  border-radius: 999px;
+  box-shadow: 0 0 10px rgba(255, 255, 255, 0.22);
+  transition: width 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html.light .progress-fill {
+  background: linear-gradient(90deg, #3A3A44 0%, #111114 100%);
+  box-shadow: none;
 }
 
 .os-display {
   font-weight: 600;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.026em;
 }
 
 .os-mono {
-  font-family: ui-monospace, "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+  font-family: "JetBrains Mono", ui-monospace, "Cascadia Code", "SFMono-Regular", Consolas, monospace;
   font-variant-numeric: tabular-nums;
 }
 
 .os-snap {
-  transition: transform 100ms ease, border-color 140ms ease, background-color 140ms ease, opacity 140ms ease;
+  transition: transform 100ms ease, border-color 150ms ease, background-color 150ms ease, opacity 150ms ease, color 150ms ease, box-shadow 150ms ease;
 }
 
 .os-snap:active {
-  transform: scale(0.975);
+  transform: scale(0.98);
 }
