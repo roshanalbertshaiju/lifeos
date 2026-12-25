@@ -1,0 +1,466 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import '../../../data/repositories/daily_os_repository.dart';
+import '../../core/app_controller.dart';
+import '../../core/theme.dart';
+import '../../core/widgets.dart';
+import '../insights/insights_screen.dart';
+import '../library/library_vault_screen.dart';
+import '../settings/settings_screen.dart';
+import '../tasks/tasks_projects_screen.dart';
+import '../today/today_screen.dart';
+import '../workouts/workout_screen.dart';
+
+class DailyOsShell extends StatefulWidget {
+  const DailyOsShell({super.key, required this.controller});
+
+  final AppController controller;
+
+  @override
+  State<DailyOsShell> createState() => _DailyOsShellState();
+}
+
+class _DailyOsShellState extends State<DailyOsShell> {
+  int _tabIndex = 0;
+
+  static const _tabs = [
+    (label: 'Today', icon: Icons.grid_view_rounded),
+    (label: 'Tasks', icon: Icons.check_box_outlined),
+    (label: 'Gym', icon: Icons.fitness_center_rounded),
+    (label: 'Vault', icon: Icons.menu_book_rounded),
+    (label: 'Stats', icon: Icons.bar_chart_rounded),
+  ];
+
+  void _openSettings() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SettingsScreen(controller: widget.controller),
+      ),
+    );
+  }
+
+  Future<void> _openQuickCapture() async {
+    final ctrl = TextEditingController();
+    var mode = 'task'; // task | top3 | note | focus
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModal) {
+          final p = OsPalette.of(ctx);
+          return Padding(
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.of(ctx).viewInsets.bottom + 12,
+              left: 12,
+              right: 12,
+            ),
+            child: ObsidianCard(
+              variant: ObsidianSurfaceVariant.raised,
+              radius: 20,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const SectionMonoLabel('Quick Capture'),
+                      Row(
+                        children: [
+                          for (final m in const [
+                            ('task', 'Task'),
+                            ('top3', 'Top 3'),
+                            ('note', 'Vault'),
+                            ('focus', 'Focus'),
+                          ])
+                            Padding(
+                              padding: const EdgeInsets.only(left: 4),
+                              child: GestureDetector(
+                                onTap: () => setModal(() => mode = m.$1),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: mode == m.$1 ? p.insetActive : p.wellBg,
+                                    borderRadius: BorderRadius.circular(7),
+                                    border: Border.all(
+                                      color: mode == m.$1 ? p.borderStrong : p.border,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    m.$2,
+                                    style: OsTheme.mono(
+                                      ctx,
+                                      size: 11,
+                                      color: mode == m.$1 ? p.ink : p.inkMuted,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  CarvedWell(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    child: TextField(
+                      controller: ctrl,
+                      autofocus: true,
+                      style: TextStyle(fontSize: 14, color: p.ink),
+                      decoration: InputDecoration(
+                        border: InputBorder.none,
+                        hintText: mode == 'note'
+                            ? 'Idea or note title...'
+                            : mode == 'focus'
+                                ? 'Deep work label...'
+                                : 'Capture task (#work @tomorrow !top3)...',
+                        hintStyle: TextStyle(fontSize: 14, color: p.inkDim),
+                      ),
+                      onSubmitted: (_) => _submitQuickCapture(ctx, mode, ctrl.text),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  PrimarySilverButton(
+                    label: mode == 'focus'
+                        ? 'Start Focus Timer'
+                        : mode == 'note'
+                            ? 'Save to Idea Vault'
+                            : mode == 'top3'
+                                ? 'Pin to Daily Top 3'
+                                : 'Add Task',
+                    onPressed: () => _submitQuickCapture(ctx, mode, ctrl.text),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _submitQuickCapture(BuildContext sheetCtx, String mode, String raw) async {
+    final clean = raw.trim();
+    if (clean.isEmpty) return;
+    if (mode == 'focus') {
+      widget.controller.startFocus(label: clean);
+      if (sheetCtx.mounted) Navigator.pop(sheetCtx);
+      setState(() => _tabIndex = 0);
+      return;
+    }
+    if (mode == 'note') {
+      await widget.controller.repo.createVaultNote({
+        'title': clean,
+        'contentMd': '',
+        'tags': ['quick-capture'],
+        'pinned': false,
+      });
+    } else {
+      final parsed = parseQuickTask(clean, widget.controller.currentDate);
+      await widget.controller.repo.createTask({
+        'title': parsed.title,
+        'listName': parsed.listName,
+        'scheduledDate': parsed.scheduledDate ?? widget.controller.currentDate,
+        'isTop3': mode == 'top3' || parsed.isTop3,
+      });
+    }
+    widget.controller.bumpRevision();
+    if (sheetCtx.mounted) Navigator.pop(sheetCtx);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = OsPalette.of(context);
+    final isWide = MediaQuery.of(context).size.width >= 860;
+
+    final pages = [
+      TodayScreen(controller: widget.controller, onOpenSettings: _openSettings),
+      TasksProjectsScreen(controller: widget.controller),
+      WorkoutScreen(controller: widget.controller),
+      LibraryVaultScreen(
+        controller: widget.controller,
+        onJumpToDate: (date) {
+          widget.controller.setDate(date);
+          setState(() => _tabIndex = 0);
+        },
+      ),
+      InsightsScreen(controller: widget.controller),
+    ];
+
+    final body = Stack(
+      children: [
+        IndexedStack(index: _tabIndex, children: pages),
+        // Floating Global Focus Pill when away from Today
+        ListenableBuilder(
+          listenable: widget.controller,
+          builder: (context, _) {
+            final c = widget.controller;
+            if (_tabIndex == 0 || !c.focusActive) return const SizedBox.shrink();
+            return Positioned(
+              right: 14,
+              bottom: isWide ? 18 : 14,
+              child: ObsidianCard(
+                variant: ObsidianSurfaceVariant.raised,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                radius: 14,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(shape: BoxShape.circle, color: p.signal),
+                    ),
+                    const SizedBox(width: 8),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 110),
+                      child: Text(
+                        c.focusLabel,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: p.ink),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      formatTimerClock(c.focusDisplaySec),
+                      style: OsTheme.mono(context, size: 13.5, weight: FontWeight.w600),
+                    ),
+                    const SizedBox(width: 8),
+                    PrimarySilverButton(
+                      label: c.focusRunning ? 'Pause' : 'Resume',
+                      compact: true,
+                      onPressed: c.toggleFocusPause,
+                    ),
+                    const SizedBox(width: 6),
+                    CarvedWell(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                      onTap: () => unawaited(c.logFocusSession()),
+                      child: Text('Log', style: OsTheme.mono(context, size: 11, color: p.inkSecondary)),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ],
+    );
+
+    if (isWide) {
+      return Scaffold(
+        body: Row(
+          children: [
+            Container(
+              width: 224,
+              decoration: BoxDecoration(
+                color: p.sidebar,
+                border: Border(right: BorderSide(color: p.border)),
+                boxShadow: [
+                  BoxShadow(
+                    color: p.shadowColor.withValues(alpha: p.isDark ? 0.82 : 0.08),
+                    blurRadius: 28,
+                    offset: const Offset(6, 0),
+                  ),
+                ],
+              ),
+              padding: const EdgeInsets.fromLTRB(14, 18, 14, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            width: 24,
+                            height: 24,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: p.tileRaisedTop,
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: p.borderStrong),
+                            ),
+                            child: Container(
+                              width: 5,
+                              height: 11,
+                              decoration: BoxDecoration(
+                                color: p.signal,
+                                borderRadius: BorderRadius.circular(2),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Text('Daily OS', style: OsTheme.display(context, size: 15)),
+                        ],
+                      ),
+                      CarvedWell(
+                        padding: const EdgeInsets.all(6),
+                        onTap: _openQuickCapture,
+                        child: Icon(Icons.add_rounded, size: 15, color: p.inkMuted),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 24),
+                  for (var i = 0; i < _tabs.length; i++)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: _sidebarNavItem(context, i, _tabs[i].label, _tabs[i].icon, p),
+                    ),
+                  const Spacer(),
+                  Divider(color: p.borderSubtle, height: 1),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: CarvedWell(
+                          onTap: widget.controller.toggleTheme,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                p.isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+                                size: 14,
+                                color: p.inkMuted,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(p.isDark ? 'Light' : 'Dark', style: TextStyle(fontSize: 12, color: p.inkMuted)),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      CarvedWell(
+                        padding: const EdgeInsets.all(8),
+                        onTap: _openSettings,
+                        child: Icon(Icons.settings_outlined, size: 15, color: p.inkMuted),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            Expanded(child: body),
+          ],
+        ),
+      );
+    }
+
+    return Scaffold(
+      body: SafeArea(bottom: false, child: body),
+      floatingActionButton: FloatingActionButton.small(
+        onPressed: _openQuickCapture,
+        backgroundColor: p.chromeTop,
+        foregroundColor: p.chromeInk,
+        elevation: 6,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        child: const Icon(Icons.add_rounded, size: 22),
+      ),
+      bottomNavigationBar: Container(
+        decoration: BoxDecoration(
+          color: p.sidebar,
+          border: Border(top: BorderSide(color: p.border)),
+          boxShadow: [
+            BoxShadow(
+              color: p.shadowColor.withValues(alpha: p.isDark ? 0.85 : 0.10),
+              blurRadius: 24,
+              offset: const Offset(0, -8),
+            ),
+          ],
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: Row(
+              children: [
+                for (var i = 0; i < _tabs.length; i++)
+                  Expanded(
+                    child: GestureDetector(
+                      onTap: () => setState(() => _tabIndex = i),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 140),
+                        padding: const EdgeInsets.symmetric(vertical: 7),
+                        decoration: BoxDecoration(
+                          color: _tabIndex == i ? p.insetActive : Colors.transparent,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _tabs[i].icon,
+                              size: 19,
+                              color: _tabIndex == i ? p.ink : p.inkMuted,
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              _tabs[i].label,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: _tabIndex == i ? FontWeight.w600 : FontWeight.w400,
+                                color: _tabIndex == i ? p.ink : p.inkMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _sidebarNavItem(
+    BuildContext context,
+    int index,
+    String label,
+    IconData icon,
+    OsPalette p,
+  ) {
+    final active = _tabIndex == index;
+    return GestureDetector(
+      onTap: () => setState(() => _tabIndex = index),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: active ? p.insetActive : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: active ? p.border : Colors.transparent),
+        ),
+        child: Row(
+          children: [
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 150),
+              width: 2.5,
+              height: active ? 16 : 0,
+              margin: const EdgeInsets.only(right: 10),
+              decoration: BoxDecoration(
+                color: p.signal,
+                borderRadius: BorderRadius.circular(99),
+              ),
+            ),
+            Icon(icon, size: 17, color: active ? p.ink : p.inkMuted),
+            const SizedBox(width: 10),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: active ? FontWeight.w500 : FontWeight.w400,
+                color: active ? p.ink : p.inkMuted,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

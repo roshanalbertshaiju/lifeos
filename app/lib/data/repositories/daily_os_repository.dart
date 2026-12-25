@@ -1,0 +1,342 @@
+import '../models/daily_os_models.dart';
+import '../services/api_client.dart';
+
+/// Shared date/formatting helpers matching `@daily-os/shared`.
+class DailyOsDate {
+  static String logicalDate(DateTime now, {int resetHour = 4}) {
+    final adjusted = now.hour < resetHour ? now.subtract(const Duration(days: 1)) : now;
+    return formatIso(adjusted);
+  }
+
+  static String formatIso(DateTime dt) {
+    final y = dt.year.toString().padLeft(4, '0');
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
+
+  static String addDays(String isoDate, int delta) {
+    final dt = DateTime.parse('${isoDate}T00:00:00Z').add(Duration(days: delta));
+    return formatIso(dt);
+  }
+
+  static String readable(String isoDate) {
+    final dt = DateTime.parse('${isoDate}T00:00:00Z');
+    const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return '${weekdays[dt.weekday - 1]}, ${months[dt.month - 1]} ${dt.day}';
+  }
+
+  static int? sleepMinutes(String? startIso, String? endIso) {
+    if (startIso == null || endIso == null) return null;
+    final s = DateTime.tryParse(startIso);
+    final e = DateTime.tryParse(endIso);
+    if (s == null || e == null) return null;
+    final mins = e.difference(s).inMinutes;
+    return mins > 0 ? mins : null;
+  }
+
+  static String formatHm(int? mins) {
+    if (mins == null || mins <= 0) return '—';
+    final h = mins ~/ 60;
+    final m = mins % 60;
+    return '${h}h ${m.toString().padLeft(2, '0')}m';
+  }
+
+  static String formatClockUtc(String? iso) {
+    if (iso == null) return '--:--';
+    final d = DateTime.tryParse(iso)?.toUtc();
+    if (d == null) return '--:--';
+    return '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+  }
+
+  static String isoWeekKey(String isoDate) {
+    final d = DateTime.parse('${isoDate}T00:00:00Z');
+    final thursday = d.add(Duration(days: 4 - d.weekday));
+    final firstJan = DateTime.utc(thursday.year, 1, 1);
+    final weekNo = ((thursday.difference(firstJan).inDays + 1) / 7).ceil();
+    return '${thursday.year}-W${weekNo.toString().padLeft(2, '0')}';
+  }
+
+  static String monthKey(String isoDate) => isoDate.substring(0, 7);
+
+  static int diffDays(String fromIso, String toIso) {
+    final a = DateTime.parse('${fromIso}T00:00:00Z');
+    final b = DateTime.parse('${toIso}T00:00:00Z');
+    return b.difference(a).inDays;
+  }
+}
+
+class ParsedQuickTask {
+  const ParsedQuickTask({
+    required this.title,
+    required this.listName,
+    required this.scheduledDate,
+    required this.isTop3,
+  });
+
+  final String title;
+  final String listName;
+  final String? scheduledDate;
+  final bool isTop3;
+}
+
+ParsedQuickTask parseQuickTask(String raw, String currentDate) {
+  var listName = 'Inbox';
+  String? scheduledDate;
+  var isTop3 = false;
+
+  final tokens = raw.trim().split(RegExp(r'\s+'));
+  final kept = <String>[];
+  for (final tok in tokens) {
+    if (tok.toLowerCase() == '!top3') {
+      isTop3 = true;
+      scheduledDate ??= currentDate;
+    } else if (tok.startsWith('#') && tok.length > 1) {
+      final tag = tok.substring(1);
+      listName = '${tag[0].toUpperCase()}${tag.substring(1)}';
+    } else if (tok.toLowerCase() == '@today') {
+      scheduledDate = currentDate;
+    } else if (tok.toLowerCase() == '@tomorrow') {
+      scheduledDate = DailyOsDate.addDays(currentDate, 1);
+    } else {
+      kept.add(tok);
+    }
+  }
+  return ParsedQuickTask(
+    title: kept.join(' ').trim(),
+    listName: listName,
+    scheduledDate: scheduledDate,
+    isTop3: isTop3,
+  );
+}
+
+/// Repository isolating API endpoints into typed domain methods.
+class DailyOsRepository {
+  DailyOsRepository({required ApiClient apiClient}) : _api = apiClient;
+
+  final ApiClient _api;
+
+  ApiClient get client => _api;
+
+  Future<({bool ok, String driver, String authMode})> getHealth() async {
+    final json = await _api.getJson('/health');
+    return (
+      ok: (json['ok'] ?? false) as bool,
+      driver: (json['driver'] ?? 'pglite').toString(),
+      authMode: (json['authMode'] ?? 'dev-bypass').toString(),
+    );
+  }
+
+  Future<UserSettings> getSettings() async {
+    final json = await _api.getJson('/settings');
+    return UserSettings.fromJson((json['settings'] as Map<String, dynamic>?) ?? const {});
+  }
+
+  Future<UserSettings> updateSettings(Map<String, dynamic> patch) async {
+    final json = await _api.patchJson('/settings', patch);
+    return UserSettings.fromJson((json['settings'] as Map<String, dynamic>?) ?? const {});
+  }
+
+  Future<TodayPayload> getToday(String date) async {
+    final json = await _api.getJson('/today?date=${Uri.encodeQueryComponent(date)}');
+    return TodayPayload.fromJson(json);
+  }
+
+  Future<void> upsertDailyLog(String date, Map<String, dynamic> patch) async {
+    await _api.putJson('/daily-logs/$date', patch);
+  }
+
+  Future<void> logHabit(String habitId, Map<String, dynamic> payload) async {
+    await _api.putJson('/habits/$habitId/log', payload);
+  }
+
+  Future<void> createHabit(Map<String, dynamic> payload) async {
+    await _api.postJson('/habits', payload);
+  }
+
+  Future<({List<TaskItem> tasks, List<String> lists})> getTasks() async {
+    final json = await _api.getJson('/tasks');
+    return (
+      tasks: ((json['tasks'] as List<dynamic>?) ?? const [])
+          .map((e) => TaskItem.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      lists: ((json['lists'] as List<dynamic>?) ?? const ['Inbox', 'Work', 'Studies', 'Personal'])
+          .map((e) => e.toString())
+          .toList(),
+    );
+  }
+
+  Future<void> createTask(Map<String, dynamic> payload) async {
+    await _api.postJson('/tasks', payload);
+  }
+
+  Future<void> updateTask(String taskId, Map<String, dynamic> patch) async {
+    await _api.patchJson('/tasks/$taskId', patch);
+  }
+
+  Future<void> deleteTask(String taskId) async {
+    await _api.deleteJson('/tasks/$taskId');
+  }
+
+  Future<List<ProjectItem>> getProjects() async {
+    final json = await _api.getJson('/projects');
+    return ((json['projects'] as List<dynamic>?) ?? const [])
+        .map((e) => ProjectItem.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<void> createProject(Map<String, dynamic> payload) async {
+    await _api.postJson('/projects', payload);
+  }
+
+  Future<void> updateProject(String id, Map<String, dynamic> patch) async {
+    await _api.patchJson('/projects/$id', patch);
+  }
+
+  Future<void> deleteProject(String id) async {
+    await _api.deleteJson('/projects/$id');
+  }
+
+  Future<({List<TargetItem> weekly, List<TargetItem> monthly})> getTargets(
+    String weekKey,
+    String monthKey,
+  ) async {
+    final json = await _api.getJson(
+      '/targets?weekKey=${Uri.encodeQueryComponent(weekKey)}&monthKey=${Uri.encodeQueryComponent(monthKey)}',
+    );
+    return (
+      weekly: ((json['weekly'] as List<dynamic>?) ?? const [])
+          .map((e) => TargetItem.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      monthly: ((json['monthly'] as List<dynamic>?) ?? const [])
+          .map((e) => TargetItem.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+
+  Future<void> createTarget(Map<String, dynamic> payload) async {
+    await _api.postJson('/targets', payload);
+  }
+
+  Future<void> updateTarget(String id, bool completed) async {
+    await _api.patchJson('/targets/$id', {'completed': completed});
+  }
+
+  Future<void> deleteTarget(String id) async {
+    await _api.deleteJson('/targets/$id');
+  }
+
+  Future<void> commitShutdown(Map<String, dynamic> payload) async {
+    await _api.postJson('/shutdown', payload);
+  }
+
+  Future<void> createFocusSession(Map<String, dynamic> payload) async {
+    await _api.postJson('/focus-sessions', payload);
+  }
+
+  Future<WorkoutsOverview> getWorkoutsOverview() async {
+    final json = await _api.getJson('/workouts/overview');
+    return WorkoutsOverview.fromJson(json);
+  }
+
+  Future<void> startWorkout({required String date, String? templateId}) async {
+    await _api.postJson('/workouts/start', {'date': date, 'templateId': templateId});
+  }
+
+  Future<void> createExercise(Map<String, dynamic> payload) async {
+    await _api.postJson('/exercises', payload);
+  }
+
+  Future<void> updateWorkout(String id, Map<String, dynamic> patch) async {
+    await _api.patchJson('/workouts/$id', patch);
+  }
+
+  Future<void> upsertWorkoutSet(String workoutId, Map<String, dynamic> payload) async {
+    await _api.putJson('/workouts/$workoutId/sets', payload);
+  }
+
+  Future<void> deleteWorkoutSet(String workoutId, String setId) async {
+    await _api.deleteJson('/workouts/$workoutId/sets/$setId');
+  }
+
+  Future<WorkoutFinishSummary> finishWorkout(String id, Map<String, dynamic> payload) async {
+    final json = await _api.postJson('/workouts/$id/finish', payload);
+    return WorkoutFinishSummary.fromJson((json['summary'] as Map<String, dynamic>?) ?? const {});
+  }
+
+  Future<void> deleteWorkout(String id) async {
+    await _api.deleteJson('/workouts/$id');
+  }
+
+  Future<List<LibraryItem>> getLibrary({String status = 'all', String type = 'all'}) async {
+    final params = <String>[];
+    if (status != 'all') params.add('status=${Uri.encodeQueryComponent(status)}');
+    if (type != 'all') params.add('type=${Uri.encodeQueryComponent(type)}');
+    final qs = params.isEmpty ? '' : '?${params.join('&')}';
+    final json = await _api.getJson('/library$qs');
+    return ((json['items'] as List<dynamic>?) ?? const [])
+        .map((e) => LibraryItem.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<void> createLibraryItem(Map<String, dynamic> payload) async {
+    await _api.postJson('/library', payload);
+  }
+
+  Future<void> updateLibraryItem(String id, Map<String, dynamic> patch) async {
+    await _api.patchJson('/library/$id', patch);
+  }
+
+  Future<void> updateLibraryProgress(String id, Map<String, dynamic> payload) async {
+    await _api.postJson('/library/$id/progress', payload);
+  }
+
+  Future<void> deleteLibraryItem(String id) async {
+    await _api.deleteJson('/library/$id');
+  }
+
+  Future<({List<VaultNote> notes, List<ScratchpadArchiveEntry> scratchpads, List<String> allTags})> getVault({
+    String? query,
+    String? tag,
+  }) async {
+    final params = <String>[];
+    if (query != null && query.trim().isNotEmpty) {
+      params.add('q=${Uri.encodeQueryComponent(query.trim())}');
+    }
+    if (tag != null && tag.isNotEmpty) {
+      params.add('tag=${Uri.encodeQueryComponent(tag)}');
+    }
+    final qs = params.isEmpty ? '' : '?${params.join('&')}';
+    final json = await _api.getJson('/vault$qs');
+    return (
+      notes: ((json['notes'] as List<dynamic>?) ?? const [])
+          .map((e) => VaultNote.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      scratchpads: ((json['scratchpads'] as List<dynamic>?) ?? const [])
+          .map((e) => ScratchpadArchiveEntry.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      allTags: ((json['allTags'] as List<dynamic>?) ?? const []).map((e) => e.toString()).toList(),
+    );
+  }
+
+  Future<void> createVaultNote(Map<String, dynamic> payload) async {
+    await _api.postJson('/vault', payload);
+  }
+
+  Future<void> updateVaultNote(String id, Map<String, dynamic> patch) async {
+    await _api.patchJson('/vault/$id', patch);
+  }
+
+  Future<void> deleteVaultNote(String id) async {
+    await _api.deleteJson('/vault/$id');
+  }
+
+  Future<InsightsPayload> getInsights(String range, {String? exerciseId}) async {
+    final qs = exerciseId != null && exerciseId.isNotEmpty
+        ? '?range=$range&exerciseId=${Uri.encodeQueryComponent(exerciseId)}'
+        : '?range=$range';
+    final json = await _api.getJson('/insights$qs');
+    return InsightsPayload.fromJson(json);
+  }
+}

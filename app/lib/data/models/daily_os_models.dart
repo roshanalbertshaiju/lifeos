@@ -1,0 +1,1047 @@
+// Strongly typed immutable domain models mirroring the Daily OS REST API.
+
+double? _asDouble(Object? v) {
+  if (v == null) return null;
+  if (v is num) return v.toDouble();
+  return double.tryParse(v.toString());
+}
+
+int? _asInt(Object? v) {
+  if (v == null) return null;
+  if (v is int) return v;
+  if (v is num) return v.toInt();
+  return int.tryParse(v.toString());
+}
+
+class UserSettings {
+  const UserSettings({
+    required this.userId,
+    required this.dayResetHour,
+    required this.weightUnit,
+    required this.defaultRestSec,
+    required this.pomodoroMins,
+    required this.theme,
+    required this.preferTelemetryOverManual,
+  });
+
+  final String userId;
+  final int dayResetHour;
+  final String weightUnit; // 'kg' | 'lb'
+  final int defaultRestSec;
+  final int pomodoroMins;
+  final String theme; // 'dark' | 'light'
+  final bool preferTelemetryOverManual;
+
+  factory UserSettings.fromJson(Map<String, dynamic> json) {
+    return UserSettings(
+      userId: (json['userId'] ?? '') as String,
+      dayResetHour: _asInt(json['dayResetHour']) ?? 4,
+      weightUnit: (json['weightUnit'] ?? 'kg') as String,
+      defaultRestSec: _asInt(json['defaultRestSec']) ?? 90,
+      pomodoroMins: _asInt(json['pomodoroMins']) ?? 25,
+      theme: (json['theme'] ?? 'dark') as String,
+      preferTelemetryOverManual: (json['preferTelemetryOverManual'] ?? false) as bool,
+    );
+  }
+}
+
+class DailyLog {
+  const DailyLog({
+    required this.date,
+    required this.sleepStart,
+    required this.sleepEnd,
+    required this.sleepQuality,
+    required this.phoneMinsManual,
+    required this.energyScore,
+    required this.bodyweightKg,
+    required this.scratchpadMd,
+    required this.reflectionWin,
+    required this.reflectionBlocker,
+    required this.reflectionNext,
+    required this.shutdownDone,
+  });
+
+  final String date;
+  final String? sleepStart;
+  final String? sleepEnd;
+  final int? sleepQuality;
+  final int? phoneMinsManual;
+  final int? energyScore;
+  final double? bodyweightKg;
+  final String scratchpadMd;
+  final String reflectionWin;
+  final String reflectionBlocker;
+  final String reflectionNext;
+  final bool shutdownDone;
+
+  factory DailyLog.fromJson(Map<String, dynamic> json) {
+    return DailyLog(
+      date: (json['date'] ?? '') as String,
+      sleepStart: json['sleepStart'] as String?,
+      sleepEnd: json['sleepEnd'] as String?,
+      sleepQuality: _asInt(json['sleepQuality']),
+      phoneMinsManual: _asInt(json['phoneMinsManual']),
+      energyScore: _asInt(json['energyScore']),
+      bodyweightKg: _asDouble(json['bodyweightKg']),
+      scratchpadMd: (json['scratchpadMd'] ?? '') as String,
+      reflectionWin: (json['reflectionWin'] ?? '') as String,
+      reflectionBlocker: (json['reflectionBlocker'] ?? '') as String,
+      reflectionNext: (json['reflectionNext'] ?? '') as String,
+      shutdownDone: (json['shutdownDone'] ?? false) as bool,
+    );
+  }
+}
+
+class HabitLogEntry {
+  const HabitLogEntry({
+    required this.id,
+    required this.value,
+    required this.completed,
+    required this.targetSnapshot,
+  });
+
+  final String id;
+  final double value;
+  final bool completed;
+  final double? targetSnapshot;
+
+  factory HabitLogEntry.fromJson(Map<String, dynamic> json) {
+    return HabitLogEntry(
+      id: (json['id'] ?? '') as String,
+      value: _asDouble(json['value']) ?? 0,
+      completed: (json['completed'] ?? false) as bool,
+      targetSnapshot: _asDouble(json['targetSnapshot']),
+    );
+  }
+}
+
+class HabitWithLog {
+  const HabitWithLog({
+    required this.id,
+    required this.name,
+    required this.groupName,
+    required this.type,
+    required this.targetValue,
+    required this.unit,
+    required this.autoSource,
+    required this.isScheduledToday,
+    required this.log,
+  });
+
+  final String id;
+  final String name;
+  final String groupName;
+  final String type; // 'binary' | 'numeric'
+  final double targetValue;
+  final String unit;
+  final String autoSource;
+  final bool isScheduledToday;
+  final HabitLogEntry? log;
+
+  factory HabitWithLog.fromJson(Map<String, dynamic> json) {
+    return HabitWithLog(
+      id: (json['id'] ?? '') as String,
+      name: (json['name'] ?? '') as String,
+      groupName: (json['groupName'] ?? 'Daily') as String,
+      type: (json['type'] ?? 'binary') as String,
+      targetValue: _asDouble(json['targetValue']) ?? 1,
+      unit: (json['unit'] ?? '') as String,
+      autoSource: (json['autoSource'] ?? 'manual') as String,
+      isScheduledToday: (json['isScheduledToday'] ?? true) as bool,
+      log: json['log'] is Map<String, dynamic>
+          ? HabitLogEntry.fromJson(json['log'] as Map<String, dynamic>)
+          : null,
+    );
+  }
+}
+
+class TaskItem {
+  const TaskItem({
+    required this.id,
+    required this.title,
+    required this.listName,
+    required this.projectId,
+    required this.projectTitle,
+    required this.parentId,
+    required this.scheduledDate,
+    required this.dueDate,
+    required this.isTop3,
+    required this.rolloverCount,
+    required this.recurrenceRule,
+    required this.status,
+    required this.notesMd,
+    required this.position,
+  });
+
+  final String id;
+  final String title;
+  final String listName;
+  final String? projectId;
+  final String? projectTitle;
+  final String? parentId;
+  final String? scheduledDate;
+  final String? dueDate;
+  final bool isTop3;
+  final int rolloverCount;
+  final String? recurrenceRule;
+  final String status; // 'todo' | 'done' | 'dropped'
+  final String notesMd;
+  final int position;
+
+  bool get isDone => status == 'done';
+
+  factory TaskItem.fromJson(Map<String, dynamic> json) {
+    return TaskItem(
+      id: (json['id'] ?? '') as String,
+      title: (json['title'] ?? '') as String,
+      listName: (json['listName'] ?? 'Inbox') as String,
+      projectId: json['projectId'] as String?,
+      projectTitle: json['projectTitle'] as String?,
+      parentId: json['parentId'] as String?,
+      scheduledDate: json['scheduledDate'] as String?,
+      dueDate: json['dueDate'] as String?,
+      isTop3: (json['isTop3'] ?? false) as bool,
+      rolloverCount: _asInt(json['rolloverCount']) ?? 0,
+      recurrenceRule: json['recurrenceRule'] as String?,
+      status: (json['status'] ?? 'todo') as String,
+      notesMd: (json['notesMd'] ?? '') as String,
+      position: _asInt(json['position']) ?? 0,
+    );
+  }
+}
+
+class DeadlinePill {
+  const DeadlinePill({
+    required this.id,
+    required this.kind,
+    required this.title,
+    required this.dueDate,
+    required this.daysLeft,
+  });
+
+  final String id;
+  final String kind;
+  final String title;
+  final String dueDate;
+  final int daysLeft;
+
+  factory DeadlinePill.fromJson(Map<String, dynamic> json) {
+    return DeadlinePill(
+      id: (json['id'] ?? '') as String,
+      kind: (json['kind'] ?? 'task') as String,
+      title: (json['title'] ?? '') as String,
+      dueDate: (json['dueDate'] ?? '') as String,
+      daysLeft: _asInt(json['daysLeft']) ?? 0,
+    );
+  }
+}
+
+class TodayPayload {
+  const TodayPayload({
+    required this.date,
+    required this.tomorrowDate,
+    required this.settings,
+    required this.dailyLog,
+    required this.screenTimeSource,
+    required this.latestBodyweightKg,
+    required this.habits,
+    required this.top3,
+    required this.todayTasks,
+    required this.tomorrowTop3,
+    required this.backlogCandidates,
+    required this.deadlines,
+    required this.todayFocusMins,
+  });
+
+  final String date;
+  final String tomorrowDate;
+  final UserSettings settings;
+  final DailyLog dailyLog;
+  final String screenTimeSource;
+  final double? latestBodyweightKg;
+  final List<HabitWithLog> habits;
+  final List<TaskItem> top3;
+  final List<TaskItem> todayTasks;
+  final List<TaskItem> tomorrowTop3;
+  final List<TaskItem> backlogCandidates;
+  final List<DeadlinePill> deadlines;
+  final int todayFocusMins;
+
+  factory TodayPayload.fromJson(Map<String, dynamic> json) {
+    final screen = (json['screenTime'] as Map<String, dynamic>?) ?? const {};
+    return TodayPayload(
+      date: (json['date'] ?? '') as String,
+      tomorrowDate: (json['tomorrowDate'] ?? '') as String,
+      settings: UserSettings.fromJson((json['settings'] as Map<String, dynamic>?) ?? const {}),
+      dailyLog: DailyLog.fromJson((json['dailyLog'] as Map<String, dynamic>?) ?? const {}),
+      screenTimeSource: (screen['source'] ?? 'manual') as String,
+      latestBodyweightKg: _asDouble(json['latestBodyweightKg']),
+      habits: ((json['habits'] as List<dynamic>?) ?? const [])
+          .map((e) => HabitWithLog.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      top3: ((json['top3'] as List<dynamic>?) ?? const [])
+          .map((e) => TaskItem.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      todayTasks: ((json['todayTasks'] as List<dynamic>?) ?? const [])
+          .map((e) => TaskItem.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      tomorrowTop3: ((json['tomorrowTop3'] as List<dynamic>?) ?? const [])
+          .map((e) => TaskItem.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      backlogCandidates: ((json['backlogCandidates'] as List<dynamic>?) ?? const [])
+          .map((e) => TaskItem.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      deadlines: ((json['deadlines'] as List<dynamic>?) ?? const [])
+          .map((e) => DeadlinePill.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      todayFocusMins: _asInt(json['todayFocusMins']) ?? 0,
+    );
+  }
+}
+
+class ProjectItem {
+  const ProjectItem({
+    required this.id,
+    required this.title,
+    required this.category,
+    required this.status,
+    required this.deadline,
+    required this.notesMd,
+    required this.totalTasks,
+    required this.doneTasks,
+    required this.tasks,
+  });
+
+  final String id;
+  final String title;
+  final String category;
+  final String status;
+  final String? deadline;
+  final String notesMd;
+  final int totalTasks;
+  final int doneTasks;
+  final List<TaskItem> tasks;
+
+  factory ProjectItem.fromJson(Map<String, dynamic> json) {
+    return ProjectItem(
+      id: (json['id'] ?? '') as String,
+      title: (json['title'] ?? '') as String,
+      category: (json['category'] ?? 'Work') as String,
+      status: (json['status'] ?? 'active') as String,
+      deadline: json['deadline'] as String?,
+      notesMd: (json['notesMd'] ?? '') as String,
+      totalTasks: _asInt(json['totalTasks']) ?? 0,
+      doneTasks: _asInt(json['doneTasks']) ?? 0,
+      tasks: ((json['tasks'] as List<dynamic>?) ?? const [])
+          .map((e) => TaskItem.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+}
+
+class TargetItem {
+  const TargetItem({
+    required this.id,
+    required this.title,
+    required this.periodType,
+    required this.periodKey,
+    required this.completed,
+  });
+
+  final String id;
+  final String title;
+  final String periodType;
+  final String periodKey;
+  final bool completed;
+
+  factory TargetItem.fromJson(Map<String, dynamic> json) {
+    return TargetItem(
+      id: (json['id'] ?? '') as String,
+      title: (json['title'] ?? '') as String,
+      periodType: (json['periodType'] ?? 'weekly') as String,
+      periodKey: (json['periodKey'] ?? '') as String,
+      completed: (json['completed'] ?? false) as bool,
+    );
+  }
+}
+
+class ExerciseItem {
+  const ExerciseItem({
+    required this.id,
+    required this.name,
+    required this.muscleGroup,
+    required this.type,
+    required this.defaultRestSec,
+  });
+
+  final String id;
+  final String name;
+  final String muscleGroup;
+  final String type; // weighted | weighted_bw | bodyweight | timed
+  final int defaultRestSec;
+
+  factory ExerciseItem.fromJson(Map<String, dynamic> json) {
+    return ExerciseItem(
+      id: (json['id'] ?? '') as String,
+      name: (json['name'] ?? '') as String,
+      muscleGroup: (json['muscleGroup'] ?? 'Other') as String,
+      type: (json['type'] ?? 'weighted') as String,
+      defaultRestSec: _asInt(json['defaultRestSec']) ?? 90,
+    );
+  }
+}
+
+class TemplateExerciseRef {
+  const TemplateExerciseRef({required this.exerciseId, required this.defaultSets});
+  final String exerciseId;
+  final int defaultSets;
+
+  factory TemplateExerciseRef.fromJson(Map<String, dynamic> json) {
+    return TemplateExerciseRef(
+      exerciseId: (json['exercise_id'] ?? '') as String,
+      defaultSets: _asInt(json['default_sets']) ?? 3,
+    );
+  }
+}
+
+class WorkoutTemplateItem {
+  const WorkoutTemplateItem({
+    required this.id,
+    required this.name,
+    required this.exercises,
+    required this.lastPerformed,
+  });
+
+  final String id;
+  final String name;
+  final List<TemplateExerciseRef> exercises;
+  final String? lastPerformed;
+
+  factory WorkoutTemplateItem.fromJson(Map<String, dynamic> json) {
+    return WorkoutTemplateItem(
+      id: (json['id'] ?? '') as String,
+      name: (json['name'] ?? '') as String,
+      exercises: ((json['exercisesJson'] as List<dynamic>?) ?? const [])
+          .map((e) => TemplateExerciseRef.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      lastPerformed: json['lastPerformed'] as String?,
+    );
+  }
+}
+
+class WorkoutSetItem {
+  const WorkoutSetItem({
+    required this.id,
+    required this.workoutId,
+    required this.exerciseId,
+    required this.exerciseOrder,
+    required this.setNo,
+    required this.supersetGroup,
+    required this.weightKg,
+    required this.reps,
+    required this.durationSec,
+    required this.tag,
+    required this.completed,
+  });
+
+  final String id;
+  final String workoutId;
+  final String exerciseId;
+  final int exerciseOrder;
+  final int setNo;
+  final String? supersetGroup;
+  final double? weightKg;
+  final int? reps;
+  final int? durationSec;
+  final String tag; // working | warmup | failure
+  final bool completed;
+
+  WorkoutSetItem copyWith({
+    double? weightKg,
+    bool clearWeight = false,
+    int? reps,
+    bool clearReps = false,
+    int? durationSec,
+    bool clearDuration = false,
+    String? tag,
+    bool? completed,
+  }) {
+    return WorkoutSetItem(
+      id: id,
+      workoutId: workoutId,
+      exerciseId: exerciseId,
+      exerciseOrder: exerciseOrder,
+      setNo: setNo,
+      supersetGroup: supersetGroup,
+      weightKg: clearWeight ? null : (weightKg ?? this.weightKg),
+      reps: clearReps ? null : (reps ?? this.reps),
+      durationSec: clearDuration ? null : (durationSec ?? this.durationSec),
+      tag: tag ?? this.tag,
+      completed: completed ?? this.completed,
+    );
+  }
+
+  factory WorkoutSetItem.fromJson(Map<String, dynamic> json) {
+    return WorkoutSetItem(
+      id: (json['id'] ?? '') as String,
+      workoutId: (json['workoutId'] ?? '') as String,
+      exerciseId: (json['exerciseId'] ?? '') as String,
+      exerciseOrder: _asInt(json['exerciseOrder']) ?? 0,
+      setNo: _asInt(json['setNo']) ?? 1,
+      supersetGroup: json['supersetGroup'] as String?,
+      weightKg: _asDouble(json['weightKg']),
+      reps: _asInt(json['reps']),
+      durationSec: _asInt(json['durationSec']),
+      tag: (json['tag'] ?? 'working') as String,
+      completed: (json['completed'] ?? false) as bool,
+    );
+  }
+}
+
+class GhostSet {
+  const GhostSet({
+    required this.setNo,
+    required this.weightKg,
+    required this.reps,
+    required this.durationSec,
+    required this.tag,
+  });
+
+  final int setNo;
+  final double? weightKg;
+  final int? reps;
+  final int? durationSec;
+  final String tag;
+
+  factory GhostSet.fromJson(Map<String, dynamic> json) {
+    return GhostSet(
+      setNo: _asInt(json['setNo']) ?? 1,
+      weightKg: _asDouble(json['weightKg']),
+      reps: _asInt(json['reps']),
+      durationSec: _asInt(json['durationSec']),
+      tag: (json['tag'] ?? 'working') as String,
+    );
+  }
+}
+
+class ActiveWorkout {
+  const ActiveWorkout({
+    required this.id,
+    required this.date,
+    required this.startedAt,
+    required this.bodyweightKg,
+    required this.notes,
+    required this.sets,
+  });
+
+  final String id;
+  final String date;
+  final String startedAt;
+  final double? bodyweightKg;
+  final String notes;
+  final List<WorkoutSetItem> sets;
+
+  factory ActiveWorkout.fromJson(Map<String, dynamic> json) {
+    return ActiveWorkout(
+      id: (json['id'] ?? '') as String,
+      date: (json['date'] ?? '') as String,
+      startedAt: (json['startedAt'] ?? '') as String,
+      bodyweightKg: _asDouble(json['bodyweightKg']),
+      notes: (json['notes'] ?? '') as String,
+      sets: ((json['sets'] as List<dynamic>?) ?? const [])
+          .map((e) => WorkoutSetItem.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+}
+
+class RecentWorkout {
+  const RecentWorkout({
+    required this.id,
+    required this.date,
+    required this.templateName,
+    required this.durationMins,
+    required this.setCount,
+    required this.totalVolumeKg,
+    required this.prCount,
+  });
+
+  final String id;
+  final String date;
+  final String templateName;
+  final int? durationMins;
+  final int setCount;
+  final double totalVolumeKg;
+  final int prCount;
+
+  factory RecentWorkout.fromJson(Map<String, dynamic> json) {
+    return RecentWorkout(
+      id: (json['id'] ?? '') as String,
+      date: (json['date'] ?? '') as String,
+      templateName: (json['templateName'] ?? 'Workout') as String,
+      durationMins: _asInt(json['durationMins']),
+      setCount: _asInt(json['setCount']) ?? 0,
+      totalVolumeKg: _asDouble(json['totalVolumeKg']) ?? 0,
+      prCount: _asInt(json['prCount']) ?? 0,
+    );
+  }
+}
+
+class WorkoutsOverview {
+  const WorkoutsOverview({
+    required this.activeWorkout,
+    required this.ghosts,
+    required this.exercises,
+    required this.templates,
+    required this.recentSessions,
+  });
+
+  final ActiveWorkout? activeWorkout;
+  final Map<String, List<GhostSet>> ghosts;
+  final List<ExerciseItem> exercises;
+  final List<WorkoutTemplateItem> templates;
+  final List<RecentWorkout> recentSessions;
+
+  factory WorkoutsOverview.fromJson(Map<String, dynamic> json) {
+    final ghostsRaw = (json['ghosts'] as Map<String, dynamic>?) ?? const {};
+    final ghosts = <String, List<GhostSet>>{};
+    for (final entry in ghostsRaw.entries) {
+      ghosts[entry.key] = (entry.value as List<dynamic>)
+          .map((e) => GhostSet.fromJson(e as Map<String, dynamic>))
+          .toList();
+    }
+    return WorkoutsOverview(
+      activeWorkout: json['activeWorkout'] is Map<String, dynamic>
+          ? ActiveWorkout.fromJson(json['activeWorkout'] as Map<String, dynamic>)
+          : null,
+      ghosts: ghosts,
+      exercises: ((json['exercises'] as List<dynamic>?) ?? const [])
+          .map((e) => ExerciseItem.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      templates: ((json['templates'] as List<dynamic>?) ?? const [])
+          .map((e) => WorkoutTemplateItem.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      recentSessions: ((json['recentSessions'] as List<dynamic>?) ?? const [])
+          .map((e) => RecentWorkout.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+}
+
+class WorkoutPrHit {
+  const WorkoutPrHit({
+    required this.setId,
+    required this.exerciseName,
+    required this.weightKg,
+    required this.reps,
+    required this.durationSec,
+    required this.prTypes,
+  });
+
+  final String setId;
+  final String exerciseName;
+  final double? weightKg;
+  final int? reps;
+  final int? durationSec;
+  final List<String> prTypes;
+
+  factory WorkoutPrHit.fromJson(Map<String, dynamic> json) {
+    return WorkoutPrHit(
+      setId: (json['setId'] ?? '') as String,
+      exerciseName: (json['exerciseName'] ?? '') as String,
+      weightKg: _asDouble(json['weightKg']),
+      reps: _asInt(json['reps']),
+      durationSec: _asInt(json['durationSec']),
+      prTypes: ((json['prTypes'] as List<dynamic>?) ?? const []).map((e) => e.toString()).toList(),
+    );
+  }
+}
+
+class WorkoutFinishSummary {
+  const WorkoutFinishSummary({
+    required this.durationMins,
+    required this.totalSets,
+    required this.totalVolumeKg,
+    required this.prsHit,
+  });
+
+  final int durationMins;
+  final int totalSets;
+  final double totalVolumeKg;
+  final List<WorkoutPrHit> prsHit;
+
+  factory WorkoutFinishSummary.fromJson(Map<String, dynamic> json) {
+    return WorkoutFinishSummary(
+      durationMins: _asInt(json['durationMins']) ?? 0,
+      totalSets: _asInt(json['totalSets']) ?? 0,
+      totalVolumeKg: _asDouble(json['totalVolumeKg']) ?? 0,
+      prsHit: ((json['prsHit'] as List<dynamic>?) ?? const [])
+          .map((e) => WorkoutPrHit.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+}
+
+class LibraryItem {
+  const LibraryItem({
+    required this.id,
+    required this.title,
+    required this.author,
+    required this.type,
+    required this.status,
+    required this.progressCurrent,
+    required this.progressTotal,
+    required this.progressUnit,
+    required this.url,
+    required this.rating,
+    required this.notesMd,
+  });
+
+  final String id;
+  final String title;
+  final String author;
+  final String type;
+  final String status;
+  final int progressCurrent;
+  final int? progressTotal;
+  final String progressUnit;
+  final String? url;
+  final int? rating;
+  final String notesMd;
+
+  factory LibraryItem.fromJson(Map<String, dynamic> json) {
+    return LibraryItem(
+      id: (json['id'] ?? '') as String,
+      title: (json['title'] ?? '') as String,
+      author: (json['author'] ?? '') as String,
+      type: (json['type'] ?? 'book') as String,
+      status: (json['status'] ?? 'reading') as String,
+      progressCurrent: _asInt(json['progressCurrent']) ?? 0,
+      progressTotal: _asInt(json['progressTotal']),
+      progressUnit: (json['progressUnit'] ?? 'pages') as String,
+      url: json['url'] as String?,
+      rating: _asInt(json['rating']),
+      notesMd: (json['notesMd'] ?? '') as String,
+    );
+  }
+}
+
+class VaultNote {
+  const VaultNote({
+    required this.id,
+    required this.title,
+    required this.contentMd,
+    required this.tags,
+    required this.url,
+    required this.pinned,
+  });
+
+  final String id;
+  final String title;
+  final String contentMd;
+  final List<String> tags;
+  final String? url;
+  final bool pinned;
+
+  factory VaultNote.fromJson(Map<String, dynamic> json) {
+    return VaultNote(
+      id: (json['id'] ?? '') as String,
+      title: (json['title'] ?? '') as String,
+      contentMd: (json['contentMd'] ?? '') as String,
+      tags: ((json['tags'] as List<dynamic>?) ?? const []).map((e) => e.toString()).toList(),
+      url: json['url'] as String?,
+      pinned: (json['pinned'] ?? false) as bool,
+    );
+  }
+}
+
+class ScratchpadArchiveEntry {
+  const ScratchpadArchiveEntry({
+    required this.date,
+    required this.scratchpadMd,
+    required this.reflectionWin,
+  });
+
+  final String date;
+  final String scratchpadMd;
+  final String reflectionWin;
+
+  factory ScratchpadArchiveEntry.fromJson(Map<String, dynamic> json) {
+    return ScratchpadArchiveEntry(
+      date: (json['date'] ?? '') as String,
+      scratchpadMd: (json['scratchpadMd'] ?? '') as String,
+      reflectionWin: (json['reflectionWin'] ?? '') as String,
+    );
+  }
+}
+
+class SleepPoint {
+  const SleepPoint({
+    required this.date,
+    required this.hours,
+    required this.quality,
+    required this.bedtimeHour,
+    required this.wakeHour,
+  });
+
+  final String date;
+  final double? hours;
+  final int? quality;
+  final double? bedtimeHour;
+  final double? wakeHour;
+
+  factory SleepPoint.fromJson(Map<String, dynamic> json) {
+    return SleepPoint(
+      date: (json['date'] ?? '') as String,
+      hours: _asDouble(json['hours']),
+      quality: _asInt(json['quality']),
+      bedtimeHour: _asDouble(json['bedtimeHour']),
+      wakeHour: _asDouble(json['wakeHour']),
+    );
+  }
+}
+
+class PhoneFocusPoint {
+  const PhoneFocusPoint({
+    required this.date,
+    required this.phoneHours,
+    required this.deepWorkHours,
+  });
+
+  final String date;
+  final double? phoneHours;
+  final double deepWorkHours;
+
+  factory PhoneFocusPoint.fromJson(Map<String, dynamic> json) {
+    return PhoneFocusPoint(
+      date: (json['date'] ?? '') as String,
+      phoneHours: _asDouble(json['phoneHours']),
+      deepWorkHours: _asDouble(json['deepWorkHours']) ?? 0,
+    );
+  }
+}
+
+class HeatmapCell {
+  const HeatmapCell({
+    required this.date,
+    required this.completed,
+    required this.total,
+    required this.pct,
+    required this.level,
+  });
+
+  final String date;
+  final int completed;
+  final int total;
+  final int pct;
+  final int level;
+
+  factory HeatmapCell.fromJson(Map<String, dynamic> json) {
+    return HeatmapCell(
+      date: (json['date'] ?? '') as String,
+      completed: _asInt(json['completed']) ?? 0,
+      total: _asInt(json['total']) ?? 0,
+      pct: _asInt(json['pct']) ?? 0,
+      level: _asInt(json['level']) ?? 0,
+    );
+  }
+}
+
+class HabitBreakdownItem {
+  const HabitBreakdownItem({
+    required this.id,
+    required this.name,
+    required this.pct7d,
+    required this.pct30d,
+  });
+
+  final String id;
+  final String name;
+  final int pct7d;
+  final int pct30d;
+
+  factory HabitBreakdownItem.fromJson(Map<String, dynamic> json) {
+    return HabitBreakdownItem(
+      id: (json['id'] ?? '') as String,
+      name: (json['name'] ?? '') as String,
+      pct7d: _asInt(json['pct7d']) ?? 0,
+      pct30d: _asInt(json['pct30d']) ?? 0,
+    );
+  }
+}
+
+class StrengthExerciseOption {
+  const StrengthExerciseOption({
+    required this.id,
+    required this.name,
+    required this.hasData,
+  });
+
+  final String id;
+  final String name;
+  final bool hasData;
+
+  factory StrengthExerciseOption.fromJson(Map<String, dynamic> json) {
+    return StrengthExerciseOption(
+      id: (json['id'] ?? '') as String,
+      name: (json['name'] ?? '') as String,
+      hasData: (json['hasData'] ?? false) as bool,
+    );
+  }
+}
+
+class StrengthPoint {
+  const StrengthPoint({
+    required this.date,
+    required this.est1RmKg,
+    required this.isPr,
+  });
+
+  final String date;
+  final double est1RmKg;
+  final bool isPr;
+
+  factory StrengthPoint.fromJson(Map<String, dynamic> json) {
+    return StrengthPoint(
+      date: (json['date'] ?? '') as String,
+      est1RmKg: _asDouble(json['est1RmKg']) ?? 0,
+      isPr: (json['isPr'] ?? false) as bool,
+    );
+  }
+}
+
+class BodyweightPoint {
+  const BodyweightPoint({
+    required this.date,
+    required this.value,
+    required this.rollingAvg,
+  });
+
+  final String date;
+  final double? value;
+  final double? rollingAvg;
+
+  factory BodyweightPoint.fromJson(Map<String, dynamic> json) {
+    return BodyweightPoint(
+      date: (json['date'] ?? '') as String,
+      value: _asDouble(json['value']),
+      rollingAvg: _asDouble(json['rollingAvg']),
+    );
+  }
+}
+
+class WeeklyReviewData {
+  const WeeklyReviewData({
+    required this.weekKey,
+    required this.fromDate,
+    required this.toDate,
+    required this.habitCompletionPct,
+    required this.deepWorkHours,
+    required this.workoutsCompleted,
+    required this.prsHit,
+    required this.tasksCompleted,
+    required this.tasksRolledOver,
+  });
+
+  final String weekKey;
+  final String fromDate;
+  final String toDate;
+  final int habitCompletionPct;
+  final double deepWorkHours;
+  final int workoutsCompleted;
+  final int prsHit;
+  final int tasksCompleted;
+  final int tasksRolledOver;
+
+  factory WeeklyReviewData.fromJson(Map<String, dynamic> json) {
+    return WeeklyReviewData(
+      weekKey: (json['weekKey'] ?? '') as String,
+      fromDate: (json['fromDate'] ?? '') as String,
+      toDate: (json['toDate'] ?? '') as String,
+      habitCompletionPct: _asInt(json['habitCompletionPct']) ?? 0,
+      deepWorkHours: _asDouble(json['deepWorkHours']) ?? 0,
+      workoutsCompleted: _asInt(json['workoutsCompleted']) ?? 0,
+      prsHit: _asInt(json['prsHit']) ?? 0,
+      tasksCompleted: _asInt(json['tasksCompleted']) ?? 0,
+      tasksRolledOver: _asInt(json['tasksRolledOver']) ?? 0,
+    );
+  }
+}
+
+class InsightsPayload {
+  const InsightsPayload({
+    required this.range,
+    required this.fromDate,
+    required this.toDate,
+    required this.sleepAvgHours,
+    required this.bedtimeDriftMins,
+    required this.sleepSeries,
+    required this.phoneSource,
+    required this.phoneVsFocus,
+    required this.heatmap,
+    required this.habitBreakdown,
+    required this.selectedExerciseId,
+    required this.strengthExercises,
+    required this.strengthSeries,
+    required this.bodyweightSeries,
+    required this.weeklyReview,
+  });
+
+  final String range;
+  final String fromDate;
+  final String toDate;
+  final double? sleepAvgHours;
+  final int? bedtimeDriftMins;
+  final List<SleepPoint> sleepSeries;
+  final String phoneSource;
+  final List<PhoneFocusPoint> phoneVsFocus;
+  final List<HeatmapCell> heatmap;
+  final List<HabitBreakdownItem> habitBreakdown;
+  final String? selectedExerciseId;
+  final List<StrengthExerciseOption> strengthExercises;
+  final List<StrengthPoint> strengthSeries;
+  final List<BodyweightPoint> bodyweightSeries;
+  final WeeklyReviewData weeklyReview;
+
+  factory InsightsPayload.fromJson(Map<String, dynamic> json) {
+    final sleep = (json['sleep'] as Map<String, dynamic>?) ?? const {};
+    final pvf = (json['phoneVsFocus'] as Map<String, dynamic>?) ?? const {};
+    final habits = (json['habits'] as Map<String, dynamic>?) ?? const {};
+    final strength = (json['strength'] as Map<String, dynamic>?) ?? const {};
+    final bw = (json['bodyweight'] as Map<String, dynamic>?) ?? const {};
+
+    return InsightsPayload(
+      range: (json['range'] ?? '30d') as String,
+      fromDate: (json['fromDate'] ?? '') as String,
+      toDate: (json['toDate'] ?? '') as String,
+      sleepAvgHours: _asDouble(sleep['avgHours']),
+      bedtimeDriftMins: _asInt(sleep['bedtimeDriftMins']),
+      sleepSeries: ((sleep['series'] as List<dynamic>?) ?? const [])
+          .map((e) => SleepPoint.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      phoneSource: (pvf['source'] ?? 'manual') as String,
+      phoneVsFocus: ((pvf['series'] as List<dynamic>?) ?? const [])
+          .map((e) => PhoneFocusPoint.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      heatmap: ((habits['heatmap'] as List<dynamic>?) ?? const [])
+          .map((e) => HeatmapCell.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      habitBreakdown: ((habits['breakdown'] as List<dynamic>?) ?? const [])
+          .map((e) => HabitBreakdownItem.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      selectedExerciseId: strength['selectedExerciseId'] as String?,
+      strengthExercises: ((strength['exercises'] as List<dynamic>?) ?? const [])
+          .map((e) => StrengthExerciseOption.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      strengthSeries: ((strength['series'] as List<dynamic>?) ?? const [])
+          .map((e) => StrengthPoint.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      bodyweightSeries: ((bw['series'] as List<dynamic>?) ?? const [])
+          .map((e) => BodyweightPoint.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      weeklyReview: WeeklyReviewData.fromJson(
+        (json['weeklyReview'] as Map<String, dynamic>?) ?? const {},
+      ),
+    );
+  }
+}

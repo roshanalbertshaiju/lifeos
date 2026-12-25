@@ -1,0 +1,259 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import '../../../data/models/daily_os_models.dart';
+import '../../core/app_controller.dart';
+import '../../core/theme.dart';
+import '../../core/widgets.dart';
+
+class SettingsScreen extends StatefulWidget {
+  const SettingsScreen({super.key, required this.controller});
+
+  final AppController controller;
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  late final TextEditingController _urlCtrl;
+  UserSettings? _settings;
+  bool _savingUrl = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _urlCtrl = TextEditingController(text: widget.controller.repo.client.baseUrl);
+    unawaited(_loadSettings());
+  }
+
+  @override
+  void dispose() {
+    _urlCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadSettings() async {
+    try {
+      final s = await widget.controller.repo.getSettings();
+      if (mounted) setState(() => _settings = s);
+    } catch (_) {
+      // Offline or unreachable server
+    }
+  }
+
+  Future<void> _saveApiUrl() async {
+    setState(() => _savingUrl = true);
+    try {
+      await widget.controller.setApiBaseUrl(_urlCtrl.text);
+      await _loadSettings();
+    } finally {
+      if (mounted) setState(() => _savingUrl = false);
+    }
+  }
+
+  Future<void> _updateRemote(Map<String, dynamic> patch) async {
+    final updated = await widget.controller.repo.updateSettings(patch);
+    widget.controller.bumpRevision();
+    if (mounted) setState(() => _settings = updated);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = OsPalette.of(context);
+    final c = widget.controller;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text('Settings', style: OsTheme.display(context, size: 18)),
+        backgroundColor: p.canvas,
+      ),
+      body: ListenableBuilder(
+        listenable: c,
+        builder: (context, _) {
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
+            children: [
+              // API Server Connection Card
+              ObsidianCard(
+                variant: ObsidianSurfaceVariant.raised,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const SectionMonoLabel('API Server Connection'),
+                        CarvedWell(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          borderColor: c.isConnected ? p.borderStrong : null,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 6,
+                                height: 6,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: c.isConnected ? p.signal : p.inkDim,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                c.isConnected ? 'Online · ${c.healthDriver}' : 'Offline',
+                                style: OsTheme.mono(context, size: 10.5, color: p.inkSecondary),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      'Connect to your local Daily OS API (e.g. http://10.0.2.2:3001/api on Android emulator, or your LAN IP / Vercel URL).',
+                      style: TextStyle(fontSize: 12.5, color: p.inkMuted),
+                    ),
+                    const SizedBox(height: 10),
+                    CarvedWell(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                      child: TextField(
+                        controller: _urlCtrl,
+                        style: OsTheme.mono(context, size: 12.5, color: p.ink),
+                        decoration: const InputDecoration(border: InputBorder.none, isDense: true),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: PrimarySilverButton(
+                        label: 'Save & Test Connection',
+                        compact: true,
+                        loading: _savingUrl,
+                        onPressed: _saveApiUrl,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+
+              // Appearance & Preferences Card
+              ObsidianCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Appearance', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: p.ink)),
+                            Text('Monochrome Obsidian or Architectural Stone.', style: TextStyle(fontSize: 12, color: p.inkMuted)),
+                          ],
+                        ),
+                        CarvedWell(
+                          padding: const EdgeInsets.all(2),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (final mode in const [(ThemeMode.dark, 'Dark'), (ThemeMode.light, 'Light')])
+                                GestureDetector(
+                                  onTap: () => unawaited(c.setThemeMode(mode.$1)),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                    decoration: BoxDecoration(
+                                      color: c.themeMode == mode.$1 ? p.insetActive : Colors.transparent,
+                                      borderRadius: BorderRadius.circular(7),
+                                    ),
+                                    child: Text(
+                                      mode.$2,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: c.themeMode == mode.$1 ? p.ink : p.inkMuted,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+
+                    if (_settings != null) ...[
+                      const SizedBox(height: 16),
+                      Divider(color: p.borderSubtle, height: 1),
+                      const SizedBox(height: 16),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('Weight Unit', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: p.ink)),
+                              Text('Used for bodyweight & gym sets.', style: TextStyle(fontSize: 12, color: p.inkMuted)),
+                            ],
+                          ),
+                          CarvedWell(
+                            padding: const EdgeInsets.all(2),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: const ['kg', 'lb'].map((u) {
+                                final active = _settings!.weightUnit == u;
+                                return GestureDetector(
+                                  onTap: () => unawaited(_updateRemote({'weightUnit': u})),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+                                    decoration: BoxDecoration(
+                                      color: active ? p.insetActive : Colors.transparent,
+                                      borderRadius: BorderRadius.circular(7),
+                                    ),
+                                    child: Text(u, style: OsTheme.mono(context, size: 11.5, color: active ? p.ink : p.inkMuted)),
+                                  ),
+                                );
+                              }).toList(),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      Divider(color: p.borderSubtle, height: 1),
+                      const SizedBox(height: 16),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('Day Reset Hour', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: p.ink)),
+                              Text('Logical midnight cutoff.', style: TextStyle(fontSize: 12, color: p.inkMuted)),
+                            ],
+                          ),
+                          CarvedWell(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                            child: DropdownButton<int>(
+                              value: _settings!.dayResetHour,
+                              underline: const SizedBox.shrink(),
+                              dropdownColor: p.tileRaisedBottom,
+                              style: OsTheme.mono(context, size: 12),
+                              items: [0, 1, 2, 3, 4, 5, 6]
+                                  .map((h) => DropdownMenuItem(value: h, child: Text(h == 0 ? '12:00 AM' : '$h:00 AM')))
+                                  .toList(),
+                              onChanged: (v) {
+                                if (v != null) unawaited(_updateRemote({'dayResetHour': v}));
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}

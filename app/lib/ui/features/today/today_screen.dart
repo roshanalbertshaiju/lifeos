@@ -1,0 +1,1430 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import '../../../data/models/daily_os_models.dart';
+import '../../../data/repositories/daily_os_repository.dart';
+import '../../core/app_controller.dart';
+import '../../core/theme.dart';
+import '../../core/widgets.dart';
+import '../shutdown/shutdown_sheet.dart';
+
+class TodayScreen extends StatefulWidget {
+  const TodayScreen({
+    super.key,
+    required this.controller,
+    required this.onOpenSettings,
+  });
+
+  final AppController controller;
+  final VoidCallback onOpenSettings;
+
+  @override
+  State<TodayScreen> createState() => _TodayScreenState();
+}
+
+class _TodayScreenState extends State<TodayScreen> {
+  TodayPayload? _data;
+  bool _loading = true;
+  String? _error;
+
+  final _phoneCtrl = TextEditingController();
+  final _weightCtrl = TextEditingController();
+  final _quickTop3Ctrl = TextEditingController();
+  final _quickTaskCtrl = TextEditingController();
+  final _scratchpadCtrl = TextEditingController();
+  final _winCtrl = TextEditingController();
+  final _blockCtrl = TextEditingController();
+  final _nextCtrl = TextEditingController();
+
+  final Set<String> _collapsedGroups = {};
+  bool _reflectionOpen = true;
+  String _saveState = 'Saved';
+  Timer? _debounce;
+  String _loadedDate = '';
+  int _loadedRev = -1;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_onControllerChange);
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onControllerChange);
+    _debounce?.cancel();
+    _phoneCtrl.dispose();
+    _weightCtrl.dispose();
+    _quickTop3Ctrl.dispose();
+    _quickTaskCtrl.dispose();
+    _scratchpadCtrl.dispose();
+    _winCtrl.dispose();
+    _blockCtrl.dispose();
+    _nextCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onControllerChange() {
+    if (widget.controller.currentDate != _loadedDate || widget.controller.revision != _loadedRev) {
+      unawaited(_load(silent: _data != null));
+    }
+  }
+
+  Future<void> _load({bool silent = false}) async {
+    final targetDate = widget.controller.currentDate;
+    final targetRev = widget.controller.revision;
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
+    try {
+      final res = await widget.controller.repo.getToday(targetDate);
+      if (!mounted) return;
+      final dateChanged = _loadedDate != targetDate;
+      _loadedDate = targetDate;
+      _loadedRev = targetRev;
+      setState(() {
+        _data = res;
+        _loading = false;
+        _error = null;
+      });
+      if (dateChanged || !silent) {
+        _syncControllers(res);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = e.toString();
+      });
+    }
+  }
+
+  void _syncControllers(TodayPayload d) {
+    _phoneCtrl.text = d.dailyLog.phoneMinsManual?.toString() ?? '';
+    _weightCtrl.text = d.dailyLog.bodyweightKg?.toString() ?? '';
+    _scratchpadCtrl.text = d.dailyLog.scratchpadMd;
+    _winCtrl.text = d.dailyLog.reflectionWin;
+    _blockCtrl.text = d.dailyLog.reflectionBlocker;
+    _nextCtrl.text = d.dailyLog.reflectionNext;
+  }
+
+  Future<void> _patchDailyLog(Map<String, dynamic> patch) async {
+    await widget.controller.repo.upsertDailyLog(widget.controller.currentDate, patch);
+    await _load(silent: true);
+  }
+
+  void _scheduleTextSave(Map<String, dynamic> patch) {
+    setState(() => _saveState = 'Saving...');
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 500), () async {
+      await widget.controller.repo.upsertDailyLog(widget.controller.currentDate, patch);
+      if (mounted) setState(() => _saveState = 'Saved');
+    });
+  }
+
+  Future<void> _nudgeSleep(int deltaMins) async {
+    final log = _data?.dailyLog;
+    if (log == null) return;
+    final date = widget.controller.currentDate;
+    if (log.sleepStart == null || log.sleepEnd == null) {
+      final prev = DailyOsDate.addDays(date, -1);
+      final start = DateTime.parse('${prev}T23:30:00Z');
+      final end = start.add(Duration(minutes: (450 + deltaMins).clamp(60, 900)));
+      await _patchDailyLog({
+        'sleepStart': start.toIso8601String(),
+        'sleepEnd': end.toIso8601String(),
+        'sleepQuality': log.sleepQuality ?? 4,
+      });
+      return;
+    }
+    final start = DateTime.parse(log.sleepStart!);
+    final end = DateTime.parse(log.sleepEnd!).add(Duration(minutes: deltaMins));
+    if (end.difference(start).inMinutes < 30) return;
+    await _patchDailyLog({'sleepEnd': end.toIso8601String()});
+  }
+
+  Future<void> _pickSleepWindow() async {
+    final log = _data?.dailyLog;
+    if (log == null) return;
+    final startDt = log.sleepStart != null ? DateTime.tryParse(log.sleepStart!)?.toUtc() : null;
+    final endDt = log.sleepEnd != null ? DateTime.tryParse(log.sleepEnd!)?.toUtc() : null;
+
+    final bed = await showTimePicker(
+      context: context,
+      helpText: 'SELECT BEDTIME',
+      initialTime: TimeOfDay(hour: startDt?.hour ?? 23, minute: startDt?.minute ?? 30),
+    );
+    if (bed == null || !mounted) return;
+
+    final wake = await showTimePicker(
+      context: context,
+      helpText: 'SELECT WAKE TIME',
+      initialTime: TimeOfDay(hour: endDt?.hour ?? 7, minute: endDt?.minute ?? 0),
+    );
+    if (wake == null || !mounted) return;
+
+    final date = widget.controller.currentDate;
+    final bedDate = bed.hour >= 12 ? DailyOsDate.addDays(date, -1) : date;
+    final bedIso = DateTime.parse(
+      '${bedDate}T${bed.hour.toString().padLeft(2, '0')}:${bed.minute.toString().padLeft(2, '0')}:00Z',
+    );
+    var wakeIso = DateTime.parse(
+      '${date}T${wake.hour.toString().padLeft(2, '0')}:${wake.minute.toString().padLeft(2, '0')}:00Z',
+    );
+    if (!wakeIso.isAfter(bedIso)) {
+      wakeIso = wakeIso.add(const Duration(days: 1));
+    }
+    await _patchDailyLog({
+      'sleepStart': bedIso.toIso8601String(),
+      'sleepEnd': wakeIso.toIso8601String(),
+      'sleepQuality': log.sleepQuality ?? 4,
+    });
+  }
+
+  Future<void> _tapHabit(HabitWithLog h) async {
+    final date = widget.controller.currentDate;
+    if (h.type == 'binary') {
+      final next = !(h.log?.completed ?? false);
+      await widget.controller.repo.logHabit(h.id, {
+        'date': date,
+        'completed': next,
+        'value': next ? h.targetValue : 0,
+      });
+    } else {
+      final step = h.targetValue >= 30 ? 15.0 : 1.0;
+      final cur = h.log?.value ?? 0;
+      final next = cur >= h.targetValue ? 0.0 : (cur + step).clamp(0.0, h.targetValue * 2);
+      await widget.controller.repo.logHabit(h.id, {
+        'date': date,
+        'value': next,
+        'completed': next >= h.targetValue,
+      });
+    }
+    await _load(silent: true);
+  }
+
+  Future<void> _showAddHabitDialog() async {
+    final nameCtrl = TextEditingController();
+    final groupCtrl = TextEditingController(text: 'Daily');
+    final targetCtrl = TextEditingController(text: '1');
+    final unitCtrl = TextEditingController();
+    var type = 'binary';
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModal) => AlertDialog(
+          title: Text('New Habit', style: OsTheme.display(ctx, size: 16)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CarvedWell(
+                child: TextField(
+                  controller: nameCtrl,
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                    border: InputBorder.none,
+                    isDense: true,
+                    hintText: 'Habit name (e.g., Cold shower)',
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              CarvedWell(
+                child: TextField(
+                  controller: groupCtrl,
+                  decoration: const InputDecoration(
+                    border: InputBorder.none,
+                    isDense: true,
+                    hintText: 'Group (Morning, Daily...)',
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                initialValue: type,
+                decoration: const InputDecoration(border: InputBorder.none, isDense: true),
+                items: const [
+                  DropdownMenuItem(value: 'binary', child: Text('1-Tap Check')),
+                  DropdownMenuItem(value: 'numeric', child: Text('Numeric Counter')),
+                ],
+                onChanged: (v) => setModal(() => type = v ?? 'binary'),
+              ),
+              if (type == 'numeric') ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: CarvedWell(
+                        child: TextField(
+                          controller: targetCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(border: InputBorder.none, isDense: true, hintText: 'Target'),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: CarvedWell(
+                        child: TextField(
+                          controller: unitCtrl,
+                          decoration: const InputDecoration(border: InputBorder.none, isDense: true, hintText: 'Unit (m, L)'),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            PrimarySilverButton(label: 'Save', compact: true, onPressed: () => Navigator.pop(ctx, true)),
+          ],
+        ),
+      ),
+    );
+
+    if (ok == true && nameCtrl.text.trim().isNotEmpty) {
+      await widget.controller.repo.createHabit({
+        'name': nameCtrl.text.trim(),
+        'groupName': groupCtrl.text.trim().isEmpty ? 'Daily' : groupCtrl.text.trim(),
+        'type': type,
+        'targetValue': (double.tryParse(targetCtrl.text.trim()) ?? 1).clamp(1, 9999),
+        'unit': unitCtrl.text.trim(),
+        'scheduleDays': [1, 2, 3, 4, 5, 6, 7],
+        'autoSource': 'manual',
+      });
+      await _load(silent: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = OsPalette.of(context);
+    final date = widget.controller.currentDate;
+
+    if (_loading && _data == null) {
+      return const Center(child: CircularProgressIndicator(strokeWidth: 1.8));
+    }
+
+    if (_error != null && _data == null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: ObsidianCard(
+            variant: ObsidianSurfaceVariant.raised,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('Unable to reach Daily OS API', style: OsTheme.display(context, size: 16)),
+                const SizedBox(height: 8),
+                Text(
+                  '${widget.controller.repo.client.baseUrl}\n$_error',
+                  textAlign: TextAlign.center,
+                  style: OsTheme.mono(context, size: 11, color: p.inkMuted),
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CarvedWell(
+                      onTap: widget.onOpenSettings,
+                      child: Text('Server URL', style: TextStyle(fontSize: 12.5, color: p.inkSecondary)),
+                    ),
+                    const SizedBox(width: 10),
+                    PrimarySilverButton(label: 'Retry', compact: true, onPressed: _load),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    final data = _data!;
+    final logicalToday = DailyOsDate.logicalDate(DateTime.now(), resetHour: data.settings.dayResetHour);
+    final isToday = date == logicalToday;
+
+    final top3Done = data.top3.where((t) => t.isDone).length;
+    final scheduledHabits = data.habits.where((h) => h.isScheduledToday).toList();
+    final habitsDone = scheduledHabits.where((h) => h.log?.completed ?? false).length;
+    final totalUnits = data.top3.length + scheduledHabits.length;
+    final doneUnits = top3Done + habitsDone;
+    final dailyPct = totalUnits > 0 ? doneUnits / totalUnits : 0.0;
+
+    return RefreshIndicator(
+      color: p.signal,
+      backgroundColor: p.tileRaisedBottom,
+      onRefresh: () => _load(silent: true),
+      child: CustomScrollView(
+        slivers: [
+          // Sticky Top Header with Date Stepper, Daily Completion Meter & Shutdown Trigger
+          SliverAppBar(
+            pinned: true,
+            toolbarHeight: 62,
+            backgroundColor: p.canvas.withValues(alpha: 0.92),
+            titleSpacing: 16,
+            title: Row(
+              children: [
+                CarvedWell(
+                  padding: const EdgeInsets.all(6),
+                  onTap: () => widget.controller.setDate(DailyOsDate.addDays(date, -1)),
+                  child: Icon(Icons.chevron_left_rounded, size: 18, color: p.inkMuted),
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    DailyOsDate.readable(date),
+                    overflow: TextOverflow.ellipsis,
+                    style: OsTheme.display(context, size: 17),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                CarvedWell(
+                  padding: const EdgeInsets.all(6),
+                  onTap: () => widget.controller.setDate(DailyOsDate.addDays(date, 1)),
+                  child: Icon(Icons.chevron_right_rounded, size: 18, color: p.inkMuted),
+                ),
+                if (!isToday) ...[
+                  const SizedBox(width: 6),
+                  CarvedWell(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                    borderColor: p.borderStrong,
+                    onTap: () => widget.controller.setDate(logicalToday),
+                    child: Text('Today', style: OsTheme.mono(context, size: 11)),
+                  ),
+                ],
+              ],
+            ),
+            actions: [
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Center(
+                  child: data.dailyLog.shutdownDone
+                      ? CarvedWell(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                          onTap: () => showShutdownSheet(context, controller: widget.controller, todayData: data),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.check_rounded, size: 14, color: p.ink),
+                              const SizedBox(width: 4),
+                              Text('Done', style: OsTheme.mono(context, size: 11, color: p.inkSecondary)),
+                            ],
+                          ),
+                        )
+                      : PrimarySilverButton(
+                          label: 'Shutdown',
+                          compact: true,
+                          onPressed: () => showShutdownSheet(context, controller: widget.controller, todayData: data),
+                        ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(right: 14),
+                child: Center(
+                  child: CarvedWell(
+                    padding: const EdgeInsets.all(7),
+                    onTap: widget.onOpenSettings,
+                    child: Icon(Icons.tune_rounded, size: 16, color: p.inkMuted),
+                  ),
+                ),
+              ),
+            ],
+            bottom: PreferredSize(
+              preferredSize: const Size.fromHeight(3),
+              child: MonochromeProgressBar(value: dailyPct, height: 2.5),
+            ),
+          ),
+
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 110),
+            sliver: SliverList.list(
+              children: [
+                // Upcoming Deadlines Strip + Daily % Pill
+                Row(
+                  children: [
+                    CarvedWell(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 52,
+                            child: MonochromeProgressBar(value: dailyPct, height: 4),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '${(dailyPct * 100).round()}%',
+                            style: OsTheme.mono(context, size: 11, color: p.inkSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: data.deadlines.take(3).map((d) {
+                            final urgent = d.daysLeft <= 4;
+                            final tag = d.daysLeft < 0
+                                ? '${d.daysLeft.abs()}d late'
+                                : d.daysLeft == 0
+                                    ? 'due today'
+                                    : '${d.daysLeft}d';
+                            return Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: CarvedWell(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                borderColor: urgent ? p.borderStrong : null,
+                                child: Text(
+                                  '${d.title.length > 18 ? '${d.title.substring(0, 18)}…' : d.title} · $tag',
+                                  style: OsTheme.mono(
+                                    context,
+                                    size: 11,
+                                    color: urgent ? p.ink : p.inkMuted,
+                                  ),
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+
+                // 1. Vitals Strip
+                _buildVitals(context, data, p),
+                const SizedBox(height: 14),
+
+                // 2. Daily Top 3 Hero Card + Embedded Focus Timer
+                _buildTop3Card(context, data, p),
+                const SizedBox(height: 14),
+
+                // 3. Habit Stacks
+                _buildHabitStacks(context, data, p),
+                const SizedBox(height: 14),
+
+                // 4. Today's Tasks
+                _buildTodayTasks(context, data, p),
+                const SizedBox(height: 14),
+
+                // 5. Quiet Scratchpad & Micro-Reflection
+                _buildScratchpad(context, p),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildVitals(BuildContext context, TodayPayload data, OsPalette p) {
+    final log = data.dailyLog;
+    final sleepMins = DailyOsDate.sleepMinutes(log.sleepStart, log.sleepEnd);
+    const barHeights = [0.42, 0.56, 0.70, 0.85, 1.0];
+
+    return Column(
+      children: [
+        // Sleep Monolith
+        ObsidianCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Row(
+                    children: [
+                      const SectionMonoLabel('Sleep'),
+                      const SizedBox(width: 8),
+                      CarvedWell(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        onTap: _pickSleepWindow,
+                        child: Text(
+                          '${DailyOsDate.formatClockUtc(log.sleepStart)} → ${DailyOsDate.formatClockUtc(log.sleepEnd)}',
+                          style: OsTheme.mono(context, size: 11, color: p.inkSecondary),
+                        ),
+                      ),
+                    ],
+                  ),
+                  CarvedWell(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    onTap: () {
+                      final next = (log.sleepQuality == null || log.sleepQuality! >= 5) ? 1 : log.sleepQuality! + 1;
+                      unawaited(_patchDailyLog({'sleepQuality': next}));
+                    },
+                    child: Text(
+                      '★ ${log.sleepQuality ?? '–'}/5',
+                      style: OsTheme.mono(context, size: 11, color: p.inkSecondary),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    DailyOsDate.formatHm(sleepMins),
+                    style: OsTheme.mono(context, size: 24, weight: FontWeight.w600),
+                  ),
+                  Row(
+                    children: [
+                      CarvedWell(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        onTap: () => _nudgeSleep(-15),
+                        child: Text('-15m', style: OsTheme.mono(context, size: 11, color: p.inkMuted)),
+                      ),
+                      const SizedBox(width: 6),
+                      CarvedWell(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        onTap: () => _nudgeSleep(15),
+                        child: Text('+15m', style: OsTheme.mono(context, size: 11, color: p.inkSecondary)),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+
+        // Phone, Energy, Weight Row
+        Row(
+          children: [
+            Expanded(
+              child: ObsidianCard(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const SectionMonoLabel('Phone'),
+                    const SizedBox(height: 8),
+                    CarvedWell(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _phoneCtrl,
+                              keyboardType: TextInputType.number,
+                              style: OsTheme.mono(context, size: 17, weight: FontWeight.w600),
+                              decoration: InputDecoration(
+                                isDense: true,
+                                border: InputBorder.none,
+                                hintText: '0',
+                                hintStyle: OsTheme.mono(context, size: 17, color: p.inkDim),
+                              ),
+                              onSubmitted: (v) {
+                                final n = int.tryParse(v.trim());
+                                unawaited(_patchDailyLog({'phoneMinsManual': n}));
+                              },
+                            ),
+                          ),
+                          Text('min', style: OsTheme.mono(context, size: 10, color: p.inkDim)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: ObsidianCard(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const SectionMonoLabel('Energy'),
+                        Text(
+                          '${log.energyScore ?? '–'}/5',
+                          style: OsTheme.mono(context, size: 10, color: p.inkDim),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    CarvedWell(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                      child: SizedBox(
+                        height: 22,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            for (var i = 0; i < 5; i++) ...[
+                              Expanded(
+                                child: GestureDetector(
+                                  onTap: () => unawaited(_patchDailyLog({'energyScore': i + 1})),
+                                  child: Align(
+                                    alignment: Alignment.bottomCenter,
+                                    child: AnimatedContainer(
+                                      duration: const Duration(milliseconds: 160),
+                                      height: 22 * barHeights[i],
+                                      decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(3),
+                                        color: (log.energyScore ?? 0) >= i + 1
+                                            ? p.signal
+                                            : p.inkDim.withValues(alpha: 0.25),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              if (i < 4) const SizedBox(width: 4),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: ObsidianCard(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const SectionMonoLabel('Weight'),
+                    const SizedBox(height: 8),
+                    CarvedWell(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _weightCtrl,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              style: OsTheme.mono(context, size: 17, weight: FontWeight.w600),
+                              decoration: InputDecoration(
+                                isDense: true,
+                                border: InputBorder.none,
+                                hintText: data.latestBodyweightKg?.toString() ?? '—',
+                                hintStyle: OsTheme.mono(context, size: 17, color: p.inkDim),
+                              ),
+                              onSubmitted: (v) {
+                                final n = double.tryParse(v.trim());
+                                unawaited(_patchDailyLog({'bodyweightKg': n}));
+                              },
+                            ),
+                          ),
+                          Text(data.settings.weightUnit, style: OsTheme.mono(context, size: 10, color: p.inkDim)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTop3Card(BuildContext context, TodayPayload data, OsPalette p) {
+    final top3Done = data.top3.where((t) => t.isDone).length;
+    final c = widget.controller;
+
+    return ObsidianCard(
+      variant: ObsidianSurfaceVariant.raised,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text('Daily Top 3', style: OsTheme.display(context, size: 15.5)),
+              Row(
+                children: [
+                  Text('${data.todayFocusMins}m focused', style: OsTheme.mono(context, size: 11, color: p.inkDim)),
+                  const SizedBox(width: 8),
+                  CarvedWell(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    child: Text('$top3Done/3', style: OsTheme.mono(context, size: 11, color: p.inkSecondary)),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              for (var i = 0; i < 3; i++) ...[
+                Expanded(
+                  child: MonochromeProgressBar(
+                    value: (i < data.top3.length && data.top3[i].isDone) ? 1.0 : 0.0,
+                    height: 4,
+                  ),
+                ),
+                if (i < 2) const SizedBox(width: 6),
+              ],
+            ],
+          ),
+          const SizedBox(height: 12),
+
+          for (var i = 0; i < data.top3.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: _buildTop3Row(context, data.top3[i], i + 1, data.settings.pomodoroMins, p),
+            ),
+
+          if (data.top3.length < 3)
+            CarvedWell(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: Row(
+                children: [
+                  Icon(Icons.add_rounded, size: 16, color: p.inkDim),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: _quickTop3Ctrl,
+                      style: TextStyle(fontSize: 13.5, color: p.ink),
+                      decoration: InputDecoration(
+                        border: InputBorder.none,
+                        isDense: true,
+                        hintText: 'Pin priority 0${data.top3.length + 1} for today...',
+                        hintStyle: TextStyle(fontSize: 13.5, color: p.inkDim),
+                      ),
+                      onSubmitted: (raw) async {
+                        if (raw.trim().isEmpty) return;
+                        final parsed = parseQuickTask(raw, widget.controller.currentDate);
+                        await widget.controller.repo.createTask({
+                          'title': parsed.title,
+                          'listName': parsed.listName,
+                          'scheduledDate': widget.controller.currentDate,
+                          'isTop3': true,
+                        });
+                        _quickTop3Ctrl.clear();
+                        await _load(silent: true);
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+          const SizedBox(height: 12),
+
+          // Embedded Focus Timer Instrument Bar
+          ListenableBuilder(
+            listenable: c,
+            builder: (context, _) {
+              final clock = formatTimerClock(
+                c.focusActive ? c.focusDisplaySec : data.settings.pomodoroMins * 60,
+              );
+              return ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: Stack(
+                  children: [
+                    CarvedWell(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      borderColor: c.focusActive ? p.borderStrong : null,
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: c.focusActive ? p.signal : p.inkDim,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              c.focusActive ? c.focusLabel : 'Focus Timer',
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                                color: c.focusActive ? p.ink : p.inkMuted,
+                              ),
+                            ),
+                          ),
+                          GestureDetector(
+                            onTap: c.toggleFocusMode,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(color: p.border),
+                              ),
+                              child: Text(
+                                c.focusMode == 'pomodoro' ? 'Pomo' : 'Watch',
+                                style: OsTheme.mono(context, size: 10.5, color: p.inkMuted),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(clock, style: OsTheme.mono(context, size: 15, weight: FontWeight.w600)),
+                          const SizedBox(width: 8),
+                          if (!c.focusActive)
+                            PrimarySilverButton(
+                              label: 'Start',
+                              compact: true,
+                              onPressed: () {
+                                final firstTodo = data.top3.where((t) => !t.isDone).firstOrNull;
+                                c.startFocus(
+                                  taskId: firstTodo?.id,
+                                  projectId: firstTodo?.projectId,
+                                  label: firstTodo?.title ?? 'Deep Work',
+                                  pomodoroMins: data.settings.pomodoroMins,
+                                );
+                              },
+                            )
+                          else ...[
+                            PrimarySilverButton(
+                              label: c.focusRunning ? 'Pause' : 'Resume',
+                              compact: true,
+                              onPressed: c.toggleFocusPause,
+                            ),
+                            const SizedBox(width: 6),
+                            CarvedWell(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                              borderColor: p.borderStrong,
+                              onTap: c.focusLogging ? null : () => unawaited(c.logFocusSession()),
+                              child: Text('Log', style: OsTheme.mono(context, size: 11, color: p.inkSecondary)),
+                            ),
+                            const SizedBox(width: 4),
+                            GestureDetector(
+                              onTap: c.discardFocus,
+                              child: Icon(Icons.stop_rounded, size: 18, color: p.inkDim),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    if (c.focusActive && c.focusMode == 'pomodoro')
+                      Positioned(
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        child: MonochromeProgressBar(value: c.focusProgress, height: 2),
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTop3Row(BuildContext context, TaskItem t, int slot, int pomoMins, OsPalette p) {
+    return ShadowRowCard(
+      settled: t.isDone,
+      onTap: () async {
+        await widget.controller.repo.updateTask(t.id, {'status': t.isDone ? 'todo' : 'done'});
+        await _load(silent: true);
+      },
+      child: Row(
+        children: [
+          SizedBox(
+            width: 20,
+            child: Text(
+              '0$slot',
+              style: OsTheme.mono(context, size: 11, color: t.isDone ? p.inkDim : p.inkMuted),
+            ),
+          ),
+          MonochromeCheckbox(checked: t.isDone),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              t.title,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: t.isDone ? FontWeight.w400 : FontWeight.w500,
+                color: t.isDone ? p.inkDim : p.ink,
+                decoration: t.isDone ? TextDecoration.lineThrough : null,
+              ),
+            ),
+          ),
+          if (t.rolloverCount >= 2)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: CarvedWell(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                borderColor: p.borderStrong,
+                child: Text('×${t.rolloverCount}', style: OsTheme.mono(context, size: 10)),
+              ),
+            ),
+          if (!t.isDone)
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              icon: Icon(Icons.play_arrow_rounded, size: 18, color: p.inkSecondary),
+              onPressed: () => widget.controller.startFocus(
+                taskId: t.id,
+                projectId: t.projectId,
+                label: t.title,
+                pomodoroMins: pomoMins,
+              ),
+            ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            icon: Icon(Icons.star_rounded, size: 16, color: p.inkMuted),
+            onPressed: () async {
+              await widget.controller.repo.updateTask(t.id, {'isTop3': false});
+              await _load(silent: true);
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHabitStacks(BuildContext context, TodayPayload data, OsPalette p) {
+    final grouped = <String, List<HabitWithLog>>{};
+    for (final h in data.habits) {
+      grouped.putIfAbsent(h.groupName, () => []).add(h);
+    }
+    final scheduled = data.habits.where((h) => h.isScheduledToday).toList();
+    final doneCount = scheduled.where((h) => h.log?.completed ?? false).length;
+    final pct = scheduled.isNotEmpty ? doneCount / scheduled.length : 0.0;
+
+    return ObsidianCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  Text('Habit Stacks', style: OsTheme.display(context, size: 15.5)),
+                  const SizedBox(width: 8),
+                  CarvedWell(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    child: Text('$doneCount/${scheduled.length}', style: OsTheme.mono(context, size: 11, color: p.inkSecondary)),
+                  ),
+                ],
+              ),
+              CarvedWell(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                onTap: _showAddHabitDialog,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.add_rounded, size: 14, color: p.inkMuted),
+                    const SizedBox(width: 4),
+                    Text('Add', style: TextStyle(fontSize: 12, color: p.inkMuted)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          MonochromeProgressBar(value: pct, height: 5),
+          const SizedBox(height: 14),
+
+          for (final entry in grouped.entries) ...[
+            Builder(
+              builder: (_) {
+                final group = entry.key;
+                final items = entry.value;
+                final collapsed = _collapsedGroups.contains(group);
+                final gSched = items.where((h) => h.isScheduledToday).toList();
+                final gDone = gSched.where((h) => h.log?.completed ?? false).length;
+
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    GestureDetector(
+                      onTap: () => setState(() {
+                        if (collapsed) {
+                          _collapsedGroups.remove(group);
+                        } else {
+                          _collapsedGroups.add(group);
+                        }
+                      }),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(
+                                  collapsed ? Icons.chevron_right_rounded : Icons.keyboard_arrow_down_rounded,
+                                  size: 16,
+                                  color: p.inkDim,
+                                ),
+                                const SizedBox(width: 4),
+                                SectionMonoLabel(group),
+                              ],
+                            ),
+                            Text('$gDone/${gSched.length}', style: OsTheme.mono(context, size: 11, color: p.inkDim)),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (!collapsed) ...[
+                      const SizedBox(height: 6),
+                      for (final h in items)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 7),
+                          child: _buildHabitRow(context, h, p),
+                        ),
+                    ],
+                    const SizedBox(height: 6),
+                  ],
+                );
+              },
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHabitRow(BuildContext context, HabitWithLog h, OsPalette p) {
+    final isDone = h.log?.completed ?? false;
+    final val = h.log?.value ?? 0;
+    final restDay = !h.isScheduledToday && !isDone;
+    final pct = h.type == 'numeric'
+        ? (val / (h.targetValue <= 0 ? 1 : h.targetValue)).clamp(0.0, 1.0)
+        : (isDone ? 1.0 : 0.0);
+
+    final rightLabel = h.type == 'numeric'
+        ? '${val == val.roundToDouble() ? val.toInt() : val}/${h.targetValue == h.targetValue.roundToDouble() ? h.targetValue.toInt() : h.targetValue}${h.unit}'
+        : restDay
+            ? 'rest'
+            : h.autoSource != 'manual'
+                ? h.autoSource.replaceAll('_mins', '')
+                : isDone
+                    ? 'done'
+                    : '+';
+
+    return Opacity(
+      opacity: restDay ? 0.45 : 1.0,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: Stack(
+          children: [
+            ShadowRowCard(
+              settled: isDone,
+              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+              onTap: () => _tapHabit(h),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      MonochromeCheckbox(checked: isDone, size: 16),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          h.name,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: isDone ? FontWeight.w400 : FontWeight.w500,
+                            color: isDone ? p.inkMuted : p.ink,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        rightLabel,
+                        style: OsTheme.mono(
+                          context,
+                          size: 11,
+                          color: isDone ? p.inkDim : (pct > 0 ? p.inkSecondary : p.inkMuted),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (h.type == 'numeric') ...[
+                    const SizedBox(height: 8),
+                    MonochromeProgressBar(value: pct, height: 3.5, dimmed: isDone),
+                  ],
+                ],
+              ),
+            ),
+            if (!isDone && pct > 0)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: FractionallySizedBox(
+                    alignment: Alignment.centerLeft,
+                    widthFactor: pct,
+                    child: Container(color: p.signalSoft),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTodayTasks(BuildContext context, TodayPayload data, OsPalette p) {
+    final doneCount = data.todayTasks.where((t) => t.isDone).length;
+    return ObsidianCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text("Today's Tasks", style: OsTheme.display(context, size: 15.5)),
+              Text('$doneCount/${data.todayTasks.length}', style: OsTheme.mono(context, size: 11, color: p.inkDim)),
+            ],
+          ),
+          const SizedBox(height: 10),
+          CarvedWell(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            child: Row(
+              children: [
+                Icon(Icons.add_rounded, size: 16, color: p.inkDim),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _quickTaskCtrl,
+                    style: TextStyle(fontSize: 13.5, color: p.ink),
+                    decoration: InputDecoration(
+                      border: InputBorder.none,
+                      isDense: true,
+                      hintText: 'Add task (#work @tomorrow !top3)...',
+                      hintStyle: TextStyle(fontSize: 13.5, color: p.inkDim),
+                    ),
+                    onSubmitted: (raw) async {
+                      if (raw.trim().isEmpty) return;
+                      final parsed = parseQuickTask(raw, widget.controller.currentDate);
+                      await widget.controller.repo.createTask({
+                        'title': parsed.title,
+                        'listName': parsed.listName,
+                        'scheduledDate': parsed.scheduledDate ?? widget.controller.currentDate,
+                        'isTop3': parsed.isTop3,
+                      });
+                      _quickTaskCtrl.clear();
+                      await _load(silent: true);
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          if (data.todayTasks.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Text(
+                'No additional tasks scheduled today.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12.5, color: p.inkDim),
+              ),
+            )
+          else
+            for (final t in data.todayTasks)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 7),
+                child: ShadowRowCard(
+                  settled: t.isDone,
+                  onTap: () async {
+                    await widget.controller.repo.updateTask(t.id, {'status': t.isDone ? 'todo' : 'done'});
+                    await _load(silent: true);
+                  },
+                  child: Row(
+                    children: [
+                      MonochromeCheckbox(checked: t.isDone, circular: true, size: 17),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          t.title,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            color: t.isDone ? p.inkDim : p.ink,
+                            decoration: t.isDone ? TextDecoration.lineThrough : null,
+                          ),
+                        ),
+                      ),
+                      if (!t.isDone) ...[
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          icon: Icon(Icons.star_border_rounded, size: 16, color: p.inkMuted),
+                          onPressed: () async {
+                            try {
+                              await widget.controller.repo.updateTask(t.id, {
+                                'isTop3': true,
+                                'scheduledDate': widget.controller.currentDate,
+                              });
+                              await _load(silent: true);
+                            } catch (e) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+                              }
+                            }
+                          },
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          icon: Icon(Icons.play_arrow_rounded, size: 18, color: p.inkSecondary),
+                          onPressed: () => widget.controller.startFocus(
+                            taskId: t.id,
+                            projectId: t.projectId,
+                            label: t.title,
+                            pomodoroMins: data.settings.pomodoroMins,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildScratchpad(BuildContext context, OsPalette p) {
+    return ObsidianCard(
+      variant: ObsidianSurfaceVariant.quiet,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text('Daily Scratchpad', style: OsTheme.display(context, size: 15, color: p.inkSecondary)),
+              Text(_saveState, style: OsTheme.mono(context, size: 11, color: p.inkDim)),
+            ],
+          ),
+          const SizedBox(height: 10),
+          CarvedWell(
+            padding: const EdgeInsets.all(12),
+            child: TextField(
+              controller: _scratchpadCtrl,
+              maxLines: 6,
+              style: OsTheme.mono(context, size: 12.5, color: p.ink),
+              decoration: InputDecoration(
+                border: InputBorder.none,
+                isDense: true,
+                hintText: 'Capture thoughts, meeting fragments, or ideas...',
+                hintStyle: OsTheme.mono(context, size: 12.5, color: p.inkDim),
+              ),
+              onChanged: (v) => _scheduleTextSave({'scratchpadMd': v}),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              CarvedWell(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                onTap: () async {
+                  final line = _scratchpadCtrl.text.trim().split('\n').first.trim();
+                  if (line.isEmpty) return;
+                  await widget.controller.repo.createTask({
+                    'title': line.replaceFirst(RegExp(r'^[-*]\s+'), ''),
+                    'listName': 'Inbox',
+                    'scheduledDate': widget.controller.currentDate,
+                    'isTop3': false,
+                  });
+                  await _load(silent: true);
+                  if (mounted) {
+                    setState(() => _saveState = 'Promoted to Task');
+                  }
+                },
+                child: Text('↗ Promote to Task', style: TextStyle(fontSize: 12, color: p.inkMuted)),
+              ),
+              const SizedBox(width: 8),
+              CarvedWell(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                onTap: () async {
+                  final raw = _scratchpadCtrl.text.trim();
+                  if (raw.isEmpty) return;
+                  final lines = raw.split('\n');
+                  await widget.controller.repo.createVaultNote({
+                    'title': lines.first.replaceFirst(RegExp(r'^#+\s*'), ''),
+                    'contentMd': raw,
+                    'tags': ['scratchpad'],
+                    'pinned': false,
+                  });
+                  if (mounted) {
+                    setState(() => _saveState = 'Saved to Vault');
+                  }
+                },
+                child: Text('↗ Save to Vault', style: TextStyle(fontSize: 12, color: p.inkMuted)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Divider(color: p.borderSubtle, height: 1),
+          const SizedBox(height: 10),
+          GestureDetector(
+            onTap: () => setState(() => _reflectionOpen = !_reflectionOpen),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const SectionMonoLabel('Micro-Reflection'),
+                Icon(
+                  _reflectionOpen ? Icons.keyboard_arrow_down_rounded : Icons.keyboard_arrow_up_rounded,
+                  size: 16,
+                  color: p.inkDim,
+                ),
+              ],
+            ),
+          ),
+          if (_reflectionOpen) ...[
+            const SizedBox(height: 10),
+            _reflectionRow(context, 'Win', _winCtrl, 'Key win today...', (v) => _scheduleTextSave({'reflectionWin': v}), p),
+            const SizedBox(height: 8),
+            _reflectionRow(context, 'Block', _blockCtrl, 'What slowed you down...', (v) => _scheduleTextSave({'reflectionBlocker': v}), p),
+            const SizedBox(height: 8),
+            _reflectionRow(context, 'Next', _nextCtrl, 'First move tomorrow...', (v) => _scheduleTextSave({'reflectionNext': v}), p),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _reflectionRow(
+    BuildContext context,
+    String label,
+    TextEditingController ctrl,
+    String hint,
+    ValueChanged<String> onChanged,
+    OsPalette p,
+  ) {
+    return CarvedWell(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 44,
+            child: Text(label, style: OsTheme.mono(context, size: 11, color: p.inkSecondary)),
+          ),
+          Expanded(
+            child: TextField(
+              controller: ctrl,
+              style: TextStyle(fontSize: 13, color: p.ink),
+              decoration: InputDecoration(
+                border: InputBorder.none,
+                isDense: true,
+                hintText: hint,
+                hintStyle: TextStyle(fontSize: 13, color: p.inkDim),
+              ),
+              onChanged: onChanged,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
