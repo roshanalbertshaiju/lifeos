@@ -130,6 +130,17 @@ class OsPalette {
 }
 
 class OsTheme {
+  static String? _interFontFamily;
+  static String? _monoFontFamily;
+  static ThemeData? _cachedDarkTheme;
+  static ThemeData? _cachedLightTheme;
+
+  static String? get _interFamily => _interFontFamily ??= GoogleFonts.inter().fontFamily;
+  static String? get _monoFamily => _monoFontFamily ??= GoogleFonts.jetBrainsMono().fontFamily;
+
+  static ThemeData get darkTheme => _cachedDarkTheme ??= build(OsPalette.dark);
+  static ThemeData get lightTheme => _cachedLightTheme ??= build(OsPalette.light);
+
   static TextStyle mono(
     BuildContext context, {
     double size = 12,
@@ -138,7 +149,8 @@ class OsTheme {
     double? letterSpacing,
   }) {
     final p = OsPalette.of(context);
-    return GoogleFonts.jetBrainsMono(
+    return TextStyle(
+      fontFamily: _monoFamily,
       fontSize: size,
       fontWeight: weight,
       color: color ?? p.ink,
@@ -154,7 +166,8 @@ class OsTheme {
     Color? color,
   }) {
     final p = OsPalette.of(context);
-    return GoogleFonts.inter(
+    return TextStyle(
+      fontFamily: _interFamily,
       fontSize: size,
       fontWeight: weight,
       letterSpacing: -0.45,
@@ -164,9 +177,8 @@ class OsTheme {
 
   static ThemeData build(OsPalette p) {
     final base = p.isDark ? ThemeData.dark(useMaterial3: true) : ThemeData.light(useMaterial3: true);
-    final interFamily = GoogleFonts.inter().fontFamily;
     final textTheme = base.textTheme.apply(
-      fontFamily: interFamily,
+      fontFamily: _interFamily,
       bodyColor: p.ink,
       displayColor: p.ink,
     );

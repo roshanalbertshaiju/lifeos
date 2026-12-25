@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../../data/models/daily_os_models.dart';
 import '../../../data/repositories/daily_os_repository.dart';
 import '../../core/app_controller.dart';
@@ -73,12 +74,26 @@ class _TodayScreenState extends State<TodayScreen> {
   Future<void> _load({bool silent = false}) async {
     final targetDate = widget.controller.currentDate;
     final targetRev = widget.controller.revision;
-    if (!silent) {
+
+    // Instantly paint cached Today payload (memory or disk) before hitting network
+    final cached = await widget.controller.repo.getCachedToday(targetDate);
+    if (!mounted) return;
+    if (cached != null && (_data == null || _loadedDate != targetDate)) {
+      final dateChanged = _loadedDate != targetDate;
+      _loadedDate = targetDate;
+      setState(() {
+        _data = cached;
+        _loading = false;
+        _error = null;
+      });
+      if (dateChanged) _syncControllers(cached);
+    } else if (!silent && _data == null) {
       setState(() {
         _loading = true;
         _error = null;
       });
     }
+
     try {
       final res = await widget.controller.repo.getToday(targetDate);
       if (!mounted) return;
@@ -90,14 +105,14 @@ class _TodayScreenState extends State<TodayScreen> {
         _loading = false;
         _error = null;
       });
-      if (dateChanged || !silent) {
+      if (dateChanged || (!silent && cached == null)) {
         _syncControllers(res);
       }
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = e.toString();
+        if (_data == null) _error = e.toString();
       });
     }
   }
@@ -112,8 +127,41 @@ class _TodayScreenState extends State<TodayScreen> {
   }
 
   Future<void> _patchDailyLog(Map<String, dynamic> patch) async {
-    await widget.controller.repo.upsertDailyLog(widget.controller.currentDate, patch);
-    await _load(silent: true);
+    final prev = _data;
+    if (prev != null) {
+      final cur = prev.dailyLog;
+      final nextLog = cur.copyWith(
+        sleepStart: patch.containsKey('sleepStart') ? patch['sleepStart'] as String? : null,
+        clearSleepStart: patch.containsKey('sleepStart') && patch['sleepStart'] == null,
+        sleepEnd: patch.containsKey('sleepEnd') ? patch['sleepEnd'] as String? : null,
+        clearSleepEnd: patch.containsKey('sleepEnd') && patch['sleepEnd'] == null,
+        sleepQuality: patch.containsKey('sleepQuality') ? patch['sleepQuality'] as int? : null,
+        clearSleepQuality: patch.containsKey('sleepQuality') && patch['sleepQuality'] == null,
+        phoneMinsManual: patch.containsKey('phoneMinsManual') ? patch['phoneMinsManual'] as int? : null,
+        clearPhoneMins: patch.containsKey('phoneMinsManual') && patch['phoneMinsManual'] == null,
+        energyScore: patch.containsKey('energyScore') ? patch['energyScore'] as int? : null,
+        clearEnergyScore: patch.containsKey('energyScore') && patch['energyScore'] == null,
+        bodyweightKg: patch.containsKey('bodyweightKg')
+            ? (patch['bodyweightKg'] as num?)?.toDouble()
+            : null,
+        clearBodyweight: patch.containsKey('bodyweightKg') && patch['bodyweightKg'] == null,
+      );
+      final updated = prev.copyWith(
+        dailyLog: nextLog,
+        latestBodyweightKg: nextLog.bodyweightKg ?? prev.latestBodyweightKg,
+      );
+      setState(() => _data = updated);
+      widget.controller.repo.putMemoryToday(updated);
+    }
+
+    try {
+      await widget.controller.repo.upsertDailyLog(widget.controller.currentDate, patch);
+    } catch (_) {
+      if (mounted && prev != null) {
+        setState(() => _data = prev);
+        widget.controller.repo.putMemoryToday(prev);
+      }
+    }
   }
 
   void _scheduleTextSave(Map<String, dynamic> patch) {
@@ -185,25 +233,95 @@ class _TodayScreenState extends State<TodayScreen> {
   }
 
   Future<void> _tapHabit(HabitWithLog h) async {
+    HapticFeedback.selectionClick();
     final date = widget.controller.currentDate;
+    final bool nextCompleted;
+    final double nextValue;
     if (h.type == 'binary') {
-      final next = !(h.log?.completed ?? false);
-      await widget.controller.repo.logHabit(h.id, {
-        'date': date,
-        'completed': next,
-        'value': next ? h.targetValue : 0,
-      });
+      nextCompleted = !(h.log?.completed ?? false);
+      nextValue = nextCompleted ? h.targetValue : 0;
     } else {
       final step = h.targetValue >= 30 ? 15.0 : 1.0;
       final cur = h.log?.value ?? 0;
-      final next = cur >= h.targetValue ? 0.0 : (cur + step).clamp(0.0, h.targetValue * 2);
+      nextValue = cur >= h.targetValue ? 0.0 : (cur + step).clamp(0.0, h.targetValue * 2);
+      nextCompleted = nextValue >= h.targetValue;
+    }
+
+    final prev = _data;
+    if (prev != null) {
+      final updatedHabits = prev.habits.map((item) {
+        if (item.id != h.id) return item;
+        return item.copyWith(
+          log: HabitLogEntry(
+            id: item.log?.id ?? 'optimistic-${h.id}',
+            value: nextValue,
+            completed: nextCompleted,
+            targetSnapshot: item.targetValue,
+          ),
+        );
+      }).toList();
+      final updated = prev.copyWith(habits: updatedHabits);
+      setState(() => _data = updated);
+      widget.controller.repo.putMemoryToday(updated);
+    }
+
+    try {
       await widget.controller.repo.logHabit(h.id, {
         'date': date,
-        'value': next,
-        'completed': next >= h.targetValue,
+        'completed': nextCompleted,
+        'value': nextValue,
       });
+    } catch (_) {
+      if (mounted && prev != null) {
+        setState(() => _data = prev);
+        widget.controller.repo.putMemoryToday(prev);
+      }
     }
-    await _load(silent: true);
+  }
+
+  Future<void> _optimisticTaskUpdate(TaskItem task, Map<String, dynamic> patch) async {
+    HapticFeedback.selectionClick();
+    final prev = _data;
+    if (prev != null) {
+      TaskItem apply(TaskItem t) {
+        if (t.id != task.id) return t;
+        return t.copyWith(
+          status: patch['status'] as String?,
+          isTop3: patch['isTop3'] as bool?,
+        );
+      }
+
+      var nextTop3 = prev.top3.map(apply).toList();
+      var nextToday = prev.todayTasks.map(apply).toList();
+
+      if (patch['isTop3'] == true && prev.top3.length < 3) {
+        final idx = nextToday.indexWhere((t) => t.id == task.id);
+        if (idx != -1) {
+          final moved = nextToday.removeAt(idx).copyWith(isTop3: true);
+          nextTop3.add(moved);
+        }
+      } else if (patch['isTop3'] == false) {
+        final idx = nextTop3.indexWhere((t) => t.id == task.id);
+        if (idx != -1) {
+          final moved = nextTop3.removeAt(idx).copyWith(isTop3: false);
+          nextToday.insert(0, moved);
+        }
+      }
+
+      final updated = prev.copyWith(top3: nextTop3, todayTasks: nextToday);
+      setState(() => _data = updated);
+      widget.controller.repo.putMemoryToday(updated);
+    }
+
+    try {
+      await widget.controller.repo.updateTask(task.id, patch);
+    } catch (e) {
+      if (mounted && prev != null) {
+        setState(() => _data = prev);
+        widget.controller.repo.putMemoryToday(prev);
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      }
+    }
   }
 
   Future<void> _showAddHabitDialog() async {
@@ -288,13 +406,22 @@ class _TodayScreenState extends State<TodayScreen> {
       ),
     );
 
-    if (ok == true && nameCtrl.text.trim().isNotEmpty) {
+    final name = nameCtrl.text.trim();
+    final group = groupCtrl.text.trim();
+    final targetVal = (double.tryParse(targetCtrl.text.trim()) ?? 1).clamp(1, 9999);
+    final unit = unitCtrl.text.trim();
+    nameCtrl.dispose();
+    groupCtrl.dispose();
+    targetCtrl.dispose();
+    unitCtrl.dispose();
+
+    if (ok == true && name.isNotEmpty) {
       await widget.controller.repo.createHabit({
-        'name': nameCtrl.text.trim(),
-        'groupName': groupCtrl.text.trim().isEmpty ? 'Daily' : groupCtrl.text.trim(),
+        'name': name,
+        'groupName': group.isEmpty ? 'Daily' : group,
         'type': type,
-        'targetValue': (double.tryParse(targetCtrl.text.trim()) ?? 1).clamp(1, 9999),
-        'unit': unitCtrl.text.trim(),
+        'targetValue': targetVal,
+        'unit': unit,
         'scheduleDays': [1, 2, 3, 4, 5, 6, 7],
         'autoSource': 'manual',
       });
@@ -822,9 +949,9 @@ class _TodayScreenState extends State<TodayScreen> {
 
           const SizedBox(height: 12),
 
-          // Embedded Focus Timer Instrument Bar
+          // Embedded Focus Timer Instrument Bar (listens ONLY to focusTimer)
           ListenableBuilder(
-            listenable: c,
+            listenable: c.focusTimer,
             builder: (context, _) {
               final clock = formatTimerClock(
                 c.focusActive ? c.focusDisplaySec : data.settings.pomodoroMins * 60,
@@ -931,10 +1058,7 @@ class _TodayScreenState extends State<TodayScreen> {
   Widget _buildTop3Row(BuildContext context, TaskItem t, int slot, int pomoMins, OsPalette p) {
     return ShadowRowCard(
       settled: t.isDone,
-      onTap: () async {
-        await widget.controller.repo.updateTask(t.id, {'status': t.isDone ? 'todo' : 'done'});
-        await _load(silent: true);
-      },
+      onTap: () => unawaited(_optimisticTaskUpdate(t, {'status': t.isDone ? 'todo' : 'done'})),
       child: Row(
         children: [
           SizedBox(
@@ -981,10 +1105,7 @@ class _TodayScreenState extends State<TodayScreen> {
           IconButton(
             visualDensity: VisualDensity.compact,
             icon: Icon(Icons.star_rounded, size: 16, color: p.inkMuted),
-            onPressed: () async {
-              await widget.controller.repo.updateTask(t.id, {'isTop3': false});
-              await _load(silent: true);
-            },
+            onPressed: () => unawaited(_optimisticTaskUpdate(t, {'isTop3': false})),
           ),
         ],
       ),
@@ -1113,64 +1234,66 @@ class _TodayScreenState extends State<TodayScreen> {
                     ? 'done'
                     : '+';
 
-    return Opacity(
-      opacity: restDay ? 0.45 : 1.0,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(10),
-        child: Stack(
-          children: [
-            ShadowRowCard(
-              settled: isDone,
-              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
-              onTap: () => _tapHabit(h),
-              child: Column(
-                children: [
-                  Row(
-                    children: [
-                      MonochromeCheckbox(checked: isDone, size: 16),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          h.name,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: isDone ? FontWeight.w400 : FontWeight.w500,
-                            color: isDone ? p.inkMuted : p.ink,
-                          ),
-                        ),
-                      ),
-                      Text(
-                        rightLabel,
-                        style: OsTheme.mono(
-                          context,
-                          size: 11,
-                          color: isDone ? p.inkDim : (pct > 0 ? p.inkSecondary : p.inkMuted),
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (h.type == 'numeric') ...[
-                    const SizedBox(height: 8),
-                    MonochromeProgressBar(value: pct, height: 3.5, dimmed: isDone),
-                  ],
-                ],
-              ),
-            ),
-            if (!isDone && pct > 0)
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: FractionallySizedBox(
-                    alignment: Alignment.centerLeft,
-                    widthFactor: pct,
-                    child: Container(color: p.signalSoft),
+    final card = ShadowRowCard(
+      settled: isDone,
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+      onTap: () => _tapHabit(h),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              MonochromeCheckbox(checked: isDone, size: 16),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  h.name,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: isDone ? FontWeight.w400 : FontWeight.w500,
+                    color: isDone ? p.inkMuted : p.ink,
                   ),
                 ),
               ),
+              Text(
+                rightLabel,
+                style: OsTheme.mono(
+                  context,
+                  size: 11,
+                  color: isDone ? p.inkDim : (pct > 0 ? p.inkSecondary : p.inkMuted),
+                ),
+              ),
+            ],
+          ),
+          if (h.type == 'numeric') ...[
+            const SizedBox(height: 8),
+            MonochromeProgressBar(value: pct, height: 3.5, dimmed: isDone),
           ],
-        ),
+        ],
       ),
     );
+
+    final Widget withFill = (!isDone && pct > 0)
+        ? ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: Stack(
+              children: [
+                card,
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: FractionallySizedBox(
+                      alignment: Alignment.centerLeft,
+                      widthFactor: pct,
+                      child: ColoredBox(color: p.signalSoft),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          )
+        : card;
+
+    return restDay ? Opacity(opacity: 0.45, child: withFill) : withFill;
   }
 
   Widget _buildTodayTasks(BuildContext context, TodayPayload data, OsPalette p) {
@@ -1236,10 +1359,7 @@ class _TodayScreenState extends State<TodayScreen> {
                 padding: const EdgeInsets.only(bottom: 7),
                 child: ShadowRowCard(
                   settled: t.isDone,
-                  onTap: () async {
-                    await widget.controller.repo.updateTask(t.id, {'status': t.isDone ? 'todo' : 'done'});
-                    await _load(silent: true);
-                  },
+                  onTap: () => unawaited(_optimisticTaskUpdate(t, {'status': t.isDone ? 'todo' : 'done'})),
                   child: Row(
                     children: [
                       MonochromeCheckbox(checked: t.isDone, circular: true, size: 17),
@@ -1259,19 +1379,12 @@ class _TodayScreenState extends State<TodayScreen> {
                         IconButton(
                           visualDensity: VisualDensity.compact,
                           icon: Icon(Icons.star_border_rounded, size: 16, color: p.inkMuted),
-                          onPressed: () async {
-                            try {
-                              await widget.controller.repo.updateTask(t.id, {
-                                'isTop3': true,
-                                'scheduledDate': widget.controller.currentDate,
-                              });
-                              await _load(silent: true);
-                            } catch (e) {
-                              if (context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
-                              }
-                            }
-                          },
+                          onPressed: () => unawaited(
+                            _optimisticTaskUpdate(t, {
+                              'isTop3': true,
+                              'scheduledDate': widget.controller.currentDate,
+                            }),
+                          ),
                         ),
                         IconButton(
                           visualDensity: VisualDensity.compact,

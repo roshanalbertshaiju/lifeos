@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../../data/models/daily_os_models.dart';
 import '../../../data/repositories/daily_os_repository.dart';
 import '../../core/app_controller.dart';
@@ -130,14 +131,125 @@ class _TasksProjectsScreenState extends State<TasksProjectsScreen> {
       ),
     );
 
-    if (ok == true && titleCtrl.text.trim().isNotEmpty) {
+    final title = titleCtrl.text.trim();
+    final cat = catCtrl.text.trim();
+    final dead = deadCtrl.text.trim();
+    titleCtrl.dispose();
+    catCtrl.dispose();
+    deadCtrl.dispose();
+
+    if (ok == true && title.isNotEmpty) {
       await widget.controller.repo.createProject({
-        'title': titleCtrl.text.trim(),
-        'category': catCtrl.text.trim().isEmpty ? 'Work' : catCtrl.text.trim(),
-        'deadline': deadCtrl.text.trim().isEmpty ? null : deadCtrl.text.trim(),
+        'title': title,
+        'category': cat.isEmpty ? 'Work' : cat,
+        'deadline': dead.isEmpty ? null : dead,
       });
       widget.controller.bumpRevision();
       await _load(silent: true);
+    }
+  }
+
+  Future<void> _optimisticUpdateTask(TaskItem task, Map<String, dynamic> patch) async {
+    HapticFeedback.selectionClick();
+    final prevTasks = _tasks;
+    final prevProjects = _projects;
+    setState(() {
+      _tasks = _tasks.map((t) {
+        if (t.id != task.id) return t;
+        return t.copyWith(
+          status: patch['status'] as String?,
+          isTop3: patch['isTop3'] as bool?,
+          scheduledDate: patch.containsKey('scheduledDate') ? patch['scheduledDate'] as String? : null,
+          clearScheduledDate: patch.containsKey('scheduledDate') && patch['scheduledDate'] == null,
+        );
+      }).toList();
+      _projects = _projects.map((p) {
+        if (!p.tasks.any((t) => t.id == task.id)) return p;
+        final nextTasks = p.tasks.map((t) {
+          if (t.id != task.id) return t;
+          return t.copyWith(
+            status: patch['status'] as String?,
+            isTop3: patch['isTop3'] as bool?,
+            scheduledDate: patch.containsKey('scheduledDate') ? patch['scheduledDate'] as String? : null,
+            clearScheduledDate: patch.containsKey('scheduledDate') && patch['scheduledDate'] == null,
+          );
+        }).toList();
+        return p.copyWith(
+          tasks: nextTasks,
+          doneTasks: nextTasks.where((t) => t.isDone).length,
+        );
+      }).toList();
+    });
+    try {
+      await widget.controller.repo.updateTask(task.id, patch);
+      widget.controller.bumpRevision();
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _tasks = prevTasks;
+          _projects = prevProjects;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      }
+    }
+  }
+
+  Future<void> _optimisticDeleteTask(String taskId) async {
+    HapticFeedback.selectionClick();
+    final prevTasks = _tasks;
+    setState(() {
+      _tasks = _tasks.where((t) => t.id != taskId && t.parentId != taskId).toList();
+    });
+    try {
+      await widget.controller.repo.deleteTask(taskId);
+      widget.controller.bumpRevision();
+    } catch (_) {
+      if (mounted) setState(() => _tasks = prevTasks);
+    }
+  }
+
+  Future<void> _optimisticToggleTarget(TargetItem target) async {
+    HapticFeedback.selectionClick();
+    final nextVal = !target.completed;
+    final prevW = _weeklyTargets;
+    final prevM = _monthlyTargets;
+    setState(() {
+      _weeklyTargets = _weeklyTargets
+          .map((t) => t.id == target.id ? t.copyWith(completed: nextVal) : t)
+          .toList();
+      _monthlyTargets = _monthlyTargets
+          .map((t) => t.id == target.id ? t.copyWith(completed: nextVal) : t)
+          .toList();
+    });
+    try {
+      await widget.controller.repo.updateTarget(target.id, nextVal);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _weeklyTargets = prevW;
+          _monthlyTargets = prevM;
+        });
+      }
+    }
+  }
+
+  Future<void> _optimisticDeleteTarget(String targetId) async {
+    HapticFeedback.selectionClick();
+    final prevW = _weeklyTargets;
+    final prevM = _monthlyTargets;
+    setState(() {
+      _weeklyTargets = _weeklyTargets.where((t) => t.id != targetId).toList();
+      _monthlyTargets = _monthlyTargets.where((t) => t.id != targetId).toList();
+    });
+    try {
+      await widget.controller.repo.deleteTarget(targetId);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _weeklyTargets = prevW;
+          _monthlyTargets = prevM;
+        });
+      }
     }
   }
 
@@ -381,10 +493,7 @@ class _TasksProjectsScreenState extends State<TasksProjectsScreen> {
                       child: ShadowRowCard(
                         settled: target.completed,
                         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
-                        onTap: () async {
-                          await widget.controller.repo.updateTarget(target.id, !target.completed);
-                          await _load(silent: true);
-                        },
+                        onTap: () => unawaited(_optimisticToggleTarget(target)),
                         child: Row(
                           children: [
                             MonochromeCheckbox(checked: target.completed, size: 16),
@@ -400,10 +509,7 @@ class _TasksProjectsScreenState extends State<TasksProjectsScreen> {
                               ),
                             ),
                             GestureDetector(
-                              onTap: () async {
-                                await widget.controller.repo.deleteTarget(target.id);
-                                await _load(silent: true);
-                              },
+                              onTap: () => unawaited(_optimisticDeleteTarget(target.id)),
                               child: Icon(Icons.delete_outline_rounded, size: 15, color: p.inkDim),
                             ),
                           ],
@@ -461,11 +567,7 @@ class _TasksProjectsScreenState extends State<TasksProjectsScreen> {
         children: [
           InkWell(
             borderRadius: BorderRadius.circular(10),
-            onTap: () async {
-              await widget.controller.repo.updateTask(task.id, {'status': task.isDone ? 'todo' : 'done'});
-              widget.controller.bumpRevision();
-              await _load(silent: true);
-            },
+            onTap: () => unawaited(_optimisticUpdateTask(task, {'status': task.isDone ? 'todo' : 'done'})),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               child: Row(
@@ -516,14 +618,12 @@ class _TasksProjectsScreenState extends State<TasksProjectsScreen> {
                         size: 16,
                         color: task.isTop3 ? p.ink : p.inkMuted,
                       ),
-                      onPressed: () async {
-                        await widget.controller.repo.updateTask(task.id, {
+                      onPressed: () => unawaited(
+                        _optimisticUpdateTask(task, {
                           'isTop3': !task.isTop3,
                           'scheduledDate': task.scheduledDate ?? date,
-                        });
-                        widget.controller.bumpRevision();
-                        await _load(silent: true);
-                      },
+                        }),
+                      ),
                     ),
                     IconButton(
                       visualDensity: VisualDensity.compact,
@@ -560,10 +660,7 @@ class _TasksProjectsScreenState extends State<TasksProjectsScreen> {
                       padding: const EdgeInsets.only(bottom: 6),
                       child: CarvedWell(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                        onTap: () async {
-                          await widget.controller.repo.updateTask(s.id, {'status': s.isDone ? 'todo' : 'done'});
-                          await _load(silent: true);
-                        },
+                        onTap: () => unawaited(_optimisticUpdateTask(s, {'status': s.isDone ? 'todo' : 'done'})),
                         child: Row(
                           children: [
                             MonochromeCheckbox(checked: s.isDone, size: 15),
@@ -579,10 +676,7 @@ class _TasksProjectsScreenState extends State<TasksProjectsScreen> {
                               ),
                             ),
                             GestureDetector(
-                              onTap: () async {
-                                await widget.controller.repo.deleteTask(s.id);
-                                await _load(silent: true);
-                              },
+                              onTap: () => unawaited(_optimisticDeleteTask(s.id)),
                               child: Icon(Icons.close_rounded, size: 14, color: p.inkDim),
                             ),
                           ],
@@ -618,11 +712,7 @@ class _TasksProjectsScreenState extends State<TasksProjectsScreen> {
                     children: [
                       CarvedWell(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        onTap: () async {
-                          await widget.controller.repo.deleteTask(task.id);
-                          widget.controller.bumpRevision();
-                          await _load(silent: true);
-                        },
+                        onTap: () => unawaited(_optimisticDeleteTask(task.id)),
                         child: Text('Delete Task', style: TextStyle(fontSize: 12, color: p.inkMuted)),
                       ),
                     ],
@@ -715,11 +805,7 @@ class _TasksProjectsScreenState extends State<TasksProjectsScreen> {
                       padding: const EdgeInsets.only(bottom: 7),
                       child: ShadowRowCard(
                         settled: t.isDone,
-                        onTap: () async {
-                          await widget.controller.repo.updateTask(t.id, {'status': t.isDone ? 'todo' : 'done'});
-                          widget.controller.bumpRevision();
-                          await _load(silent: true);
-                        },
+                        onTap: () => unawaited(_optimisticUpdateTask(t, {'status': t.isDone ? 'todo' : 'done'})),
                         child: Row(
                           children: [
                             MonochromeCheckbox(checked: t.isDone, circular: true, size: 16),
@@ -738,13 +824,11 @@ class _TasksProjectsScreenState extends State<TasksProjectsScreen> {
                               CarvedWell(
                                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                                 borderColor: t.scheduledDate == date ? p.borderStrong : null,
-                                onTap: () async {
-                                  await widget.controller.repo.updateTask(t.id, {
+                                onTap: () => unawaited(
+                                  _optimisticUpdateTask(t, {
                                     'scheduledDate': t.scheduledDate == date ? null : date,
-                                  });
-                                  widget.controller.bumpRevision();
-                                  await _load(silent: true);
-                                },
+                                  }),
+                                ),
                                 child: Text(
                                   t.scheduledDate == date ? 'Today ✓' : 'Today',
                                   style: OsTheme.mono(

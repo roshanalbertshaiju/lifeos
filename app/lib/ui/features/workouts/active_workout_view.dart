@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../../data/models/daily_os_models.dart';
 import '../../core/app_controller.dart';
 import '../../core/theme.dart';
@@ -35,9 +36,13 @@ class _ActiveWorkoutViewState extends State<ActiveWorkoutView> {
   late final TextEditingController _notesCtrl;
   bool _finishing = false;
 
-  int _restTotalSec = 90;
-  int _restLeftSec = 0;
+  // Isolated rest timer notifier so 1-second ticks NEVER rebuild the exercise list
+  final ValueNotifier<({int left, int total})> _restState = ValueNotifier((left: 0, total: 90));
   Timer? _restTimer;
+
+  // Per-set debounce timers so typing weight/reps doesn't fire an API call per keystroke
+  final Map<String, Timer> _setDebounceTimers = {};
+  final Map<String, WorkoutSetItem> _pendingSets = {};
 
   @override
   void initState() {
@@ -50,6 +55,11 @@ class _ActiveWorkoutViewState extends State<ActiveWorkoutView> {
   @override
   void dispose() {
     _restTimer?.cancel();
+    _restState.dispose();
+    for (final t in _setDebounceTimers.values) {
+      t.cancel();
+    }
+    _setDebounceTimers.clear();
     _bwCtrl.dispose();
     _notesCtrl.dispose();
     super.dispose();
@@ -58,47 +68,39 @@ class _ActiveWorkoutViewState extends State<ActiveWorkoutView> {
   void _startRest(int sec) {
     _restTimer?.cancel();
     final dur = sec.clamp(5, 600);
-    setState(() {
-      _restTotalSec = dur;
-      _restLeftSec = dur;
-    });
+    _restState.value = (left: dur, total: dur);
     _restTimer = Timer.periodic(const Duration(seconds: 1), (t) {
       if (!mounted) {
         t.cancel();
         return;
       }
-      if (_restLeftSec <= 1) {
+      final cur = _restState.value;
+      if (cur.left <= 1) {
         t.cancel();
-        setState(() => _restLeftSec = 0);
+        HapticFeedback.mediumImpact();
+        _restState.value = (left: 0, total: cur.total);
       } else {
-        setState(() => _restLeftSec--);
+        _restState.value = (left: cur.left - 1, total: cur.total);
       }
     });
   }
 
   void _nudgeRest(int delta) {
-    final next = _restLeftSec + delta;
+    final cur = _restState.value;
+    final next = cur.left + delta;
     if (next <= 0) {
       _restTimer?.cancel();
-      setState(() => _restLeftSec = 0);
+      _restState.value = (left: 0, total: cur.total);
     } else {
-      setState(() {
-        _restLeftSec = next;
-        if (next > _restTotalSec) _restTotalSec = next;
-      });
+      _restState.value = (
+        left: next,
+        total: next > cur.total ? next : cur.total,
+      );
     }
   }
 
-  Future<void> _persistSet(WorkoutSetItem next) async {
-    setState(() {
-      final idx = _sets.indexWhere((s) => s.id == next.id);
-      if (idx == -1) {
-        _sets.add(next);
-      } else {
-        _sets[idx] = next;
-      }
-    });
-    await widget.controller.repo.upsertWorkoutSet(widget.workout.id, {
+  Future<void> _sendSetToApi(WorkoutSetItem next) {
+    return widget.controller.repo.upsertWorkoutSet(widget.workout.id, {
       'id': next.id,
       'exerciseId': next.exerciseId,
       'exerciseOrder': next.exerciseOrder,
@@ -112,6 +114,44 @@ class _ActiveWorkoutViewState extends State<ActiveWorkoutView> {
     });
   }
 
+  Future<void> _flushPendingSets() async {
+    final jobs = <Future<void>>[];
+    for (final entry in _setDebounceTimers.entries) {
+      entry.value.cancel();
+      final payload = _pendingSets.remove(entry.key);
+      if (payload != null) jobs.add(_sendSetToApi(payload));
+    }
+    _setDebounceTimers.clear();
+    if (jobs.isNotEmpty) await Future.wait(jobs);
+  }
+
+  void _updateSetDebounced(WorkoutSetItem next) {
+    // Mutate in-memory list immediately without forcing a full rebuild on every keystroke
+    final idx = _sets.indexWhere((s) => s.id == next.id);
+    if (idx != -1) _sets[idx] = next;
+    _pendingSets[next.id] = next;
+    _setDebounceTimers[next.id]?.cancel();
+    _setDebounceTimers[next.id] = Timer(const Duration(milliseconds: 350), () {
+      _setDebounceTimers.remove(next.id);
+      final latest = _pendingSets.remove(next.id);
+      if (latest != null) unawaited(_sendSetToApi(latest));
+    });
+  }
+
+  Future<void> _persistSet(WorkoutSetItem next) async {
+    _setDebounceTimers.remove(next.id)?.cancel();
+    _pendingSets.remove(next.id);
+    setState(() {
+      final idx = _sets.indexWhere((s) => s.id == next.id);
+      if (idx == -1) {
+        _sets.add(next);
+      } else {
+        _sets[idx] = next;
+      }
+    });
+    await _sendSetToApi(next);
+  }
+
   String _fmtGhost(GhostSet? g, String type) {
     if (g == null) return '—';
     if (type == 'timed') return g.durationSec != null ? '${g.durationSec}s' : '—';
@@ -120,10 +160,13 @@ class _ActiveWorkoutViewState extends State<ActiveWorkoutView> {
   }
 
   Future<void> _toggleComplete(WorkoutSetItem s, GhostSet? ghost, ExerciseItem? ex) async {
-    final nextCompleted = !s.completed;
-    var weight = s.weightKg;
-    var reps = s.reps;
-    var dur = s.durationSec;
+    HapticFeedback.lightImpact();
+    // Always read the latest in-memory set (including any debounced weight/reps edits)
+    final latest = _sets.firstWhere((item) => item.id == s.id, orElse: () => s);
+    final nextCompleted = !latest.completed;
+    var weight = latest.weightKg;
+    var reps = latest.reps;
+    var dur = latest.durationSec;
 
     if (nextCompleted && ghost != null) {
       if (ex?.type == 'timed') {
@@ -137,7 +180,7 @@ class _ActiveWorkoutViewState extends State<ActiveWorkoutView> {
     }
 
     await _persistSet(
-      s.copyWith(weightKg: weight, reps: reps, durationSec: dur, completed: nextCompleted),
+      latest.copyWith(weightKg: weight, reps: reps, durationSec: dur, completed: nextCompleted),
     );
     if (nextCompleted) {
       _startRest(ex?.defaultRestSec ?? 90);
@@ -166,6 +209,7 @@ class _ActiveWorkoutViewState extends State<ActiveWorkoutView> {
   Future<void> _finish() async {
     setState(() => _finishing = true);
     try {
+      await _flushPendingSets();
       final bw = double.tryParse(_bwCtrl.text.trim());
       final summary = await widget.controller.repo.finishWorkout(widget.workout.id, {
         'bodyweightKg': bw,
@@ -202,7 +246,6 @@ class _ActiveWorkoutViewState extends State<ActiveWorkoutView> {
 
     final doneCount = _sets.where((s) => s.completed).length;
     final pct = _sets.isNotEmpty ? doneCount / _sets.length : 0.0;
-    final restPct = _restTotalSec > 0 ? (_restLeftSec / _restTotalSec).clamp(0.0, 1.0) : 0.0;
 
     return Stack(
       children: [
@@ -387,10 +430,11 @@ class _ActiveWorkoutViewState extends State<ActiveWorkoutView> {
                                                 ),
                                                 onChanged: (v) {
                                                   final n = int.tryParse(v.trim());
+                                                  final latest = _sets.firstWhere((item) => item.id == s.id, orElse: () => s);
                                                   if (type == 'timed') {
-                                                    unawaited(_persistSet(s.copyWith(durationSec: n, clearDuration: n == null)));
+                                                    _updateSetDebounced(latest.copyWith(durationSec: n, clearDuration: n == null));
                                                   } else {
-                                                    unawaited(_persistSet(s.copyWith(reps: n, clearReps: n == null)));
+                                                    _updateSetDebounced(latest.copyWith(reps: n, clearReps: n == null));
                                                   }
                                                 },
                                               ),
@@ -413,7 +457,8 @@ class _ActiveWorkoutViewState extends State<ActiveWorkoutView> {
                                                 ),
                                                 onChanged: (v) {
                                                   final n = double.tryParse(v.trim());
-                                                  unawaited(_persistSet(s.copyWith(weightKg: n, clearWeight: n == null)));
+                                                  final latest = _sets.firstWhere((item) => item.id == s.id, orElse: () => s);
+                                                  _updateSetDebounced(latest.copyWith(weightKg: n, clearWeight: n == null));
                                                 },
                                               ),
                                             ),
@@ -435,7 +480,8 @@ class _ActiveWorkoutViewState extends State<ActiveWorkoutView> {
                                                 ),
                                                 onChanged: (v) {
                                                   final n = int.tryParse(v.trim());
-                                                  unawaited(_persistSet(s.copyWith(reps: n, clearReps: n == null)));
+                                                  final latest = _sets.firstWhere((item) => item.id == s.id, orElse: () => s);
+                                                  _updateSetDebounced(latest.copyWith(reps: n, clearReps: n == null));
                                                 },
                                               ),
                                             ),
@@ -511,76 +557,82 @@ class _ActiveWorkoutViewState extends State<ActiveWorkoutView> {
           ],
         ),
 
-        // Floating Rest Timer Pill with Live Draining 2px Progress Hairline
-        if (_restLeftSec > 0)
-          Positioned(
-            left: 16,
-            right: 16,
-            bottom: 16,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(14),
-              child: Stack(
-                children: [
-                  ObsidianCard(
-                    variant: ObsidianSurfaceVariant.raised,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    radius: 14,
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Row(
-                          children: [
-                            Container(
-                              width: 7,
-                              height: 7,
-                              decoration: BoxDecoration(shape: BoxShape.circle, color: p.signal),
-                            ),
-                            const SizedBox(width: 8),
-                            Text('Rest', style: TextStyle(fontSize: 12.5, color: p.inkMuted)),
-                            const SizedBox(width: 8),
-                            Text(
-                              formatTimerClock(_restLeftSec),
-                              style: OsTheme.mono(context, size: 16, weight: FontWeight.w600),
-                            ),
-                          ],
-                        ),
-                        Row(
-                          children: [
-                            CarvedWell(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                              onTap: () => _nudgeRest(-15),
-                              child: Text('-15s', style: OsTheme.mono(context, size: 11, color: p.inkMuted)),
-                            ),
-                            const SizedBox(width: 6),
-                            CarvedWell(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                              onTap: () => _nudgeRest(15),
-                              child: Text('+15s', style: OsTheme.mono(context, size: 11, color: p.inkSecondary)),
-                            ),
-                            const SizedBox(width: 6),
-                            PrimarySilverButton(
-                              label: 'Skip',
-                              compact: true,
-                              onPressed: () {
-                                _restTimer?.cancel();
-                                setState(() => _restLeftSec = 0);
-                              },
-                            ),
-                          ],
-                        ),
-                      ],
+        // Floating Rest Timer Pill (isolated leaf — ticks NEVER rebuild exercise list)
+        ValueListenableBuilder<({int left, int total})>(
+          valueListenable: _restState,
+          builder: (context, rest, _) {
+            if (rest.left <= 0) return const SizedBox.shrink();
+            final restPct = rest.total > 0 ? (rest.left / rest.total).clamp(0.0, 1.0) : 0.0;
+            return Positioned(
+              left: 16,
+              right: 16,
+              bottom: 16,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: Stack(
+                  children: [
+                    ObsidianCard(
+                      variant: ObsidianSurfaceVariant.raised,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      radius: 14,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                width: 7,
+                                height: 7,
+                                decoration: BoxDecoration(shape: BoxShape.circle, color: p.signal),
+                              ),
+                              const SizedBox(width: 8),
+                              Text('Rest', style: TextStyle(fontSize: 12.5, color: p.inkMuted)),
+                              const SizedBox(width: 8),
+                              Text(
+                                formatTimerClock(rest.left),
+                                style: OsTheme.mono(context, size: 16, weight: FontWeight.w600),
+                              ),
+                            ],
+                          ),
+                          Row(
+                            children: [
+                              CarvedWell(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                                onTap: () => _nudgeRest(-15),
+                                child: Text('-15s', style: OsTheme.mono(context, size: 11, color: p.inkMuted)),
+                              ),
+                              const SizedBox(width: 6),
+                              CarvedWell(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                                onTap: () => _nudgeRest(15),
+                                child: Text('+15s', style: OsTheme.mono(context, size: 11, color: p.inkSecondary)),
+                              ),
+                              const SizedBox(width: 6),
+                              PrimarySilverButton(
+                                label: 'Skip',
+                                compact: true,
+                                onPressed: () {
+                                  _restTimer?.cancel();
+                                  _restState.value = (left: 0, total: rest.total);
+                                },
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  Positioned(
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    child: MonochromeProgressBar(value: restPct, height: 2.5),
-                  ),
-                ],
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      child: MonochromeProgressBar(value: restPct, height: 2.5),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ),
+            );
+          },
+        ),
       ],
     );
   }

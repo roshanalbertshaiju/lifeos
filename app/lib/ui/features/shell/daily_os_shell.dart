@@ -22,6 +22,16 @@ class DailyOsShell extends StatefulWidget {
 
 class _DailyOsShellState extends State<DailyOsShell> {
   int _tabIndex = 0;
+  // Lazily instantiate tabs on first visit so cold start mounts only TodayScreen
+  final Set<int> _visitedTabs = {0};
+
+  void _selectTab(int idx) {
+    if (_tabIndex == idx) return;
+    setState(() {
+      _tabIndex = idx;
+      _visitedTabs.add(idx);
+    });
+  }
 
   static const _tabs = [
     (label: 'Today', icon: Icons.grid_view_rounded),
@@ -43,103 +53,107 @@ class _DailyOsShellState extends State<DailyOsShell> {
     final ctrl = TextEditingController();
     var mode = 'task'; // task | top3 | note | focus
 
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModal) {
-          final p = OsPalette.of(ctx);
-          return Padding(
-            padding: EdgeInsets.only(
-              bottom: MediaQuery.of(ctx).viewInsets.bottom + 12,
-              left: 12,
-              right: 12,
-            ),
-            child: ObsidianCard(
-              variant: ObsidianSurfaceVariant.raised,
-              radius: 20,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const SectionMonoLabel('Quick Capture'),
-                      Row(
-                        children: [
-                          for (final m in const [
-                            ('task', 'Task'),
-                            ('top3', 'Top 3'),
-                            ('note', 'Vault'),
-                            ('focus', 'Focus'),
-                          ])
-                            Padding(
-                              padding: const EdgeInsets.only(left: 4),
-                              child: GestureDetector(
-                                onTap: () => setModal(() => mode = m.$1),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                  decoration: BoxDecoration(
-                                    color: mode == m.$1 ? p.insetActive : p.wellBg,
-                                    borderRadius: BorderRadius.circular(7),
-                                    border: Border.all(
-                                      color: mode == m.$1 ? p.borderStrong : p.border,
+    try {
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setModal) {
+            final p = OsPalette.of(ctx);
+            return Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 12,
+                left: 12,
+                right: 12,
+              ),
+              child: ObsidianCard(
+                variant: ObsidianSurfaceVariant.raised,
+                radius: 20,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const SectionMonoLabel('Quick Capture'),
+                        Row(
+                          children: [
+                            for (final m in const [
+                              ('task', 'Task'),
+                              ('top3', 'Top 3'),
+                              ('note', 'Vault'),
+                              ('focus', 'Focus'),
+                            ])
+                              Padding(
+                                padding: const EdgeInsets.only(left: 4),
+                                child: GestureDetector(
+                                  onTap: () => setModal(() => mode = m.$1),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                    decoration: BoxDecoration(
+                                      color: mode == m.$1 ? p.insetActive : p.wellBg,
+                                      borderRadius: BorderRadius.circular(7),
+                                      border: Border.all(
+                                        color: mode == m.$1 ? p.borderStrong : p.border,
+                                      ),
                                     ),
-                                  ),
-                                  child: Text(
-                                    m.$2,
-                                    style: OsTheme.mono(
-                                      ctx,
-                                      size: 11,
-                                      color: mode == m.$1 ? p.ink : p.inkMuted,
+                                    child: Text(
+                                      m.$2,
+                                      style: OsTheme.mono(
+                                        ctx,
+                                        size: 11,
+                                        color: mode == m.$1 ? p.ink : p.inkMuted,
+                                      ),
                                     ),
                                   ),
                                 ),
                               ),
-                            ),
-                        ],
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  CarvedWell(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    child: TextField(
-                      controller: ctrl,
-                      autofocus: true,
-                      style: TextStyle(fontSize: 14, color: p.ink),
-                      decoration: InputDecoration(
-                        border: InputBorder.none,
-                        hintText: mode == 'note'
-                            ? 'Idea or note title...'
-                            : mode == 'focus'
-                                ? 'Deep work label...'
-                                : 'Capture task (#work @tomorrow !top3)...',
-                        hintStyle: TextStyle(fontSize: 14, color: p.inkDim),
-                      ),
-                      onSubmitted: (_) => _submitQuickCapture(ctx, mode, ctrl.text),
+                          ],
+                        ),
+                      ],
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  PrimarySilverButton(
-                    label: mode == 'focus'
-                        ? 'Start Focus Timer'
-                        : mode == 'note'
-                            ? 'Save to Idea Vault'
-                            : mode == 'top3'
-                                ? 'Pin to Daily Top 3'
-                                : 'Add Task',
-                    onPressed: () => _submitQuickCapture(ctx, mode, ctrl.text),
-                  ),
-                ],
+                    const SizedBox(height: 12),
+                    CarvedWell(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      child: TextField(
+                        controller: ctrl,
+                        autofocus: true,
+                        style: TextStyle(fontSize: 14, color: p.ink),
+                        decoration: InputDecoration(
+                          border: InputBorder.none,
+                          hintText: mode == 'note'
+                              ? 'Idea or note title...'
+                              : mode == 'focus'
+                                  ? 'Deep work label...'
+                                  : 'Capture task (#work @tomorrow !top3)...',
+                          hintStyle: TextStyle(fontSize: 14, color: p.inkDim),
+                        ),
+                        onSubmitted: (_) => _submitQuickCapture(ctx, mode, ctrl.text),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    PrimarySilverButton(
+                      label: mode == 'focus'
+                          ? 'Start Focus Timer'
+                          : mode == 'note'
+                              ? 'Save to Idea Vault'
+                              : mode == 'top3'
+                                  ? 'Pin to Daily Top 3'
+                                  : 'Add Task',
+                      onPressed: () => _submitQuickCapture(ctx, mode, ctrl.text),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          );
-        },
-      ),
-    );
+            );
+          },
+        ),
+      );
+    } finally {
+      ctrl.dispose();
+    }
   }
 
   Future<void> _submitQuickCapture(BuildContext sheetCtx, String mode, String raw) async {
@@ -178,24 +192,32 @@ class _DailyOsShellState extends State<DailyOsShell> {
 
     final pages = [
       TodayScreen(controller: widget.controller, onOpenSettings: _openSettings),
-      TasksProjectsScreen(controller: widget.controller),
-      WorkoutScreen(controller: widget.controller),
-      LibraryVaultScreen(
-        controller: widget.controller,
-        onJumpToDate: (date) {
-          widget.controller.setDate(date);
-          setState(() => _tabIndex = 0);
-        },
-      ),
-      InsightsScreen(controller: widget.controller),
+      _visitedTabs.contains(1)
+          ? TasksProjectsScreen(controller: widget.controller)
+          : const SizedBox.shrink(),
+      _visitedTabs.contains(2)
+          ? WorkoutScreen(controller: widget.controller)
+          : const SizedBox.shrink(),
+      _visitedTabs.contains(3)
+          ? LibraryVaultScreen(
+              controller: widget.controller,
+              onJumpToDate: (date) {
+                widget.controller.setDate(date);
+                _selectTab(0);
+              },
+            )
+          : const SizedBox.shrink(),
+      _visitedTabs.contains(4)
+          ? InsightsScreen(controller: widget.controller)
+          : const SizedBox.shrink(),
     ];
 
     final body = Stack(
       children: [
         IndexedStack(index: _tabIndex, children: pages),
-        // Floating Global Focus Pill when away from Today
+        // Floating Global Focus Pill listens ONLY to focusTimer (never rebuilds shell)
         ListenableBuilder(
-          listenable: widget.controller,
+          listenable: widget.controller.focusTimer,
           builder: (context, _) {
             final c = widget.controller;
             if (_tabIndex == 0 || !c.focusActive) return const SizedBox.shrink();
@@ -380,7 +402,7 @@ class _DailyOsShellState extends State<DailyOsShell> {
                 for (var i = 0; i < _tabs.length; i++)
                   Expanded(
                     child: GestureDetector(
-                      onTap: () => setState(() => _tabIndex = i),
+                      onTap: () => _selectTab(i),
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 140),
                         padding: const EdgeInsets.symmetric(vertical: 7),
@@ -427,7 +449,7 @@ class _DailyOsShellState extends State<DailyOsShell> {
   ) {
     final active = _tabIndex == index;
     return GestureDetector(
-      onTap: () => setState(() => _tabIndex = index),
+      onTap: () => _selectTab(index),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),

@@ -126,12 +126,19 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
       ),
     );
 
-    if (ok == true && nameCtrl.text.trim().isNotEmpty) {
+    final name = nameCtrl.text.trim();
+    final muscle = muscleCtrl.text.trim();
+    final rest = (int.tryParse(restCtrl.text.trim()) ?? 90).clamp(15, 600);
+    nameCtrl.dispose();
+    muscleCtrl.dispose();
+    restCtrl.dispose();
+
+    if (ok == true && name.isNotEmpty) {
       await widget.controller.repo.createExercise({
-        'name': nameCtrl.text.trim(),
-        'muscleGroup': muscleCtrl.text.trim().isEmpty ? 'Other' : muscleCtrl.text.trim(),
+        'name': name,
+        'muscleGroup': muscle.isEmpty ? 'Other' : muscle,
         'type': type,
-        'defaultRestSec': (int.tryParse(restCtrl.text.trim()) ?? 90).clamp(15, 600),
+        'defaultRestSec': rest,
       });
       await _load(silent: true);
     }

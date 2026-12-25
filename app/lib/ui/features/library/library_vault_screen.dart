@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../../data/models/daily_os_models.dart';
 import '../../core/app_controller.dart';
 import '../../core/theme.dart';
@@ -23,6 +24,7 @@ class _LibraryVaultScreenState extends State<LibraryVaultScreen> {
   String _tab = 'library'; // library | vault
   String _statusFilter = 'all';
   String _selectedTag = '';
+  String _searchQuery = '';
   final _searchCtrl = TextEditingController();
 
   List<LibraryItem> _library = [];
@@ -55,12 +57,10 @@ class _LibraryVaultScreenState extends State<LibraryVaultScreen> {
   Future<void> _load({bool silent = false}) async {
     if (!silent) setState(() => _loading = true);
     try {
+      // Fetch full Library & Vault once; filter instantaneously on the client
       final results = await Future.wait([
-        widget.controller.repo.getLibrary(status: _statusFilter),
-        widget.controller.repo.getVault(
-          query: _searchCtrl.text.trim().isEmpty ? null : _searchCtrl.text.trim(),
-          tag: _selectedTag.isEmpty ? null : _selectedTag,
-        ),
+        widget.controller.repo.getLibrary(),
+        widget.controller.repo.getVault(),
       ]);
       if (!mounted) return;
       final lib = results[0] as List<LibraryItem>;
@@ -79,6 +79,80 @@ class _LibraryVaultScreenState extends State<LibraryVaultScreen> {
       });
     } catch (_) {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _optimisticBumpProgress(LibraryItem item, int delta, String date) async {
+    HapticFeedback.selectionClick();
+    final prev = _library;
+    final rawNext = item.progressCurrent + delta;
+    final clamped = item.progressTotal != null
+        ? rawNext.clamp(0, item.progressTotal!)
+        : (rawNext < 0 ? 0 : rawNext);
+    final reachedEnd = item.progressTotal != null && clamped >= item.progressTotal!;
+    final nextStatus = reachedEnd
+        ? 'completed'
+        : (item.status == 'queued' && clamped > 0 ? 'reading' : item.status);
+
+    setState(() {
+      _library = _library
+          .map((i) => i.id == item.id
+              ? i.copyWith(progressCurrent: clamped, status: nextStatus)
+              : i)
+          .toList();
+    });
+    try {
+      await widget.controller.repo.updateLibraryProgress(item.id, {'delta': delta, 'date': date});
+      widget.controller.bumpRevision();
+    } catch (_) {
+      if (mounted) setState(() => _library = prev);
+    }
+  }
+
+  Future<void> _optimisticRateLibrary(LibraryItem item, int? rating) async {
+    HapticFeedback.selectionClick();
+    final prev = _library;
+    setState(() {
+      _library = _library
+          .map((i) => i.id == item.id
+              ? i.copyWith(rating: rating, clearRating: rating == null)
+              : i)
+          .toList();
+    });
+    try {
+      await widget.controller.repo.updateLibraryItem(item.id, {'rating': rating});
+    } catch (_) {
+      if (mounted) setState(() => _library = prev);
+    }
+  }
+
+  Future<void> _optimisticPinNote(VaultNote note) async {
+    HapticFeedback.selectionClick();
+    final prev = _notes;
+    final nextPinned = !note.pinned;
+    setState(() {
+      _notes = _notes
+          .map((n) => n.id == note.id ? n.copyWith(pinned: nextPinned) : n)
+          .toList()
+        ..sort((a, b) => (b.pinned ? 1 : 0).compareTo(a.pinned ? 1 : 0));
+    });
+    try {
+      await widget.controller.repo.updateVaultNote(note.id, {'pinned': nextPinned});
+    } catch (_) {
+      if (mounted) setState(() => _notes = prev);
+    }
+  }
+
+  Future<void> _optimisticDeleteNote(String noteId) async {
+    HapticFeedback.selectionClick();
+    final prev = _notes;
+    setState(() {
+      _notes = _notes.where((n) => n.id != noteId).toList();
+    });
+    try {
+      await widget.controller.repo.deleteVaultNote(noteId);
+    } catch (_) {
+      if (mounted) setState(() => _notes = prev);
     }
   }
 
@@ -155,11 +229,17 @@ class _LibraryVaultScreenState extends State<LibraryVaultScreen> {
       ),
     );
 
-    if (ok == true && titleCtrl.text.trim().isNotEmpty) {
-      final total = int.tryParse(totalCtrl.text.trim());
+    final title = titleCtrl.text.trim();
+    final author = authorCtrl.text.trim();
+    final total = int.tryParse(totalCtrl.text.trim());
+    titleCtrl.dispose();
+    authorCtrl.dispose();
+    totalCtrl.dispose();
+
+    if (ok == true && title.isNotEmpty) {
       await widget.controller.repo.createLibraryItem({
-        'title': titleCtrl.text.trim(),
-        'author': authorCtrl.text.trim(),
+        'title': title,
+        'author': author,
         'type': type,
         'status': 'reading',
         'progressTotal': (total != null && total > 0) ? total : null,
@@ -213,15 +293,22 @@ class _LibraryVaultScreenState extends State<LibraryVaultScreen> {
       ),
     );
 
-    if (ok == true && titleCtrl.text.trim().isNotEmpty) {
-      final tags = tagsCtrl.text
+    final title = titleCtrl.text.trim();
+    final content = contentCtrl.text.trim();
+    final rawTags = tagsCtrl.text;
+    titleCtrl.dispose();
+    contentCtrl.dispose();
+    tagsCtrl.dispose();
+
+    if (ok == true && title.isNotEmpty) {
+      final tags = rawTags
           .split(RegExp(r'[,\s]+'))
           .map((t) => t.replaceFirst(RegExp(r'^#'), '').trim())
           .where((t) => t.isNotEmpty)
           .toList();
       await widget.controller.repo.createVaultNote({
-        'title': titleCtrl.text.trim(),
-        'contentMd': contentCtrl.text.trim(),
+        'title': title,
+        'contentMd': content,
         'tags': tags,
         'pinned': false,
       });
@@ -313,6 +400,9 @@ class _LibraryVaultScreenState extends State<LibraryVaultScreen> {
 
   Widget _buildLibrary(BuildContext context, OsPalette p) {
     final date = widget.controller.currentDate;
+    final visibleLibrary = _statusFilter == 'all'
+        ? _library
+        : _library.where((item) => item.status == _statusFilter).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -330,10 +420,7 @@ class _LibraryVaultScreenState extends State<LibraryVaultScreen> {
               return Padding(
                 padding: const EdgeInsets.only(right: 6),
                 child: GestureDetector(
-                  onTap: () {
-                    setState(() => _statusFilter = f.$1);
-                    unawaited(_load(silent: true));
-                  },
+                  onTap: () => setState(() => _statusFilter = f.$1),
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
                     decoration: BoxDecoration(
@@ -357,7 +444,7 @@ class _LibraryVaultScreenState extends State<LibraryVaultScreen> {
         ),
         const SizedBox(height: 14),
 
-        if (_library.isEmpty)
+        if (visibleLibrary.isEmpty)
           ObsidianCard(
             variant: ObsidianSurfaceVariant.quiet,
             child: Center(
@@ -365,7 +452,7 @@ class _LibraryVaultScreenState extends State<LibraryVaultScreen> {
             ),
           )
         else
-          for (final item in _library)
+          for (final item in visibleLibrary)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
               child: ObsidianCard(
@@ -430,21 +517,13 @@ class _LibraryVaultScreenState extends State<LibraryVaultScreen> {
                             ShadowRowCard(
                               highlighted: true,
                               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                              onTap: () async {
-                                await widget.controller.repo.updateLibraryProgress(item.id, {'delta': 1, 'date': date});
-                                widget.controller.bumpRevision();
-                                await _load(silent: true);
-                              },
+                              onTap: () => unawaited(_optimisticBumpProgress(item, 1, date)),
                               child: Text('+1', style: OsTheme.mono(context, size: 12, color: p.ink)),
                             ),
                             const SizedBox(width: 8),
                             CarvedWell(
                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                              onTap: () async {
-                                await widget.controller.repo.updateLibraryProgress(item.id, {'delta': 10, 'date': date});
-                                widget.controller.bumpRevision();
-                                await _load(silent: true);
-                              },
+                              onTap: () => unawaited(_optimisticBumpProgress(item, 10, date)),
                               child: Text('+10', style: OsTheme.mono(context, size: 12, color: p.inkMuted)),
                             ),
                           ],
@@ -453,12 +532,9 @@ class _LibraryVaultScreenState extends State<LibraryVaultScreen> {
                           children: [
                             for (var star = 1; star <= 5; star++)
                               GestureDetector(
-                                onTap: () async {
-                                  await widget.controller.repo.updateLibraryItem(item.id, {
-                                    'rating': item.rating == star ? null : star,
-                                  });
-                                  await _load(silent: true);
-                                },
+                                onTap: () => unawaited(
+                                  _optimisticRateLibrary(item, item.rating == star ? null : star),
+                                ),
                                 child: Padding(
                                   padding: const EdgeInsets.symmetric(horizontal: 2),
                                   child: Icon(
@@ -481,6 +557,29 @@ class _LibraryVaultScreenState extends State<LibraryVaultScreen> {
   }
 
   Widget _buildVault(BuildContext context, OsPalette p) {
+    final qLower = _searchQuery.trim().toLowerCase();
+    final tagLower = _selectedTag.trim().toLowerCase();
+
+    final visibleNotes = _notes.where((n) {
+      if (tagLower.isNotEmpty && !n.tags.any((t) => t.toLowerCase() == tagLower)) {
+        return false;
+      }
+      if (qLower.isEmpty) return true;
+      return n.title.toLowerCase().contains(qLower) ||
+          n.contentMd.toLowerCase().contains(qLower) ||
+          (n.url != null && n.url!.toLowerCase().contains(qLower)) ||
+          n.tags.any((t) => t.toLowerCase().contains(qLower));
+    }).toList();
+
+    final visibleScratchpads = tagLower.isNotEmpty
+        ? const <ScratchpadArchiveEntry>[]
+        : _scratchpads.where((s) {
+            if (qLower.isEmpty) return true;
+            return s.date.contains(qLower) ||
+                s.scratchpadMd.toLowerCase().contains(qLower) ||
+                s.reflectionWin.toLowerCase().contains(qLower);
+          }).toList();
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -497,17 +596,17 @@ class _LibraryVaultScreenState extends State<LibraryVaultScreen> {
                   decoration: InputDecoration(
                     border: InputBorder.none,
                     isDense: true,
-                    hintText: 'Search Vault & past Scratchpads...',
+                    hintText: 'Instant search Vault & Scratchpads...',
                     hintStyle: TextStyle(fontSize: 13.5, color: p.inkDim),
                   ),
-                  onSubmitted: (_) => _load(silent: true),
+                  onChanged: (v) => setState(() => _searchQuery = v),
                 ),
               ),
-              if (_searchCtrl.text.isNotEmpty)
+              if (_searchQuery.isNotEmpty)
                 GestureDetector(
                   onTap: () {
                     _searchCtrl.clear();
-                    unawaited(_load(silent: true));
+                    setState(() => _searchQuery = '');
                   },
                   child: Text('Clear', style: OsTheme.mono(context, size: 11, color: p.inkMuted)),
                 ),
@@ -527,15 +626,15 @@ class _LibraryVaultScreenState extends State<LibraryVaultScreen> {
           ),
         ],
         const SizedBox(height: 14),
-        SectionMonoLabel('Vault Notes (${_notes.length})'),
+        SectionMonoLabel('Vault Notes (${visibleNotes.length})'),
         const SizedBox(height: 10),
-        if (_notes.isEmpty)
+        if (visibleNotes.isEmpty)
           ObsidianCard(
             variant: ObsidianSurfaceVariant.quiet,
             child: Center(child: Text('No matching notes.', style: TextStyle(fontSize: 12.5, color: p.inkDim))),
           )
         else
-          for (final n in _notes)
+          for (final n in visibleNotes)
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: ObsidianCard(
@@ -550,10 +649,7 @@ class _LibraryVaultScreenState extends State<LibraryVaultScreen> {
                         Row(
                           children: [
                             GestureDetector(
-                              onTap: () async {
-                                await widget.controller.repo.updateVaultNote(n.id, {'pinned': !n.pinned});
-                                await _load(silent: true);
-                              },
+                              onTap: () => unawaited(_optimisticPinNote(n)),
                               child: Icon(
                                 n.pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
                                 size: 16,
@@ -562,10 +658,7 @@ class _LibraryVaultScreenState extends State<LibraryVaultScreen> {
                             ),
                             const SizedBox(width: 10),
                             GestureDetector(
-                              onTap: () async {
-                                await widget.controller.repo.deleteVaultNote(n.id);
-                                await _load(silent: true);
-                              },
+                              onTap: () => unawaited(_optimisticDeleteNote(n.id)),
                               child: Icon(Icons.delete_outline_rounded, size: 16, color: p.inkDim),
                             ),
                           ],
@@ -597,11 +690,11 @@ class _LibraryVaultScreenState extends State<LibraryVaultScreen> {
                 ),
               ),
             ),
-        if (_selectedTag.isEmpty && _scratchpads.isNotEmpty) ...[
+        if (_selectedTag.isEmpty && visibleScratchpads.isNotEmpty) ...[
           const SizedBox(height: 8),
-          SectionMonoLabel('Daily Scratchpad Archive (${_scratchpads.length})'),
+          SectionMonoLabel('Daily Scratchpad Archive (${visibleScratchpads.length})'),
           const SizedBox(height: 10),
-          for (final s in _scratchpads)
+          for (final s in visibleScratchpads)
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: ObsidianCard(
@@ -642,10 +735,7 @@ class _LibraryVaultScreenState extends State<LibraryVaultScreen> {
     return Padding(
       padding: const EdgeInsets.only(right: 6),
       child: GestureDetector(
-        onTap: () {
-          setState(() => _selectedTag = active && value.isNotEmpty ? '' : value);
-          unawaited(_load(silent: true));
-        },
+        onTap: () => setState(() => _selectedTag = active && value.isNotEmpty ? '' : value),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
           decoration: BoxDecoration(

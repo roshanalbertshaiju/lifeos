@@ -52,20 +52,20 @@ class DailyOsApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: controller,
-      builder: (context, _) {
+    return ValueListenableBuilder<({bool initialized, ThemeMode themeMode, bool requiresSignIn})>(
+      valueListenable: controller.appShellState,
+      builder: (context, shell, _) {
         return MaterialApp(
           title: 'Daily OS',
           debugShowCheckedModeBanner: false,
-          themeMode: controller.themeMode,
-          theme: OsTheme.build(OsPalette.light),
-          darkTheme: OsTheme.build(OsPalette.dark),
-          home: !controller.initialized
+          themeMode: shell.themeMode,
+          theme: OsTheme.lightTheme,
+          darkTheme: OsTheme.darkTheme,
+          home: !shell.initialized
               ? const Scaffold(
                   body: Center(child: CircularProgressIndicator(strokeWidth: 1.8)),
                 )
-              : controller.requiresSignIn
+              : shell.requiresSignIn
                   ? AuthScreen(controller: controller)
                   : DailyOsShell(controller: controller),
         );

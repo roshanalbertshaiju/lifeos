@@ -44,9 +44,12 @@ class ApiClient {
     return 'http://localhost:3001/api';
   }
 
+  static const _requestTimeout = Duration(seconds: 15);
+
   Future<Map<String, String>> _headers({bool jsonBody = false}) async {
     final map = <String, String>{
       'Accept': 'application/json',
+      'Accept-Encoding': 'gzip',
       if (jsonBody) 'Content-Type': 'application/json; charset=UTF-8',
     };
     final token = await tokenProvider?.call();
@@ -57,45 +60,55 @@ class ApiClient {
   }
 
   Future<Map<String, dynamic>> getJson(String path) async {
-    final res = await _client.get(
-      Uri.parse('$_baseUrl$path'),
-      headers: await _headers(),
-    );
+    final res = await _client
+        .get(
+          Uri.parse('$_baseUrl$path'),
+          headers: await _headers(),
+        )
+        .timeout(_requestTimeout);
     return _decode(res);
   }
 
   Future<Map<String, dynamic>> postJson(String path, Map<String, dynamic> body) async {
-    final res = await _client.post(
-      Uri.parse('$_baseUrl$path'),
-      headers: await _headers(jsonBody: true),
-      body: jsonEncode(body),
-    );
+    final res = await _client
+        .post(
+          Uri.parse('$_baseUrl$path'),
+          headers: await _headers(jsonBody: true),
+          body: jsonEncode(body),
+        )
+        .timeout(_requestTimeout);
     return _decode(res);
   }
 
   Future<Map<String, dynamic>> putJson(String path, Map<String, dynamic> body) async {
-    final res = await _client.put(
-      Uri.parse('$_baseUrl$path'),
-      headers: await _headers(jsonBody: true),
-      body: jsonEncode(body),
-    );
+    final res = await _client
+        .put(
+          Uri.parse('$_baseUrl$path'),
+          headers: await _headers(jsonBody: true),
+          body: jsonEncode(body),
+        )
+        .timeout(_requestTimeout);
     return _decode(res);
   }
 
   Future<Map<String, dynamic>> patchJson(String path, Map<String, dynamic> body) async {
-    final res = await _client.patch(
-      Uri.parse('$_baseUrl$path'),
-      headers: await _headers(jsonBody: true),
-      body: jsonEncode(body),
-    );
+    final res = await _client
+        .patch(
+          Uri.parse('$_baseUrl$path'),
+          headers: await _headers(jsonBody: true),
+          body: jsonEncode(body),
+        )
+        .timeout(_requestTimeout);
     return _decode(res);
   }
 
   Future<Map<String, dynamic>> deleteJson(String path) async {
-    final res = await _client.delete(
-      Uri.parse('$_baseUrl$path'),
-      headers: await _headers(),
-    );
+    final res = await _client
+        .delete(
+          Uri.parse('$_baseUrl$path'),
+          headers: await _headers(),
+        )
+        .timeout(_requestTimeout);
     return _decode(res);
   }
 

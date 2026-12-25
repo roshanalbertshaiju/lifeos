@@ -32,6 +32,25 @@ class UserSettings {
   final String theme; // 'dark' | 'light'
   final bool preferTelemetryOverManual;
 
+  UserSettings copyWith({
+    int? dayResetHour,
+    String? weightUnit,
+    int? defaultRestSec,
+    int? pomodoroMins,
+    String? theme,
+    bool? preferTelemetryOverManual,
+  }) {
+    return UserSettings(
+      userId: userId,
+      dayResetHour: dayResetHour ?? this.dayResetHour,
+      weightUnit: weightUnit ?? this.weightUnit,
+      defaultRestSec: defaultRestSec ?? this.defaultRestSec,
+      pomodoroMins: pomodoroMins ?? this.pomodoroMins,
+      theme: theme ?? this.theme,
+      preferTelemetryOverManual: preferTelemetryOverManual ?? this.preferTelemetryOverManual,
+    );
+  }
+
   factory UserSettings.fromJson(Map<String, dynamic> json) {
     return UserSettings(
       userId: (json['userId'] ?? '') as String,
@@ -73,6 +92,41 @@ class DailyLog {
   final String reflectionBlocker;
   final String reflectionNext;
   final bool shutdownDone;
+
+  DailyLog copyWith({
+    String? sleepStart,
+    bool clearSleepStart = false,
+    String? sleepEnd,
+    bool clearSleepEnd = false,
+    int? sleepQuality,
+    bool clearSleepQuality = false,
+    int? phoneMinsManual,
+    bool clearPhoneMins = false,
+    int? energyScore,
+    bool clearEnergyScore = false,
+    double? bodyweightKg,
+    bool clearBodyweight = false,
+    String? scratchpadMd,
+    String? reflectionWin,
+    String? reflectionBlocker,
+    String? reflectionNext,
+    bool? shutdownDone,
+  }) {
+    return DailyLog(
+      date: date,
+      sleepStart: clearSleepStart ? null : (sleepStart ?? this.sleepStart),
+      sleepEnd: clearSleepEnd ? null : (sleepEnd ?? this.sleepEnd),
+      sleepQuality: clearSleepQuality ? null : (sleepQuality ?? this.sleepQuality),
+      phoneMinsManual: clearPhoneMins ? null : (phoneMinsManual ?? this.phoneMinsManual),
+      energyScore: clearEnergyScore ? null : (energyScore ?? this.energyScore),
+      bodyweightKg: clearBodyweight ? null : (bodyweightKg ?? this.bodyweightKg),
+      scratchpadMd: scratchpadMd ?? this.scratchpadMd,
+      reflectionWin: reflectionWin ?? this.reflectionWin,
+      reflectionBlocker: reflectionBlocker ?? this.reflectionBlocker,
+      reflectionNext: reflectionNext ?? this.reflectionNext,
+      shutdownDone: shutdownDone ?? this.shutdownDone,
+    );
+  }
 
   factory DailyLog.fromJson(Map<String, dynamic> json) {
     return DailyLog(
@@ -138,6 +192,20 @@ class HabitWithLog {
   final bool isScheduledToday;
   final HabitLogEntry? log;
 
+  HabitWithLog copyWith({HabitLogEntry? log}) {
+    return HabitWithLog(
+      id: id,
+      name: name,
+      groupName: groupName,
+      type: type,
+      targetValue: targetValue,
+      unit: unit,
+      autoSource: autoSource,
+      isScheduledToday: isScheduledToday,
+      log: log ?? this.log,
+    );
+  }
+
   factory HabitWithLog.fromJson(Map<String, dynamic> json) {
     return HabitWithLog(
       id: (json['id'] ?? '') as String,
@@ -189,6 +257,33 @@ class TaskItem {
   final int position;
 
   bool get isDone => status == 'done';
+
+  TaskItem copyWith({
+    String? title,
+    String? listName,
+    String? scheduledDate,
+    bool clearScheduledDate = false,
+    bool? isTop3,
+    String? status,
+    int? position,
+  }) {
+    return TaskItem(
+      id: id,
+      title: title ?? this.title,
+      listName: listName ?? this.listName,
+      projectId: projectId,
+      projectTitle: projectTitle,
+      parentId: parentId,
+      scheduledDate: clearScheduledDate ? null : (scheduledDate ?? this.scheduledDate),
+      dueDate: dueDate,
+      isTop3: isTop3 ?? this.isTop3,
+      rolloverCount: rolloverCount,
+      recurrenceRule: recurrenceRule,
+      status: status ?? this.status,
+      notesMd: notesMd,
+      position: position ?? this.position,
+    );
+  }
 
   factory TaskItem.fromJson(Map<String, dynamic> json) {
     return TaskItem(
@@ -267,6 +362,32 @@ class TodayPayload {
   final List<DeadlinePill> deadlines;
   final int todayFocusMins;
 
+  TodayPayload copyWith({
+    UserSettings? settings,
+    DailyLog? dailyLog,
+    double? latestBodyweightKg,
+    List<HabitWithLog>? habits,
+    List<TaskItem>? top3,
+    List<TaskItem>? todayTasks,
+    int? todayFocusMins,
+  }) {
+    return TodayPayload(
+      date: date,
+      tomorrowDate: tomorrowDate,
+      settings: settings ?? this.settings,
+      dailyLog: dailyLog ?? this.dailyLog,
+      screenTimeSource: screenTimeSource,
+      latestBodyweightKg: latestBodyweightKg ?? this.latestBodyweightKg,
+      habits: habits ?? this.habits,
+      top3: top3 ?? this.top3,
+      todayTasks: todayTasks ?? this.todayTasks,
+      tomorrowTop3: tomorrowTop3,
+      backlogCandidates: backlogCandidates,
+      deadlines: deadlines,
+      todayFocusMins: todayFocusMins ?? this.todayFocusMins,
+    );
+  }
+
   factory TodayPayload.fromJson(Map<String, dynamic> json) {
     final screen = (json['screenTime'] as Map<String, dynamic>?) ?? const {};
     return TodayPayload(
@@ -322,6 +443,25 @@ class ProjectItem {
   final int doneTasks;
   final List<TaskItem> tasks;
 
+  ProjectItem copyWith({
+    String? status,
+    int? totalTasks,
+    int? doneTasks,
+    List<TaskItem>? tasks,
+  }) {
+    return ProjectItem(
+      id: id,
+      title: title,
+      category: category,
+      status: status ?? this.status,
+      deadline: deadline,
+      notesMd: notesMd,
+      totalTasks: totalTasks ?? this.totalTasks,
+      doneTasks: doneTasks ?? this.doneTasks,
+      tasks: tasks ?? this.tasks,
+    );
+  }
+
   factory ProjectItem.fromJson(Map<String, dynamic> json) {
     return ProjectItem(
       id: (json['id'] ?? '') as String,
@@ -353,6 +493,16 @@ class TargetItem {
   final String periodType;
   final String periodKey;
   final bool completed;
+
+  TargetItem copyWith({bool? completed}) {
+    return TargetItem(
+      id: id,
+      title: title,
+      periodType: periodType,
+      periodKey: periodKey,
+      completed: completed ?? this.completed,
+    );
+  }
 
   factory TargetItem.fromJson(Map<String, dynamic> json) {
     return TargetItem(
@@ -709,6 +859,27 @@ class LibraryItem {
   final int? rating;
   final String notesMd;
 
+  LibraryItem copyWith({
+    String? status,
+    int? progressCurrent,
+    int? rating,
+    bool clearRating = false,
+  }) {
+    return LibraryItem(
+      id: id,
+      title: title,
+      author: author,
+      type: type,
+      status: status ?? this.status,
+      progressCurrent: progressCurrent ?? this.progressCurrent,
+      progressTotal: progressTotal,
+      progressUnit: progressUnit,
+      url: url,
+      rating: clearRating ? null : (rating ?? this.rating),
+      notesMd: notesMd,
+    );
+  }
+
   factory LibraryItem.fromJson(Map<String, dynamic> json) {
     return LibraryItem(
       id: (json['id'] ?? '') as String,
@@ -742,6 +913,17 @@ class VaultNote {
   final List<String> tags;
   final String? url;
   final bool pinned;
+
+  VaultNote copyWith({bool? pinned}) {
+    return VaultNote(
+      id: id,
+      title: title,
+      contentMd: contentMd,
+      tags: tags,
+      url: url,
+      pinned: pinned ?? this.pinned,
+    );
+  }
 
   factory VaultNote.fromJson(Map<String, dynamic> json) {
     return VaultNote(

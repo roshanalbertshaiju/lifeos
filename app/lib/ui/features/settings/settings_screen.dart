@@ -55,9 +55,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _updateRemote(Map<String, dynamic> patch) async {
-    final updated = await widget.controller.repo.updateSettings(patch);
-    widget.controller.bumpRevision();
-    if (mounted) setState(() => _settings = updated);
+    final prev = _settings;
+    if (prev != null) {
+      setState(() {
+        _settings = prev.copyWith(
+          weightUnit: patch['weightUnit'] as String?,
+          dayResetHour: patch['dayResetHour'] as int?,
+          pomodoroMins: patch['pomodoroMins'] as int?,
+          theme: patch['theme'] as String?,
+          preferTelemetryOverManual: patch['preferTelemetryOverManual'] as bool?,
+        );
+      });
+    }
+    try {
+      final updated = await widget.controller.repo.updateSettings(patch);
+      widget.controller.bumpRevision();
+      if (mounted) setState(() => _settings = updated);
+    } catch (_) {
+      if (mounted && prev != null) setState(() => _settings = prev);
+    }
   }
 
   @override

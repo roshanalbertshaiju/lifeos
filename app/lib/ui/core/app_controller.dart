@@ -6,16 +6,160 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../data/repositories/daily_os_repository.dart';
 import '../../data/services/supabase_config.dart';
 
+/// Isolated Focus Timer notifier so 1-second timer ticks ONLY rebuild
+/// compact focus timer UI leaves — never MaterialApp or full screens.
+class FocusTimerController extends ChangeNotifier {
+  FocusTimerController({required this.repo, required this.onSessionLogged});
+
+  final DailyOsRepository repo;
+  final VoidCallback onSessionLogged;
+
+  bool _active = false;
+  bool _running = false;
+  String _mode = 'pomodoro';
+  int _targetSec = 25 * 60;
+  int _accumulatedSec = 0;
+  DateTime? _startedAt;
+  String _label = 'Deep Work';
+  String? _taskId;
+  String? _projectId;
+  bool _logging = false;
+  Timer? _ticker;
+
+  bool get active => _active;
+  bool get running => _running;
+  String get mode => _mode;
+  int get targetSec => _targetSec;
+  String get label => _label;
+  bool get logging => _logging;
+
+  int get elapsedSec {
+    final runningDelta = (_running && _startedAt != null)
+        ? DateTime.now().difference(_startedAt!).inSeconds.clamp(0, 86400)
+        : 0;
+    return _accumulatedSec + runningDelta;
+  }
+
+  int get displaySec {
+    if (_mode == 'pomodoro') {
+      final rem = _targetSec - elapsedSec;
+      return rem > 0 ? rem : 0;
+    }
+    return elapsedSec;
+  }
+
+  double get progress {
+    if (!_active || _mode != 'pomodoro' || _targetSec <= 0) return 0;
+    return (elapsedSec / _targetSec).clamp(0.0, 1.0);
+  }
+
+  void start({
+    String? taskId,
+    String? projectId,
+    String? label,
+    int pomodoroMins = 25,
+  }) {
+    _active = true;
+    _running = true;
+    _targetSec = pomodoroMins * 60;
+    _accumulatedSec = 0;
+    _startedAt = DateTime.now();
+    _taskId = taskId;
+    _projectId = projectId;
+    _label = (label != null && label.trim().isNotEmpty) ? label.trim() : 'Deep Work';
+    _ensureTicker();
+    notifyListeners();
+  }
+
+  void togglePause() {
+    if (!_active) {
+      start();
+      return;
+    }
+    if (_running && _startedAt != null) {
+      _accumulatedSec += DateTime.now().difference(_startedAt!).inSeconds.clamp(0, 86400);
+      _startedAt = null;
+      _running = false;
+      _ticker?.cancel();
+    } else {
+      _running = true;
+      _startedAt = DateTime.now();
+      _ensureTicker();
+    }
+    notifyListeners();
+  }
+
+  void toggleMode() {
+    _mode = _mode == 'pomodoro' ? 'stopwatch' : 'pomodoro';
+    notifyListeners();
+  }
+
+  Future<void> logSession() async {
+    if (_logging) return;
+    final mins = (elapsedSec / 60).round().clamp(1, 600);
+    _logging = true;
+    notifyListeners();
+    try {
+      await repo.createFocusSession({
+        'taskId': _taskId,
+        'projectId': _projectId,
+        'durationMins': mins,
+        'mode': _mode,
+        'note': _label,
+      });
+      discard();
+      onSessionLogged();
+    } finally {
+      _logging = false;
+      notifyListeners();
+    }
+  }
+
+  void discard() {
+    _ticker?.cancel();
+    _active = false;
+    _running = false;
+    _accumulatedSec = 0;
+    _startedAt = null;
+    _taskId = null;
+    _projectId = null;
+    _label = 'Deep Work';
+    notifyListeners();
+  }
+
+  void _ensureTicker() {
+    _ticker?.cancel();
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_running) notifyListeners();
+    });
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    super.dispose();
+  }
+}
+
 /// Global app state: theme mode, Supabase Auth session, configurable API base URL,
-/// active logical date, global Focus Timer, and cross-tab refresh trigger.
+/// active logical date, isolated Focus Timer, and cross-tab refresh trigger.
 class AppController extends ChangeNotifier {
-  AppController({required this.repo, this.supabaseEnabled = false});
+  AppController({required this.repo, this.supabaseEnabled = false}) {
+    focusTimer = FocusTimerController(repo: repo, onSessionLogged: bumpRevision);
+  }
 
   static const _prefTheme = 'daily_os_theme';
   static const _prefApiUrl = 'daily_os_api_url';
+  static const _prefAuthMode = 'daily_os_auth_mode';
+  static const _prefDriver = 'daily_os_driver';
 
   final DailyOsRepository repo;
   final bool supabaseEnabled;
+  late final FocusTimerController focusTimer;
+
+  /// Narrow notifier for MaterialApp root (theme / boot / sign-in gate only).
+  final ValueNotifier<({bool initialized, ThemeMode themeMode, bool requiresSignIn})> appShellState =
+      ValueNotifier((initialized: false, themeMode: ThemeMode.dark, requiresSignIn: false));
 
   ThemeMode _themeMode = ThemeMode.dark;
   ThemeMode get themeMode => _themeMode;
@@ -37,6 +181,7 @@ class AppController extends ChangeNotifier {
   bool get initialized => _initialized;
 
   Session? _session;
+  String? _lastUserId;
   StreamSubscription<AuthState>? _authSub;
 
   Session? get session => _session;
@@ -49,44 +194,26 @@ class AppController extends ChangeNotifier {
     return !isAuthenticated;
   }
 
-  // Global Focus Timer state
-  bool _focusActive = false;
-  bool _focusRunning = false;
-  String _focusMode = 'pomodoro';
-  int _focusTargetSec = 25 * 60;
-  int _focusAccumulatedSec = 0;
-  DateTime? _focusStartedAt;
-  String _focusLabel = 'Deep Work';
-  String? _focusTaskId;
-  String? _focusProjectId;
-  bool _focusLogging = false;
-  Timer? _ticker;
+  // Convenience delegators for existing callers
+  bool get focusActive => focusTimer.active;
+  bool get focusRunning => focusTimer.running;
+  String get focusMode => focusTimer.mode;
+  int get focusTargetSec => focusTimer.targetSec;
+  String get focusLabel => focusTimer.label;
+  bool get focusLogging => focusTimer.logging;
+  int get focusElapsedSec => focusTimer.elapsedSec;
+  int get focusDisplaySec => focusTimer.displaySec;
+  double get focusProgress => focusTimer.progress;
 
-  bool get focusActive => _focusActive;
-  bool get focusRunning => _focusRunning;
-  String get focusMode => _focusMode;
-  int get focusTargetSec => _focusTargetSec;
-  String get focusLabel => _focusLabel;
-  bool get focusLogging => _focusLogging;
-
-  int get focusElapsedSec {
-    final runningDelta = (_focusRunning && _focusStartedAt != null)
-        ? DateTime.now().difference(_focusStartedAt!).inSeconds.clamp(0, 86400)
-        : 0;
-    return _focusAccumulatedSec + runningDelta;
-  }
-
-  int get focusDisplaySec {
-    if (_focusMode == 'pomodoro') {
-      final rem = _focusTargetSec - focusElapsedSec;
-      return rem > 0 ? rem : 0;
+  void _syncAppShellState() {
+    final next = (
+      initialized: _initialized,
+      themeMode: _themeMode,
+      requiresSignIn: requiresSignIn,
+    );
+    if (appShellState.value != next) {
+      appShellState.value = next;
     }
-    return focusElapsedSec;
-  }
-
-  double get focusProgress {
-    if (!_focusActive || _focusMode != 'pomodoro' || _focusTargetSec <= 0) return 0;
-    return (focusElapsedSec / _focusTargetSec).clamp(0.0, 1.0);
   }
 
   Future<void> init() async {
@@ -99,20 +226,45 @@ class AppController extends ChangeNotifier {
     if (savedUrl != null && savedUrl.trim().isNotEmpty) {
       repo.client.setBaseUrl(savedUrl);
     }
+    final savedAuthMode = prefs.getString(_prefAuthMode);
+    if (savedAuthMode != null && savedAuthMode.isNotEmpty) {
+      _authMode = savedAuthMode;
+    } else {
+      final url = repo.client.baseUrl;
+      final isLocal =
+          url.contains('localhost') || url.contains('127.0.0.1') || url.contains('10.0.2.2');
+      _authMode = isLocal ? 'dev-bypass' : 'supabase';
+    }
+    final savedDriver = prefs.getString(_prefDriver);
+    if (savedDriver != null && savedDriver.isNotEmpty) {
+      _healthDriver = savedDriver;
+    }
 
     if (supabaseEnabled) {
       final auth = Supabase.instance.client.auth;
       _session = auth.currentSession;
+      _lastUserId = _session?.user.id;
       _authSub = auth.onAuthStateChange.listen((data) {
         _session = data.session;
-        _revision++;
-        notifyListeners();
+        final nextUserId = _session?.user.id;
+        final userChanged = nextUserId != _lastUserId;
+        _lastUserId = nextUserId;
+        _syncAppShellState();
+        // Only invalidate screen data when the authenticated user actually changes
+        if (userChanged || data.event == AuthChangeEvent.signedOut) {
+          _revision++;
+          notifyListeners();
+        }
       });
     }
 
-    await checkHealth();
+    // Boot immediately from local prefs/session without blocking on network /health
     _initialized = true;
+    _syncAppShellState();
     notifyListeners();
+
+    // Refresh server health silently in the background
+    unawaited(checkHealth());
   }
 
   Future<void> checkHealth() async {
@@ -121,13 +273,17 @@ class AppController extends ChangeNotifier {
       _isConnected = h.ok;
       _healthDriver = h.driver;
       _authMode = h.authMode;
+      final prefs = await SharedPreferences.getInstance();
+      unawaited(prefs.setString(_prefAuthMode, _authMode));
+      unawaited(prefs.setString(_prefDriver, _healthDriver));
     } catch (_) {
       _isConnected = false;
-      // Keep supabase auth requirement when pointing at non-localhost servers
       final url = repo.client.baseUrl;
-      final isLocal = url.contains('localhost') || url.contains('127.0.0.1') || url.contains('10.0.2.2');
+      final isLocal =
+          url.contains('localhost') || url.contains('127.0.0.1') || url.contains('10.0.2.2');
       _authMode = isLocal ? 'dev-bypass' : 'supabase';
     }
+    _syncAppShellState();
     notifyListeners();
   }
 
@@ -138,6 +294,8 @@ class AppController extends ChangeNotifier {
       password: password,
     );
     _session = res.session;
+    _lastUserId = _session?.user.id;
+    _syncAppShellState();
     bumpRevision();
   }
 
@@ -149,6 +307,8 @@ class AppController extends ChangeNotifier {
       emailRedirectTo: kIsWeb ? null : SupabaseConfig.oauthRedirectUrl,
     );
     _session = res.session;
+    _lastUserId = _session?.user.id;
+    _syncAppShellState();
     if (_session != null) bumpRevision();
     return _session != null;
   }
@@ -157,6 +317,9 @@ class AppController extends ChangeNotifier {
     if (!supabaseEnabled) return;
     await Supabase.instance.client.auth.signOut();
     _session = null;
+    _lastUserId = null;
+    await repo.clearLocalCache();
+    _syncAppShellState();
     bumpRevision();
   }
 
@@ -164,12 +327,14 @@ class AppController extends ChangeNotifier {
     repo.client.setBaseUrl(url);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_prefApiUrl, repo.client.baseUrl);
+    await repo.clearLocalCache();
     await checkHealth();
     bumpRevision();
   }
 
   Future<void> setThemeMode(ThemeMode mode) async {
     _themeMode = mode;
+    _syncAppShellState();
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_prefTheme, mode == ThemeMode.light ? 'light' : 'dark');
@@ -180,6 +345,7 @@ class AppController extends ChangeNotifier {
   }
 
   void setDate(String nextDate) {
+    if (_currentDate == nextDate) return;
     _currentDate = nextDate;
     notifyListeners();
   }
@@ -194,86 +360,24 @@ class AppController extends ChangeNotifier {
     String? projectId,
     String? label,
     int pomodoroMins = 25,
-  }) {
-    _focusActive = true;
-    _focusRunning = true;
-    _focusTargetSec = pomodoroMins * 60;
-    _focusAccumulatedSec = 0;
-    _focusStartedAt = DateTime.now();
-    _focusTaskId = taskId;
-    _focusProjectId = projectId;
-    _focusLabel = (label != null && label.trim().isNotEmpty) ? label.trim() : 'Deep Work';
-    _ensureTicker();
-    notifyListeners();
-  }
+  }) =>
+      focusTimer.start(
+        taskId: taskId,
+        projectId: projectId,
+        label: label,
+        pomodoroMins: pomodoroMins,
+      );
 
-  void toggleFocusPause() {
-    if (!_focusActive) {
-      startFocus();
-      return;
-    }
-    if (_focusRunning && _focusStartedAt != null) {
-      _focusAccumulatedSec += DateTime.now().difference(_focusStartedAt!).inSeconds.clamp(0, 86400);
-      _focusStartedAt = null;
-      _focusRunning = false;
-      _ticker?.cancel();
-    } else {
-      _focusRunning = true;
-      _focusStartedAt = DateTime.now();
-      _ensureTicker();
-    }
-    notifyListeners();
-  }
-
-  void toggleFocusMode() {
-    _focusMode = _focusMode == 'pomodoro' ? 'stopwatch' : 'pomodoro';
-    notifyListeners();
-  }
-
-  Future<void> logFocusSession() async {
-    if (_focusLogging) return;
-    final mins = (focusElapsedSec / 60).round().clamp(1, 600);
-    _focusLogging = true;
-    notifyListeners();
-    try {
-      await repo.createFocusSession({
-        'taskId': _focusTaskId,
-        'projectId': _focusProjectId,
-        'durationMins': mins,
-        'mode': _focusMode,
-        'note': _focusLabel,
-      });
-      discardFocus();
-      bumpRevision();
-    } finally {
-      _focusLogging = false;
-      notifyListeners();
-    }
-  }
-
-  void discardFocus() {
-    _ticker?.cancel();
-    _focusActive = false;
-    _focusRunning = false;
-    _focusAccumulatedSec = 0;
-    _focusStartedAt = null;
-    _focusTaskId = null;
-    _focusProjectId = null;
-    _focusLabel = 'Deep Work';
-    notifyListeners();
-  }
-
-  void _ensureTicker() {
-    _ticker?.cancel();
-    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (_focusRunning) notifyListeners();
-    });
-  }
+  void toggleFocusPause() => focusTimer.togglePause();
+  void toggleFocusMode() => focusTimer.toggleMode();
+  Future<void> logFocusSession() => focusTimer.logSession();
+  void discardFocus() => focusTimer.discard();
 
   @override
   void dispose() {
     _authSub?.cancel();
-    _ticker?.cancel();
+    focusTimer.dispose();
+    appShellState.dispose();
     super.dispose();
   }
 }

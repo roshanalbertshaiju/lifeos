@@ -21,59 +21,44 @@ class ObsidianCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = OsPalette.of(context);
-    final (top, bottom, border, shadows) = switch (variant) {
+    final (top, bottom, border, shadow) = switch (variant) {
       ObsidianSurfaceVariant.raised => (
           p.tileRaisedTop,
           p.tileRaisedBottom,
           p.isDark ? const Color(0x17FFFFFF) : const Color(0x1D0A0A0E),
-          [
-            BoxShadow(
-              color: p.shadowColor.withValues(alpha: p.isDark ? 0.78 : 0.08),
-              blurRadius: 10,
-              offset: const Offset(0, 4),
-            ),
-            BoxShadow(
-              color: p.shadowColor.withValues(alpha: p.isDark ? 0.94 : 0.14),
-              blurRadius: 34,
-              spreadRadius: -10,
-              offset: const Offset(0, 18),
-            ),
-          ],
+          BoxShadow(
+            color: p.shadowColor.withValues(alpha: p.isDark ? 0.72 : 0.12),
+            blurRadius: 16,
+            spreadRadius: -4,
+            offset: const Offset(0, 8),
+          ),
         ),
       ObsidianSurfaceVariant.quiet => (
           p.tileQuietTop,
           p.tileQuietBottom,
           p.borderSubtle,
-          [
-            BoxShadow(
-              color: p.shadowColor.withValues(alpha: p.isDark ? 0.52 : 0.06),
-              blurRadius: 18,
-              spreadRadius: -8,
-              offset: const Offset(0, 10),
-            ),
-          ],
+          BoxShadow(
+            color: p.shadowColor.withValues(alpha: p.isDark ? 0.44 : 0.06),
+            blurRadius: 10,
+            spreadRadius: -4,
+            offset: const Offset(0, 5),
+          ),
         ),
       ObsidianSurfaceVariant.standard => (
           p.tileTop,
           p.tileBottom,
           p.border,
-          [
-            BoxShadow(
-              color: p.shadowColor.withValues(alpha: p.isDark ? 0.68 : 0.06),
-              blurRadius: 6,
-              offset: const Offset(0, 2),
-            ),
-            BoxShadow(
-              color: p.shadowColor.withValues(alpha: p.isDark ? 0.88 : 0.11),
-              blurRadius: 28,
-              spreadRadius: -10,
-              offset: const Offset(0, 14),
-            ),
-          ],
+          BoxShadow(
+            color: p.shadowColor.withValues(alpha: p.isDark ? 0.62 : 0.09),
+            blurRadius: 12,
+            spreadRadius: -4,
+            offset: const Offset(0, 6),
+          ),
         ),
     };
 
-    return Container(
+    // Single lightweight shadow & inset specular hairline — avoids ClipRRect saveLayer per card
+    return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(radius),
         gradient: LinearGradient(
@@ -82,22 +67,23 @@ class ObsidianCard extends StatelessWidget {
           colors: [top, bottom],
         ),
         border: Border.all(color: border),
-        boxShadow: shadows,
+        boxShadow: [shadow],
       ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(radius - 0.5),
-        child: Stack(
-          children: [
-            // Overhead subtle specular hairline
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              child: Container(height: 1, color: p.rimHighlight),
+      child: Stack(
+        children: [
+          Positioned(
+            top: 0.5,
+            left: radius * 0.55,
+            right: radius * 0.55,
+            child: IgnorePointer(
+              child: ColoredBox(
+                color: p.rimHighlight,
+                child: const SizedBox(height: 1),
+              ),
             ),
-            Padding(padding: padding, child: child),
-          ],
-        ),
+          ),
+          Padding(padding: padding, child: child),
+        ],
       ),
     );
   }
@@ -293,55 +279,53 @@ class PrimarySilverButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = OsPalette.of(context);
     final disabled = onPressed == null || loading;
-    return Opacity(
-      opacity: disabled ? 0.45 : 1,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(10),
-          onTap: disabled ? null : onPressed,
-          child: Container(
-            padding: compact
-                ? const EdgeInsets.symmetric(horizontal: 12, vertical: 7)
-                : const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(10),
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [p.chromeTop, p.chromeBottom],
+    final btn = Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: disabled ? null : onPressed,
+        child: Container(
+          padding: compact
+              ? const EdgeInsets.symmetric(horizontal: 12, vertical: 7)
+              : const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [p.chromeTop, p.chromeBottom],
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: p.shadowColor.withValues(alpha: p.isDark ? 0.55 : 0.14),
+                blurRadius: 10,
+                spreadRadius: -3,
+                offset: const Offset(0, 4),
               ),
-              boxShadow: [
-                BoxShadow(
-                  color: p.shadowColor.withValues(alpha: p.isDark ? 0.65 : 0.16),
-                  blurRadius: 14,
-                  spreadRadius: -4,
-                  offset: const Offset(0, 6),
-                ),
+            ],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (icon != null) ...[
+                Icon(icon, size: compact ? 14 : 15, color: p.chromeInk),
+                const SizedBox(width: 6),
               ],
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (icon != null) ...[
-                  Icon(icon, size: compact ? 14 : 15, color: p.chromeInk),
-                  const SizedBox(width: 6),
-                ],
-                Text(
-                  loading ? 'Working...' : label,
-                  style: TextStyle(
-                    fontSize: compact ? 12 : 13,
-                    fontWeight: FontWeight.w600,
-                    color: p.chromeInk,
-                  ),
+              Text(
+                loading ? 'Working...' : label,
+                style: TextStyle(
+                  fontSize: compact ? 12 : 13,
+                  fontWeight: FontWeight.w600,
+                  color: p.chromeInk,
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
     );
+    return disabled ? Opacity(opacity: 0.45, child: btn) : btn;
   }
 }
 

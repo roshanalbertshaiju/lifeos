@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/daily_os_models.dart';
 import '../services/api_client.dart';
 
@@ -111,13 +114,55 @@ ParsedQuickTask parseQuickTask(String raw, String currentDate) {
   );
 }
 
-/// Repository isolating API endpoints into typed domain methods.
+/// Repository isolating API endpoints into typed domain methods with
+/// in-memory + disk caching for instant mobile cold start & tab switches.
 class DailyOsRepository {
   DailyOsRepository({required ApiClient apiClient}) : _api = apiClient;
 
+  static const _todayCachePrefix = 'daily_os_today_cache_v1_';
+
   final ApiClient _api;
+  final Map<String, TodayPayload> _todayMemoryCache = {};
 
   ApiClient get client => _api;
+
+  TodayPayload? getMemoryToday(String date) => _todayMemoryCache[date];
+
+  void putMemoryToday(TodayPayload payload) {
+    _todayMemoryCache[payload.date] = payload;
+  }
+
+  Future<TodayPayload?> getCachedToday(String date) async {
+    final mem = _todayMemoryCache[date];
+    if (mem != null) return mem;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString('$_todayCachePrefix$date');
+      if (raw == null || raw.isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        final payload = TodayPayload.fromJson(decoded);
+        _todayMemoryCache[date] = payload;
+        return payload;
+      }
+    } catch (_) {
+      // Ignore corrupted cache entries
+    }
+    return null;
+  }
+
+  Future<void> clearLocalCache() async {
+    _todayMemoryCache.clear();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final keys = prefs.getKeys().where((k) => k.startsWith(_todayCachePrefix)).toList();
+      for (final k in keys) {
+        await prefs.remove(k);
+      }
+    } catch (_) {
+      // Ignore storage errors
+    }
+  }
 
   Future<({bool ok, String driver, String authMode})> getHealth() async {
     final json = await _api.getJson('/health');
@@ -140,7 +185,19 @@ class DailyOsRepository {
 
   Future<TodayPayload> getToday(String date) async {
     final json = await _api.getJson('/today?date=${Uri.encodeQueryComponent(date)}');
-    return TodayPayload.fromJson(json);
+    final payload = TodayPayload.fromJson(json);
+    _todayMemoryCache[date] = payload;
+    unawaited(_persistTodayJson(date, json));
+    return payload;
+  }
+
+  Future<void> _persistTodayJson(String date, Map<String, dynamic> json) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('$_todayCachePrefix$date', jsonEncode(json));
+    } catch (_) {
+      // Ignore storage quota errors
+    }
   }
 
   Future<void> upsertDailyLog(String date, Map<String, dynamic> patch) async {

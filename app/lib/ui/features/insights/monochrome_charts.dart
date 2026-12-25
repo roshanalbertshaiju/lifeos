@@ -33,9 +33,11 @@ class SleepWindowChart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = OsPalette.of(context);
-    return CustomPaint(
-      painter: _SleepWindowPainter(series: series, palette: p),
-      size: Size.infinite,
+    return RepaintBoundary(
+      child: CustomPaint(
+        painter: _SleepWindowPainter(series: series, palette: p),
+        size: Size.infinite,
+      ),
     );
   }
 }
@@ -127,9 +129,11 @@ class SleepDurationSplineChart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = OsPalette.of(context);
-    return CustomPaint(
-      painter: _SleepAreaPainter(series: series, palette: p),
-      size: Size.infinite,
+    return RepaintBoundary(
+      child: CustomPaint(
+        painter: _SleepAreaPainter(series: series, palette: p),
+        size: Size.infinite,
+      ),
     );
   }
 }
@@ -217,9 +221,11 @@ class PhoneVsFocusChart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = OsPalette.of(context);
-    return CustomPaint(
-      painter: _PhoneFocusPainter(series: series, palette: p),
-      size: Size.infinite,
+    return RepaintBoundary(
+      child: CustomPaint(
+        painter: _PhoneFocusPainter(series: series, palette: p),
+        size: Size.infinite,
+      ),
     );
   }
 }
@@ -308,15 +314,17 @@ class MonochromeTrendChart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = OsPalette.of(context);
-    return CustomPaint(
-      painter: _TrendPainter(
-        primary: primaryValues,
-        secondary: secondaryValues,
-        highlights: highlightIndices,
-        unit: unit,
-        palette: p,
+    return RepaintBoundary(
+      child: CustomPaint(
+        painter: _TrendPainter(
+          primary: primaryValues,
+          secondary: secondaryValues,
+          highlights: highlightIndices,
+          unit: unit,
+          palette: p,
+        ),
+        size: Size.infinite,
       ),
-      size: Size.infinite,
     );
   }
 }
