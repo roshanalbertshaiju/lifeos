@@ -32,10 +32,10 @@ import {
   Star,
   Trash2,
 } from 'lucide-react';
-import { parseQuickTaskInput } from '@daily-os/shared';
+import { parseQuickTaskInput } from '@daily-os/shared/domain';
 import { api, type ProjectDto, type TaskDto } from '@/lib/api';
 import { ObsidianTile } from '@/components/ObsidianTile';
-import { useFocusTimer } from '@/app/FocusTimerProvider';
+import { useFocusTimerActions } from '@/app/FocusTimerProvider';
 import { TargetsBox } from './TargetsBox';
 import { ProjectsPane } from './ProjectsPane';
 
@@ -85,7 +85,7 @@ function SortableTaskRow({
   onDelete,
   onAddSubtask,
 }: SortableTaskRowProps) {
-  const { startFocus } = useFocusTimer();
+  const { startFocus } = useFocusTimerActions();
   const [subDraft, setSubDraft] = useState('');
   const [notes, setNotes] = useState(task.notesMd);
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
@@ -414,26 +414,96 @@ export function TasksProjectsView({ currentDate }: TasksProjectsViewProps) {
   const tasksQuery = useQuery({ queryKey: ['tasks'], queryFn: api.getTasks });
   const projectsQuery = useQuery({ queryKey: ['projects'], queryFn: api.getProjects });
 
-  const invalidateAll = () => {
-    void queryClient.invalidateQueries({ queryKey: ['tasks'] });
+  const invalidateRelated = () => {
     void queryClient.invalidateQueries({ queryKey: ['projects'] });
     void queryClient.invalidateQueries({ queryKey: ['today'] });
   };
 
-  const createMutation = useMutation({ mutationFn: api.createTask, onSuccess: invalidateAll });
+  type TasksCache = { tasks: TaskDto[]; lists: string[] };
+
+  const createMutation = useMutation({
+    mutationFn: api.createTask,
+    onSuccess: (res) => {
+      queryClient.setQueryData<TasksCache>(['tasks'], (cur) => {
+        if (!cur) return cur;
+        const lists = cur.lists.includes(res.task.listName)
+          ? cur.lists
+          : [...cur.lists, res.task.listName];
+        return { tasks: [...cur.tasks, res.task], lists };
+      });
+      invalidateRelated();
+    },
+  });
+
   const updateMutation = useMutation({
     mutationFn: ({ id, patch }: { id: string; patch: Record<string, unknown> }) =>
       api.updateTask(id, patch),
+    onMutate: async ({ id, patch }) => {
+      await queryClient.cancelQueries({ queryKey: ['tasks'] });
+      const prev = queryClient.getQueryData<TasksCache>(['tasks']);
+      if (prev) {
+        queryClient.setQueryData<TasksCache>(['tasks'], {
+          ...prev,
+          tasks: prev.tasks.map((t) => (t.id === id ? { ...t, ...patch } : t)),
+        });
+      }
+      return { prev };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(['tasks'], ctx.prev);
+    },
     onSuccess: (res) => {
       if (res.spawnedTask) {
         setFeedback(`Next recurring instance scheduled for ${res.spawnedTask.scheduledDate}`);
         window.setTimeout(() => setFeedback(null), 3000);
+        queryClient.setQueryData<TasksCache>(['tasks'], (cur) =>
+          cur ? { ...cur, tasks: [...cur.tasks, res.spawnedTask!] } : cur,
+        );
       }
-      invalidateAll();
+      invalidateRelated();
     },
   });
-  const reorderMutation = useMutation({ mutationFn: api.reorderTasks, onSuccess: invalidateAll });
-  const deleteMutation = useMutation({ mutationFn: api.deleteTask, onSuccess: invalidateAll });
+
+  const reorderMutation = useMutation({
+    mutationFn: api.reorderTasks,
+    onMutate: async ({ items }) => {
+      await queryClient.cancelQueries({ queryKey: ['tasks'] });
+      const prev = queryClient.getQueryData<TasksCache>(['tasks']);
+      if (prev) {
+        const posMap = new Map(items.map((i) => [i.id, i.position]));
+        queryClient.setQueryData<TasksCache>(['tasks'], {
+          ...prev,
+          tasks: prev.tasks.map((t) =>
+            posMap.has(t.id) ? { ...t, position: posMap.get(t.id)! } : t,
+          ),
+        });
+      }
+      return { prev };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(['tasks'], ctx.prev);
+    },
+    onSuccess: invalidateRelated,
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: api.deleteTask,
+    onMutate: async (id) => {
+      await queryClient.cancelQueries({ queryKey: ['tasks'] });
+      const prev = queryClient.getQueryData<TasksCache>(['tasks']);
+      if (prev) {
+        queryClient.setQueryData<TasksCache>(['tasks'], {
+          ...prev,
+          tasks: prev.tasks.filter((t) => t.id !== id && t.parentId !== id),
+        });
+      }
+      return { prev };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(['tasks'], ctx.prev);
+    },
+    onSuccess: invalidateRelated,
+  });
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),

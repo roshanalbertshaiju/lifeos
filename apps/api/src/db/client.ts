@@ -114,4 +114,6 @@ export async function resetTestDb(): Promise<void> {
   pgliteClient = null;
   dbInstance = null;
   initPromise = null;
+  const { invalidateSettingsCache } = await import('../routes/settings.js');
+  invalidateSettingsCache();
 }

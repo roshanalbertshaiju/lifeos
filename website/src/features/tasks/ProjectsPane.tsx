@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { CalendarPlus, Check, ChevronDown, ChevronUp, Play, Plus, Trash2 } from 'lucide-react';
-import { diffDays, type ProjectStatus } from '@daily-os/shared';
+import { diffDays } from '@daily-os/shared/domain';
+import type { ProjectStatus } from '@daily-os/shared';
 import { api, type ProjectDto } from '@/lib/api';
 import { ObsidianTile } from '@/components/ObsidianTile';
-import { useFocusTimer } from '@/app/FocusTimerProvider';
+import { useFocusTimerActions } from '@/app/FocusTimerProvider';
 
 interface ProjectsPaneProps {
   currentDate: string;
@@ -13,7 +14,7 @@ interface ProjectsPaneProps {
 
 export function ProjectsPane({ currentDate, projects }: ProjectsPaneProps) {
   const queryClient = useQueryClient();
-  const { startFocus } = useFocusTimer();
+  const { startFocus } = useFocusTimerActions();
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState('Work');
@@ -28,18 +29,75 @@ export function ProjectsPane({ currentDate, projects }: ProjectsPaneProps) {
     void queryClient.invalidateQueries({ queryKey: ['today'] });
   };
 
+  type ProjectsCache = { projects: ProjectDto[] };
+
   const createProject = useMutation({ mutationFn: api.createProject, onSuccess: invalidateAll });
   const updateProject = useMutation({
     mutationFn: ({ id, patch }: { id: string; patch: Record<string, unknown> }) =>
       api.updateProject(id, patch),
+    onMutate: async ({ id, patch }) => {
+      await queryClient.cancelQueries({ queryKey: ['projects'] });
+      const prev = queryClient.getQueryData<ProjectsCache>(['projects']);
+      if (prev) {
+        queryClient.setQueryData<ProjectsCache>(['projects'], {
+          projects: prev.projects.map((p) => (p.id === id ? { ...p, ...patch } : p)),
+        });
+      }
+      return { prev };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(['projects'], ctx.prev);
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['today'] });
+    },
+  });
+  const deleteProject = useMutation({
+    mutationFn: api.deleteProject,
+    onMutate: async (id) => {
+      await queryClient.cancelQueries({ queryKey: ['projects'] });
+      const prev = queryClient.getQueryData<ProjectsCache>(['projects']);
+      if (prev) {
+        queryClient.setQueryData<ProjectsCache>(['projects'], {
+          projects: prev.projects.filter((p) => p.id !== id),
+        });
+      }
+      return { prev };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(['projects'], ctx.prev);
+    },
     onSuccess: invalidateAll,
   });
-  const deleteProject = useMutation({ mutationFn: api.deleteProject, onSuccess: invalidateAll });
   const createTask = useMutation({ mutationFn: api.createTask, onSuccess: invalidateAll });
   const updateTask = useMutation({
     mutationFn: ({ id, patch }: { id: string; patch: Record<string, unknown> }) =>
       api.updateTask(id, patch),
-    onSuccess: invalidateAll,
+    onMutate: async ({ id, patch }) => {
+      await queryClient.cancelQueries({ queryKey: ['projects'] });
+      const prev = queryClient.getQueryData<ProjectsCache>(['projects']);
+      if (prev) {
+        queryClient.setQueryData<ProjectsCache>(['projects'], {
+          projects: prev.projects.map((p) => {
+            if (!p.tasks.some((t) => t.id === id)) return p;
+            const nextTasks = p.tasks.map((t) => (t.id === id ? { ...t, ...patch } : t));
+            return {
+              ...p,
+              tasks: nextTasks,
+              doneTasks: nextTasks.filter((t) => t.status === 'done').length,
+            };
+          }),
+        });
+      }
+      return { prev };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(['projects'], ctx.prev);
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['tasks'] });
+      void queryClient.invalidateQueries({ queryKey: ['today'] });
+    },
   });
 
   const handleCreateProject = async (e: React.FormEvent) => {

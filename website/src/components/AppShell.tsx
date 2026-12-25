@@ -20,6 +20,7 @@ export type NavTab = 'today' | 'tasks' | 'workout' | 'library' | 'insights' | 's
 interface AppShellProps {
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
+  onPrefetchTab?: (tab: NavTab) => void;
   onOpenCommand: () => void;
   authMode?: string;
   driver?: string;
@@ -42,6 +43,7 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; shortLabel: string; icon: ty
 export function AppShell({
   activeTab,
   onSelectTab,
+  onPrefetchTab,
   onOpenCommand,
   authMode,
   driver,
@@ -114,6 +116,8 @@ export function AppShell({
                   key={item.id}
                   type="button"
                   onClick={() => onSelectTab(item.id)}
+                  onMouseEnter={() => onPrefetchTab?.(item.id)}
+                  onFocus={() => onPrefetchTab?.(item.id)}
                   className={cn(
                     'os-snap relative w-full flex items-center gap-3 px-3 py-2.5 rounded-[10px] text-left cursor-pointer',
                     active ? 'shadow-item' : 'hover:bg-white/[0.03]',
@@ -162,6 +166,8 @@ export function AppShell({
             <button
               type="button"
               onClick={() => onSelectTab('settings')}
+              onMouseEnter={() => onPrefetchTab?.('settings')}
+              onFocus={() => onPrefetchTab?.('settings')}
               className="os-snap px-3 py-2 text-xs well well-interactive cursor-pointer"
               style={{
                 color: activeTab === 'settings' ? 'var(--os-ink)' : 'var(--os-ink-muted)',
@@ -244,6 +250,7 @@ export function AppShell({
               key={item.id}
               type="button"
               onClick={() => onSelectTab(item.id)}
+              onTouchStart={() => onPrefetchTab?.(item.id)}
               className="os-snap flex flex-col items-center gap-1 py-1.5 rounded-lg cursor-pointer"
               style={{
                 background: active ? 'var(--os-inset-active)' : 'transparent',

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronUp, ExternalLink, Plus, Star, Trash2 } from 'lucide-react';
 import type { LibraryItemStatus, LibraryItemType, ProgressUnit } from '@daily-os/shared';
@@ -41,6 +41,10 @@ function LibraryCard({
   const [expanded, setExpanded] = useState(false);
   const [notes, setNotes] = useState(item.notesMd);
   const [jumpVal, setJumpVal] = useState(String(item.progressCurrent));
+
+  useEffect(() => {
+    setJumpVal(String(item.progressCurrent));
+  }, [item.progressCurrent]);
 
   const pct =
     item.progressTotal && item.progressTotal > 0
@@ -244,28 +248,103 @@ export function LibraryShelfTab({ currentDate }: LibraryShelfTabProps) {
   const [progressUnit, setProgressUnit] = useState<ProgressUnit>('pages');
   const [url, setUrl] = useState('');
 
+  // Fetch full shelf once and filter client-side for 0ms instant tab/type switching
   const libraryQuery = useQuery({
-    queryKey: ['library', statusFilter, typeFilter],
-    queryFn: () => api.getLibrary({ status: statusFilter, type: typeFilter }),
+    queryKey: ['library'],
+    queryFn: () => api.getLibrary(),
   });
 
-  const invalidate = () => {
-    void queryClient.invalidateQueries({ queryKey: ['library'] });
-    void queryClient.invalidateQueries({ queryKey: ['today'] });
-  };
+  type LibraryCache = { items: LibraryItemDto[] };
 
-  const createMutation = useMutation({ mutationFn: api.createLibraryItem, onSuccess: invalidate });
+  const createMutation = useMutation({
+    mutationFn: api.createLibraryItem,
+    onSuccess: (res) => {
+      queryClient.setQueryData<LibraryCache>(['library'], (cur) =>
+        cur ? { items: [res.item, ...cur.items] } : { items: [res.item] },
+      );
+    },
+  });
+
   const updateMutation = useMutation({
     mutationFn: ({ id, patch }: { id: string; patch: Record<string, unknown> }) =>
       api.updateLibraryItem(id, patch),
-    onSuccess: invalidate,
+    onMutate: async ({ id, patch }) => {
+      await queryClient.cancelQueries({ queryKey: ['library'] });
+      const prev = queryClient.getQueryData<LibraryCache>(['library']);
+      if (prev) {
+        queryClient.setQueryData<LibraryCache>(['library'], {
+          items: prev.items.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+        });
+      }
+      return { prev };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(['library'], ctx.prev);
+    },
+    onSuccess: (res) => {
+      queryClient.setQueryData<LibraryCache>(['library'], (cur) =>
+        cur ? { items: cur.items.map((i) => (i.id === res.item.id ? res.item : i)) } : cur,
+      );
+    },
   });
+
   const progressMutation = useMutation({
     mutationFn: ({ id, payload }: { id: string; payload: { delta?: number; progressCurrent?: number; date: string } }) =>
       api.updateLibraryProgress(id, payload),
-    onSuccess: invalidate,
+    onMutate: async ({ id, payload }) => {
+      await queryClient.cancelQueries({ queryKey: ['library'] });
+      const prev = queryClient.getQueryData<LibraryCache>(['library']);
+      if (prev) {
+        queryClient.setQueryData<LibraryCache>(['library'], {
+          items: prev.items.map((item) => {
+            if (item.id !== id) return item;
+            const raw =
+              payload.progressCurrent !== undefined
+                ? payload.progressCurrent
+                : item.progressCurrent + (payload.delta ?? 1);
+            const nextVal = Math.max(
+              0,
+              item.progressTotal ? Math.min(item.progressTotal, raw) : raw,
+            );
+            const reachedEnd = Boolean(item.progressTotal && nextVal >= item.progressTotal);
+            const nextStatus = reachedEnd
+              ? 'completed'
+              : item.status === 'queued' && nextVal > 0
+                ? 'reading'
+                : item.status;
+            return { ...item, progressCurrent: nextVal, status: nextStatus };
+          }),
+        });
+      }
+      return { prev };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(['library'], ctx.prev);
+    },
+    onSuccess: (res) => {
+      queryClient.setQueryData<LibraryCache>(['library'], (cur) =>
+        cur ? { items: cur.items.map((i) => (i.id === res.item.id ? res.item : i)) } : cur,
+      );
+      void queryClient.invalidateQueries({ queryKey: ['today'] });
+    },
   });
-  const deleteMutation = useMutation({ mutationFn: api.deleteLibraryItem, onSuccess: invalidate });
+
+  const deleteMutation = useMutation({
+    mutationFn: api.deleteLibraryItem,
+    onMutate: async (id) => {
+      await queryClient.cancelQueries({ queryKey: ['library'] });
+      const prev = queryClient.getQueryData<LibraryCache>(['library']);
+      if (prev) {
+        queryClient.setQueryData<LibraryCache>(['library'], {
+          items: prev.items.filter((i) => i.id !== id),
+        });
+      }
+      return { prev };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(['library'], ctx.prev);
+    },
+  });
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -287,7 +366,16 @@ export function LibraryShelfTab({ currentDate }: LibraryShelfTabProps) {
     setAdding(false);
   };
 
-  const items = libraryQuery.data?.items ?? [];
+  const allItems = libraryQuery.data?.items ?? [];
+  const items = useMemo(
+    () =>
+      allItems.filter((item) => {
+        if (statusFilter !== 'all' && item.status !== statusFilter) return false;
+        if (typeFilter !== 'all' && item.type !== typeFilter) return false;
+        return true;
+      }),
+    [allItems, statusFilter, typeFilter],
+  );
 
   return (
     <div className="space-y-4">

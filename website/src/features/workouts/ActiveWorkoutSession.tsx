@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Plus, Trash2, Trophy } from 'lucide-react';
 import type { WorkoutSetTag } from '@daily-os/shared';
 import {
@@ -66,6 +66,102 @@ function fmtGhost(ghost: GhostSetDto | undefined, type: ExerciseDto['type']): st
   return `${ghost.weightKg ?? 0} × ${ghost.reps ?? 0}`;
 }
 
+function RestTimerPill({
+  restEndEpoch,
+  restTotalSec,
+  onNudge,
+  onClear,
+}: {
+  restEndEpoch: number | null;
+  restTotalSec: number;
+  onNudge: (deltaSec: number) => void;
+  onClear: () => void;
+}) {
+  const [restLeftSec, setRestLeftSec] = useState(0);
+  const chimedRef = useRef(false);
+
+  useEffect(() => {
+    if (!restEndEpoch) {
+      localStorage.removeItem(REST_STORAGE_KEY);
+      localStorage.removeItem(REST_TOTAL_STORAGE_KEY);
+      setRestLeftSec(0);
+      return;
+    }
+    localStorage.setItem(REST_STORAGE_KEY, String(restEndEpoch));
+    localStorage.setItem(REST_TOTAL_STORAGE_KEY, String(restTotalSec));
+    chimedRef.current = false;
+
+    const tick = () => {
+      const left = Math.max(0, Math.ceil((restEndEpoch - Date.now()) / 1000));
+      setRestLeftSec(left);
+      if (left === 0) {
+        if (!chimedRef.current) {
+          chimedRef.current = true;
+          playRestChime();
+        }
+        onClear();
+      }
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [restEndEpoch, restTotalSec, onClear]);
+
+  if (!restEndEpoch || restLeftSec <= 0) return null;
+
+  const restPct =
+    restTotalSec > 0 ? Math.min(100, Math.max(0, Math.round((restLeftSec / restTotalSec) * 100))) : 0;
+
+  return (
+    <div className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-md">
+      <div className="obsidian-tile obsidian-tile-raised relative overflow-hidden px-4 py-3 flex items-center justify-between">
+        <div
+          className="absolute top-0 left-0 h-[2px] progress-fill"
+          style={{ width: `${restPct}%`, borderRadius: 0 }}
+        />
+
+        <div className="flex items-center gap-2.5">
+          <span
+            className="w-2 h-2 rounded-full animate-pulse"
+            style={{ background: 'var(--os-signal)', boxShadow: '0 0 10px rgba(255,255,255,0.45)' }}
+          />
+          <span className="text-xs font-medium" style={{ color: 'var(--os-ink-muted)' }}>
+            Rest
+          </span>
+          <span className="os-mono text-base font-semibold" style={{ color: 'var(--os-ink)' }}>
+            {fmtSec(restLeftSec)}
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5 text-xs os-mono">
+          <button
+            type="button"
+            onClick={() => onNudge(-15)}
+            className="os-snap px-2.5 py-1 well well-interactive cursor-pointer"
+            style={{ color: 'var(--os-ink-muted)' }}
+          >
+            -15s
+          </button>
+          <button
+            type="button"
+            onClick={() => onNudge(15)}
+            className="os-snap px-2.5 py-1 well well-interactive cursor-pointer"
+            style={{ color: 'var(--os-ink-secondary)' }}
+          >
+            +15s
+          </button>
+          <button
+            type="button"
+            onClick={onClear}
+            className="os-snap chrome-btn px-3 py-1 rounded-md font-semibold cursor-pointer"
+          >
+            Skip
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function ActiveWorkoutSession({
   workout,
   exercises,
@@ -100,8 +196,10 @@ export function ActiveWorkoutSession({
     const n = saved ? Number(saved) : 90;
     return !Number.isNaN(n) && n > 0 ? n : 90;
   });
-  const [restLeftSec, setRestLeftSec] = useState(0);
-  const chimedRef = useRef(false);
+
+  // Per-set debounce timers so typing weight/reps doesn't fire a network request per keystroke
+  const pendingSetTimersRef = useRef<Map<string, number>>(new Map());
+  const pendingSetPayloadsRef = useRef<Map<string, WorkoutSetDto>>(new Map());
 
   useEffect(() => {
     setSets(workout.sets);
@@ -115,31 +213,13 @@ export function ActiveWorkoutSession({
   }, [workout.startedAt]);
 
   useEffect(() => {
-    if (!restEndEpoch) {
-      localStorage.removeItem(REST_STORAGE_KEY);
-      localStorage.removeItem(REST_TOTAL_STORAGE_KEY);
-      setRestLeftSec(0);
-      return;
-    }
-    localStorage.setItem(REST_STORAGE_KEY, String(restEndEpoch));
-    localStorage.setItem(REST_TOTAL_STORAGE_KEY, String(restTotalSec));
-    chimedRef.current = false;
-
-    const tick = () => {
-      const left = Math.max(0, Math.ceil((restEndEpoch - Date.now()) / 1000));
-      setRestLeftSec(left);
-      if (left === 0) {
-        if (!chimedRef.current) {
-          chimedRef.current = true;
-          playRestChime();
-        }
-        setRestEndEpoch(null);
+    return () => {
+      for (const timer of pendingSetTimersRef.current.values()) {
+        window.clearTimeout(timer);
       }
+      pendingSetTimersRef.current.clear();
     };
-    tick();
-    const id = window.setInterval(tick, 350);
-    return () => window.clearInterval(id);
-  }, [restEndEpoch, restTotalSec]);
+  }, []);
 
   const exerciseMap = useMemo(() => new Map(exercises.map((e) => [e.id, e])), [exercises]);
 
@@ -166,27 +246,21 @@ export function ActiveWorkoutSession({
     setRestEndEpoch(Date.now() + dur * 1000);
   };
 
-  const nudgeRest = (deltaSec: number) => {
-    if (!restEndEpoch) return;
-    const next = restEndEpoch + deltaSec * 1000;
-    if (next <= Date.now()) {
-      setRestEndEpoch(null);
-    } else {
-      const newLeft = Math.ceil((next - Date.now()) / 1000);
-      if (newLeft > restTotalSec) setRestTotalSec(newLeft);
-      setRestEndEpoch(next);
-    }
-  };
+  const clearRest = useCallback(() => setRestEndEpoch(null), []);
 
-  const persistSet = (nextSet: WorkoutSetDto) => {
-    setSets((prev) => {
-      const idx = prev.findIndex((s) => s.id === nextSet.id);
-      if (idx === -1) return [...prev, nextSet];
-      const copy = [...prev];
-      copy[idx] = nextSet;
-      return copy;
+  const nudgeRest = useCallback((deltaSec: number) => {
+    setRestEndEpoch((prev) => {
+      if (!prev) return null;
+      const next = prev + deltaSec * 1000;
+      if (next <= Date.now()) return null;
+      const newLeft = Math.ceil((next - Date.now()) / 1000);
+      setRestTotalSec((cur) => (newLeft > cur ? newLeft : cur));
+      return next;
     });
-    void api.upsertWorkoutSet(workout.id, {
+  }, []);
+
+  const sendSetToApi = (nextSet: WorkoutSetDto) =>
+    api.upsertWorkoutSet(workout.id, {
       id: nextSet.id,
       exerciseId: nextSet.exerciseId,
       exerciseOrder: nextSet.exerciseOrder,
@@ -198,6 +272,47 @@ export function ActiveWorkoutSession({
       tag: nextSet.tag,
       completed: nextSet.completed,
     });
+
+  const flushAllPendingSets = async () => {
+    const jobs: Array<Promise<unknown>> = [];
+    for (const [setId, timer] of pendingSetTimersRef.current.entries()) {
+      window.clearTimeout(timer);
+      const payload = pendingSetPayloadsRef.current.get(setId);
+      if (payload) jobs.push(sendSetToApi(payload));
+    }
+    pendingSetTimersRef.current.clear();
+    pendingSetPayloadsRef.current.clear();
+    if (jobs.length > 0) await Promise.all(jobs);
+  };
+
+  const persistSet = (nextSet: WorkoutSetDto, debounceMs = 0) => {
+    setSets((prev) => {
+      const idx = prev.findIndex((s) => s.id === nextSet.id);
+      if (idx === -1) return [...prev, nextSet];
+      const copy = [...prev];
+      copy[idx] = nextSet;
+      return copy;
+    });
+
+    const existingTimer = pendingSetTimersRef.current.get(nextSet.id);
+    if (existingTimer) {
+      window.clearTimeout(existingTimer);
+      pendingSetTimersRef.current.delete(nextSet.id);
+    }
+
+    if (debounceMs > 0) {
+      pendingSetPayloadsRef.current.set(nextSet.id, nextSet);
+      const timerId = window.setTimeout(() => {
+        pendingSetTimersRef.current.delete(nextSet.id);
+        const latest = pendingSetPayloadsRef.current.get(nextSet.id);
+        pendingSetPayloadsRef.current.delete(nextSet.id);
+        if (latest) void sendSetToApi(latest);
+      }, debounceMs);
+      pendingSetTimersRef.current.set(nextSet.id, timerId);
+    } else {
+      pendingSetPayloadsRef.current.delete(nextSet.id);
+      void sendSetToApi(nextSet);
+    }
   };
 
   const handleToggleComplete = (s: WorkoutSetDto, ghost: GhostSetDto | undefined, ex: ExerciseDto | undefined) => {
@@ -273,6 +388,7 @@ export function ActiveWorkoutSession({
   const handleFinish = async () => {
     setFinishing(true);
     try {
+      await flushAllPendingSets();
       const bwNum = bwInput.trim() ? Number.parseFloat(bwInput.trim()) : null;
       const { summary } = await api.finishWorkout(workout.id, {
         bodyweightKg: bwNum != null && !Number.isNaN(bwNum) ? bwNum : null,
@@ -293,8 +409,6 @@ export function ActiveWorkoutSession({
 
   const completedSetsCount = sets.filter((s) => s.completed).length;
   const sessionPct = sets.length > 0 ? Math.round((completedSetsCount / sets.length) * 100) : 0;
-  const restPct =
-    restTotalSec > 0 ? Math.min(100, Math.max(0, Math.round((restLeftSec / restTotalSec) * 100))) : 0;
 
   return (
     <div className="max-w-2xl mx-auto space-y-4 pb-28">
@@ -465,7 +579,7 @@ export function ActiveWorkoutSession({
                           placeholder={ghost?.durationSec != null ? String(ghost.durationSec) : '60'}
                           onChange={(e) => {
                             const v = e.target.value === '' ? null : Number.parseInt(e.target.value, 10);
-                            persistSet({ ...s, durationSec: v != null && !Number.isNaN(v) ? v : null });
+                            persistSet({ ...s, durationSec: v != null && !Number.isNaN(v) ? v : null }, 350);
                           }}
                           className="w-20 px-2.5 py-1.5 well well-interactive bg-transparent os-mono text-[13px] font-semibold focus:outline-none"
                           style={{ color: s.completed ? 'var(--os-ink-muted)' : 'var(--os-ink)' }}
@@ -480,7 +594,7 @@ export function ActiveWorkoutSession({
                           placeholder={ghost?.reps != null ? String(ghost.reps) : '10'}
                           onChange={(e) => {
                             const v = e.target.value === '' ? null : Number.parseInt(e.target.value, 10);
-                            persistSet({ ...s, reps: v != null && !Number.isNaN(v) ? v : null });
+                            persistSet({ ...s, reps: v != null && !Number.isNaN(v) ? v : null }, 350);
                           }}
                           className="w-20 px-2.5 py-1.5 well well-interactive bg-transparent os-mono text-[13px] font-semibold focus:outline-none"
                           style={{ color: s.completed ? 'var(--os-ink-muted)' : 'var(--os-ink)' }}
@@ -496,7 +610,7 @@ export function ActiveWorkoutSession({
                             placeholder={ghost?.weightKg != null ? String(ghost.weightKg) : '0'}
                             onChange={(e) => {
                               const v = e.target.value === '' ? null : Number.parseFloat(e.target.value);
-                              persistSet({ ...s, weightKg: v != null && !Number.isNaN(v) ? v : null });
+                              persistSet({ ...s, weightKg: v != null && !Number.isNaN(v) ? v : null }, 350);
                             }}
                             className="w-full px-2 py-1.5 well well-interactive bg-transparent os-mono text-[13px] font-semibold focus:outline-none"
                             style={{ color: s.completed ? 'var(--os-ink-muted)' : 'var(--os-ink)' }}
@@ -510,7 +624,7 @@ export function ActiveWorkoutSession({
                             placeholder={ghost?.reps != null ? String(ghost.reps) : '8'}
                             onChange={(e) => {
                               const v = e.target.value === '' ? null : Number.parseInt(e.target.value, 10);
-                              persistSet({ ...s, reps: v != null && !Number.isNaN(v) ? v : null });
+                              persistSet({ ...s, reps: v != null && !Number.isNaN(v) ? v : null }, 350);
                             }}
                             className="w-full px-2 py-1.5 well well-interactive bg-transparent os-mono text-[13px] font-semibold focus:outline-none"
                             style={{ color: s.completed ? 'var(--os-ink-muted)' : 'var(--os-ink)' }}
@@ -589,56 +703,13 @@ export function ActiveWorkoutSession({
         />
       </ObsidianTile>
 
-      {/* Auto-Starting Sticky Rest Timer Pill with Live Draining Progress Hairline */}
-      {restEndEpoch && restLeftSec > 0 && (
-        <div className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-md">
-          <div className="obsidian-tile obsidian-tile-raised relative overflow-hidden px-4 py-3 flex items-center justify-between">
-            {/* Live Draining Top Hairline */}
-            <div
-              className="absolute top-0 left-0 h-[2px] progress-fill"
-              style={{ width: `${restPct}%`, borderRadius: 0 }}
-            />
-
-            <div className="flex items-center gap-2.5">
-              <span
-                className="w-2 h-2 rounded-full animate-pulse"
-                style={{ background: 'var(--os-signal)', boxShadow: '0 0 10px rgba(255,255,255,0.45)' }}
-              />
-              <span className="text-xs font-medium" style={{ color: 'var(--os-ink-muted)' }}>
-                Rest
-              </span>
-              <span className="os-mono text-base font-semibold" style={{ color: 'var(--os-ink)' }}>
-                {fmtSec(restLeftSec)}
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5 text-xs os-mono">
-              <button
-                type="button"
-                onClick={() => nudgeRest(-15)}
-                className="os-snap px-2.5 py-1 well well-interactive cursor-pointer"
-                style={{ color: 'var(--os-ink-muted)' }}
-              >
-                -15s
-              </button>
-              <button
-                type="button"
-                onClick={() => nudgeRest(15)}
-                className="os-snap px-2.5 py-1 well well-interactive cursor-pointer"
-                style={{ color: 'var(--os-ink-secondary)' }}
-              >
-                +15s
-              </button>
-              <button
-                type="button"
-                onClick={() => setRestEndEpoch(null)}
-                className="os-snap chrome-btn px-3 py-1 rounded-md font-semibold cursor-pointer"
-              >
-                Skip
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Auto-Starting Sticky Rest Timer Pill (isolated leaf — ticks never re-render inputs) */}
+      <RestTimerPill
+        restEndEpoch={restEndEpoch}
+        restTotalSec={restTotalSec}
+        onNudge={nudgeRest}
+        onClear={clearRest}
+      />
     </div>
   );
 }

@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { Check, ChevronDown, ChevronUp, Play, Plus, Star, Square } from 'lucide-react';
-import { parseQuickTaskInput } from '@daily-os/shared';
+import { parseQuickTaskInput } from '@daily-os/shared/domain';
 import type { TaskDto } from '@/lib/api';
 import { ObsidianTile } from '@/components/ObsidianTile';
-import { useFocusTimer } from '@/app/FocusTimerProvider';
+import { useFocusTimer, useFocusTimerActions } from '@/app/FocusTimerProvider';
 
 interface ExecutionBentoProps {
   date: string;
@@ -26,6 +26,132 @@ function fmtClock(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+function FocusTimerBar({
+  defaultLabel,
+  pomodoroMins,
+}: {
+  defaultLabel: string;
+  pomodoroMins: number;
+}) {
+  const {
+    state: focus,
+    elapsedSec,
+    displaySec,
+    startFocus,
+    togglePause,
+    setMode,
+    completeAndLog,
+    discard,
+    isLogging,
+  } = useFocusTimer();
+
+  const focusProgressPct =
+    focus.active && focus.mode === 'pomodoro' && focus.targetSec > 0
+      ? Math.min(100, Math.round((elapsedSec / focus.targetSec) * 100))
+      : 0;
+
+  return (
+    <div
+      className="relative overflow-hidden well px-3.5 py-2.5"
+      style={{
+        borderColor: focus.active ? 'var(--os-border-strong)' : undefined,
+      }}
+    >
+      {focus.active && focus.mode === 'pomodoro' && (
+        <div
+          className="absolute top-0 left-0 h-[2px] progress-fill"
+          style={{ width: `${focusProgressPct}%` }}
+        />
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-2.5 text-xs">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span
+            className={`w-2 h-2 rounded-full shrink-0 ${focus.running ? 'animate-pulse' : ''}`}
+            style={{
+              background: focus.active ? 'var(--os-signal)' : 'var(--os-ink-dim)',
+              boxShadow: focus.active ? '0 0 10px rgba(255,255,255,0.4)' : 'none',
+            }}
+          />
+          <span
+            className="truncate text-[13px] font-medium"
+            style={{ color: focus.active ? 'var(--os-ink)' : 'var(--os-ink-muted)' }}
+          >
+            {focus.active ? focus.label : 'Focus Timer'}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setMode(focus.mode === 'pomodoro' ? 'stopwatch' : 'pomodoro')}
+            className="os-snap os-mono text-[11px] px-2 py-1 rounded-md cursor-pointer hover:bg-white/[0.06]"
+            style={{
+              color: 'var(--os-ink-muted)',
+              border: '1px solid var(--os-border)',
+            }}
+            title="Toggle Pomodoro / Stopwatch"
+          >
+            {focus.mode === 'pomodoro' ? 'Pomo' : 'Watch'}
+          </button>
+          <span
+            className="os-mono font-semibold text-[15px] min-w-[48px] text-right"
+            style={{ color: 'var(--os-ink)' }}
+          >
+            {fmtClock(focus.active ? displaySec : pomodoroMins * 60)}
+          </span>
+          {!focus.active ? (
+            <button
+              type="button"
+              onClick={() =>
+                startFocus({
+                  label: defaultLabel,
+                  pomodoroMins,
+                })
+              }
+              className="os-snap chrome-btn px-3 py-1 rounded-md text-xs font-semibold cursor-pointer"
+            >
+              Start
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={togglePause}
+                className="os-snap chrome-btn px-3 py-1 rounded-md text-xs font-semibold cursor-pointer"
+              >
+                {focus.running ? 'Pause' : 'Resume'}
+              </button>
+              <button
+                type="button"
+                disabled={isLogging}
+                onClick={() => void completeAndLog()}
+                className="os-snap px-2.5 py-1 rounded-md cursor-pointer font-medium hover:bg-white/[0.06]"
+                style={{
+                  color: 'var(--os-ink-secondary)',
+                  border: '1px solid var(--os-border-strong)',
+                }}
+                title="Finish and log minutes to Focus Sessions"
+              >
+                Log
+              </button>
+              <button
+                type="button"
+                onClick={discard}
+                className="os-snap p-1 rounded-md hover:bg-white/[0.06] cursor-pointer"
+                style={{ color: 'var(--os-ink-dim)' }}
+                title="Discard timer"
+              >
+                <Square className="w-3.5 h-3.5" />
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function ExecutionBento({
   date,
   top3,
@@ -41,23 +167,9 @@ export function ExecutionBento({
   const [notesDraft, setNotesDraft] = useState<Record<string, string>>({});
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const {
-    state: focus,
-    elapsedSec,
-    displaySec,
-    startFocus,
-    togglePause,
-    setMode,
-    completeAndLog,
-    discard,
-    isLogging,
-  } = useFocusTimer();
+  const { startFocus } = useFocusTimerActions();
 
   const top3Done = top3.filter((t) => t.status === 'done').length;
-  const focusProgressPct =
-    focus.active && focus.mode === 'pomodoro' && focus.targetSec > 0
-      ? Math.min(100, Math.round((elapsedSec / focus.targetSec) * 100))
-      : 0;
 
   const handleAddTop3 = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -272,105 +384,11 @@ export function ExecutionBento({
           )}
         </div>
 
-        {/* Embedded Sculpted Focus Timer Bar */}
-        <div
-          className="relative overflow-hidden well px-3.5 py-2.5"
-          style={{
-            borderColor: focus.active ? 'var(--os-border-strong)' : undefined,
-          }}
-        >
-          {focus.active && focus.mode === 'pomodoro' && (
-            <div
-              className="absolute top-0 left-0 h-[2px] progress-fill"
-              style={{ width: `${focusProgressPct}%` }}
-            />
-          )}
-
-          <div className="flex flex-wrap items-center justify-between gap-2.5 text-xs">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span
-                className={`w-2 h-2 rounded-full shrink-0 ${focus.running ? 'animate-pulse' : ''}`}
-                style={{
-                  background: focus.active ? 'var(--os-signal)' : 'var(--os-ink-dim)',
-                  boxShadow: focus.active ? '0 0 10px rgba(255,255,255,0.4)' : 'none',
-                }}
-              />
-              <span
-                className="truncate text-[13px] font-medium"
-                style={{ color: focus.active ? 'var(--os-ink)' : 'var(--os-ink-muted)' }}
-              >
-                {focus.active ? focus.label : 'Focus Timer'}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setMode(focus.mode === 'pomodoro' ? 'stopwatch' : 'pomodoro')}
-                className="os-snap os-mono text-[11px] px-2 py-1 rounded-md cursor-pointer hover:bg-white/[0.06]"
-                style={{
-                  color: 'var(--os-ink-muted)',
-                  border: '1px solid var(--os-border)',
-                }}
-                title="Toggle Pomodoro / Stopwatch"
-              >
-                {focus.mode === 'pomodoro' ? 'Pomo' : 'Watch'}
-              </button>
-              <span
-                className="os-mono font-semibold text-[15px] min-w-[48px] text-right"
-                style={{ color: 'var(--os-ink)' }}
-              >
-                {fmtClock(focus.active ? displaySec : pomodoroMins * 60)}
-              </span>
-              {!focus.active ? (
-                <button
-                  type="button"
-                  onClick={() =>
-                    startFocus({
-                      label: top3.find((t) => t.status === 'todo')?.title ?? 'Deep Work',
-                      pomodoroMins,
-                    })
-                  }
-                  className="os-snap chrome-btn px-3 py-1 rounded-md text-xs font-semibold cursor-pointer"
-                >
-                  Start
-                </button>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={togglePause}
-                    className="os-snap chrome-btn px-3 py-1 rounded-md text-xs font-semibold cursor-pointer"
-                  >
-                    {focus.running ? 'Pause' : 'Resume'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isLogging}
-                    onClick={() => void completeAndLog()}
-                    className="os-snap px-2.5 py-1 rounded-md cursor-pointer font-medium hover:bg-white/[0.06]"
-                    style={{
-                      color: 'var(--os-ink-secondary)',
-                      border: '1px solid var(--os-border-strong)',
-                    }}
-                    title="Finish and log minutes to Focus Sessions"
-                  >
-                    Log
-                  </button>
-                  <button
-                    type="button"
-                    onClick={discard}
-                    className="os-snap p-1 rounded-md hover:bg-white/[0.06] cursor-pointer"
-                    style={{ color: 'var(--os-ink-dim)' }}
-                    title="Discard timer"
-                  >
-                    <Square className="w-3.5 h-3.5" />
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
+        {/* Embedded Sculpted Focus Timer Bar (isolated leaf — ticks never re-render tasks) */}
+        <FocusTimerBar
+          defaultLabel={top3.find((t) => t.status === 'todo')?.title ?? 'Deep Work'}
+          pomodoroMins={pomodoroMins}
+        />
       </ObsidianTile>
 
       {/* Today's Scheduled Tasks (Plane 2: Standard Monolith) */}

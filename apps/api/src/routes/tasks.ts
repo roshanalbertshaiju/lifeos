@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { and, asc, eq, ne } from 'drizzle-orm';
+import { and, asc, eq, ne, sql } from 'drizzle-orm';
 import {
   computeNextRecurrenceDate,
   createTaskSchema,
@@ -72,25 +72,33 @@ taskRoutes.post('/tasks', async (c) => {
   const db = getDb();
   const d = parsed.data;
 
-  // Enforce max 3 Top 3 tasks per scheduled date
-  if (d.isTop3 && d.scheduledDate) {
-    const existingTop3 = await db
-      .select({ id: tasks.id })
-      .from(tasks)
-      .where(
-        and(
-          eq(tasks.userId, userId),
-          eq(tasks.scheduledDate, d.scheduledDate),
-          eq(tasks.isTop3, true),
-        ),
-      );
-    if (existingTop3.length >= 3) {
-      return c.json({ error: 'Daily Top 3 is capped at 3 tasks. Unpin one first.' }, 409);
-    }
+  // Run Top-3 cap check and max-position aggregate in parallel
+  const [existingTop3, maxPosRows] = await Promise.all([
+    d.isTop3 && d.scheduledDate
+      ? db
+          .select({ id: tasks.id })
+          .from(tasks)
+          .where(
+            and(
+              eq(tasks.userId, userId),
+              eq(tasks.scheduledDate, d.scheduledDate),
+              eq(tasks.isTop3, true),
+            ),
+          )
+      : Promise.resolve([]),
+    d.position === undefined
+      ? db
+          .select({ maxPos: sql<number>`COALESCE(MAX(${tasks.position}), 0)` })
+          .from(tasks)
+          .where(eq(tasks.userId, userId))
+      : Promise.resolve([]),
+  ]);
+
+  if (d.isTop3 && d.scheduledDate && existingTop3.length >= 3) {
+    return c.json({ error: 'Daily Top 3 is capped at 3 tasks. Unpin one first.' }, 409);
   }
 
-  const existing = await db.select({ position: tasks.position }).from(tasks).where(eq(tasks.userId, userId));
-  const maxPos = existing.reduce((m, r) => Math.max(m, r.position), 0);
+  const maxPos = Number(maxPosRows[0]?.maxPos ?? 0);
 
   const [created] = await db
     .insert(tasks)
@@ -123,12 +131,14 @@ taskRoutes.post('/tasks/reorder', async (c) => {
 
   const db = getDb();
   const now = new Date();
-  for (const item of parsed.data.items) {
-    await db
-      .update(tasks)
-      .set({ position: item.position, updatedAt: now })
-      .where(and(eq(tasks.id, item.id), eq(tasks.userId, userId)));
-  }
+  await Promise.all(
+    parsed.data.items.map((item) =>
+      db
+        .update(tasks)
+        .set({ position: item.position, updatedAt: now })
+        .where(and(eq(tasks.id, item.id), eq(tasks.userId, userId))),
+    ),
+  );
 
   return c.json({ ok: true, updated: parsed.data.items.length });
 });

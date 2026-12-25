@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUpRight, ExternalLink, Pin, Plus, Search, Trash2 } from 'lucide-react';
-import { api, type VaultNoteDto } from '@/lib/api';
+import { api, type ScratchpadMatchDto, type VaultNoteDto } from '@/lib/api';
 import { ObsidianTile } from '@/components/ObsidianTile';
 
 interface IdeaVaultTabProps {
@@ -165,20 +165,74 @@ export function IdeaVaultTab({ onJumpToScratchpadDate }: IdeaVaultTabProps) {
   const [tagsInput, setTagsInput] = useState('');
   const [url, setUrl] = useState('');
 
+  // Fetch vault + recent scratchpads once and filter client-side for 0ms instant search
   const vaultQuery = useQuery({
-    queryKey: ['vault', search, selectedTag],
-    queryFn: () => api.getVault({ q: search.trim() || undefined, tag: selectedTag || undefined }),
+    queryKey: ['vault'],
+    queryFn: () => api.getVault(),
   });
 
-  const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['vault'] });
+  type VaultCache = {
+    notes: VaultNoteDto[];
+    scratchpads: ScratchpadMatchDto[];
+    allTags: string[];
+  };
 
-  const createMutation = useMutation({ mutationFn: api.createVaultNote, onSuccess: invalidate });
+  const recomputeTags = (notesList: VaultNoteDto[]) =>
+    Array.from(new Set(notesList.flatMap((n) => n.tags.map((t) => t.toLowerCase())))).sort();
+
+  const createMutation = useMutation({
+    mutationFn: api.createVaultNote,
+    onSuccess: (res) => {
+      queryClient.setQueryData<VaultCache>(['vault'], (cur) => {
+        if (!cur) return cur;
+        const nextNotes = [res.note, ...cur.notes];
+        return { ...cur, notes: nextNotes, allTags: recomputeTags(nextNotes) };
+      });
+    },
+  });
+
   const updateMutation = useMutation({
     mutationFn: ({ id, patch }: { id: string; patch: Record<string, unknown> }) =>
       api.updateVaultNote(id, patch),
-    onSuccess: invalidate,
+    onMutate: async ({ id, patch }) => {
+      await queryClient.cancelQueries({ queryKey: ['vault'] });
+      const prev = queryClient.getQueryData<VaultCache>(['vault']);
+      if (prev) {
+        const nextNotes = prev.notes
+          .map((n) => (n.id === id ? { ...n, ...patch } : n))
+          .sort((a, b) => Number(b.pinned) - Number(a.pinned));
+        queryClient.setQueryData<VaultCache>(['vault'], {
+          ...prev,
+          notes: nextNotes,
+          allTags: recomputeTags(nextNotes),
+        });
+      }
+      return { prev };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(['vault'], ctx.prev);
+    },
   });
-  const deleteMutation = useMutation({ mutationFn: api.deleteVaultNote, onSuccess: invalidate });
+
+  const deleteMutation = useMutation({
+    mutationFn: api.deleteVaultNote,
+    onMutate: async (id) => {
+      await queryClient.cancelQueries({ queryKey: ['vault'] });
+      const prev = queryClient.getQueryData<VaultCache>(['vault']);
+      if (prev) {
+        const nextNotes = prev.notes.filter((n) => n.id !== id);
+        queryClient.setQueryData<VaultCache>(['vault'], {
+          ...prev,
+          notes: nextNotes,
+          allTags: recomputeTags(nextNotes),
+        });
+      }
+      return { prev };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(['vault'], ctx.prev);
+    },
+  });
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -201,9 +255,42 @@ export function IdeaVaultTab({ onJumpToScratchpadDate }: IdeaVaultTabProps) {
     setCapturing(false);
   };
 
-  const notes = vaultQuery.data?.notes ?? [];
-  const scratchpads = vaultQuery.data?.scratchpads ?? [];
+  const rawNotes = vaultQuery.data?.notes ?? [];
+  const rawScratchpads = vaultQuery.data?.scratchpads ?? [];
   const allTags = vaultQuery.data?.allTags ?? [];
+
+  const qLower = search.trim().toLowerCase();
+  const tagLower = selectedTag.trim().toLowerCase();
+
+  const notes = useMemo(
+    () =>
+      rawNotes.filter((n) => {
+        if (tagLower && !n.tags.some((t) => t.toLowerCase() === tagLower)) return false;
+        if (!qLower) return true;
+        return (
+          n.title.toLowerCase().includes(qLower) ||
+          n.contentMd.toLowerCase().includes(qLower) ||
+          Boolean(n.url && n.url.toLowerCase().includes(qLower)) ||
+          n.tags.some((t) => t.toLowerCase().includes(qLower))
+        );
+      }),
+    [rawNotes, qLower, tagLower],
+  );
+
+  const scratchpads = useMemo(
+    () =>
+      tagLower
+        ? []
+        : rawScratchpads.filter((s) => {
+            if (!qLower) return true;
+            return (
+              s.date.includes(qLower) ||
+              s.scratchpadMd.toLowerCase().includes(qLower) ||
+              s.reflectionWin.toLowerCase().includes(qLower)
+            );
+          }),
+    [rawScratchpads, qLower, tagLower],
+  );
 
   return (
     <div className="space-y-5">

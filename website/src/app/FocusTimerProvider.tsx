@@ -3,6 +3,8 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -22,10 +24,7 @@ interface PersistedFocusState {
   label: string;
 }
 
-interface FocusTimerContextValue {
-  state: PersistedFocusState;
-  elapsedSec: number;
-  displaySec: number;
+export interface FocusTimerActions {
   startFocus: (opts?: {
     taskId?: string | null;
     projectId?: string | null;
@@ -37,8 +36,16 @@ interface FocusTimerContextValue {
   setMode: (mode: FocusMode) => void;
   completeAndLog: () => Promise<void>;
   discard: () => void;
+}
+
+interface FocusTimerStateValue {
+  state: PersistedFocusState;
+  elapsedSec: number;
+  displaySec: number;
   isLogging: boolean;
 }
+
+type FocusTimerContextValue = FocusTimerStateValue & FocusTimerActions;
 
 const STORAGE_KEY = 'daily-os-focus-timer-v1';
 
@@ -54,7 +61,8 @@ const DEFAULT_STATE: PersistedFocusState = {
   label: 'Deep Work',
 };
 
-const FocusTimerContext = createContext<FocusTimerContextValue | null>(null);
+const FocusTimerActionsContext = createContext<FocusTimerActions | null>(null);
+const FocusTimerStateContext = createContext<FocusTimerStateValue | null>(null);
 
 function loadState(): PersistedFocusState {
   try {
@@ -72,13 +80,17 @@ export function FocusTimerProvider({ children }: { children: ReactNode }) {
   const [now, setNow] = useState(() => Date.now());
   const [isLogging, setIsLogging] = useState(false);
 
+  const stateRef = useRef(state);
+  stateRef.current = state;
+
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   }, [state]);
 
   useEffect(() => {
     if (!state.running) return;
-    const id = window.setInterval(() => setNow(Date.now()), 500);
+    // Tick once per second (aligned with MM:SS display) instead of twice per second
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, [state.running]);
 
@@ -99,7 +111,7 @@ export function FocusTimerProvider({ children }: { children: ReactNode }) {
       mode?: FocusMode;
       pomodoroMins?: number;
     }) => {
-      const mode = opts?.mode ?? state.mode;
+      const mode = opts?.mode ?? stateRef.current.mode;
       const targetSec = (opts?.pomodoroMins ?? 25) * 60;
       const epoch = Date.now();
       setNow(epoch);
@@ -115,7 +127,7 @@ export function FocusTimerProvider({ children }: { children: ReactNode }) {
         label: opts?.label?.trim() || 'Deep Work',
       });
     },
-    [state.mode],
+    [],
   );
 
   const togglePause = useCallback(() => {
@@ -143,48 +155,66 @@ export function FocusTimerProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const completeAndLog = useCallback(async () => {
-    const mins = Math.max(1, Math.round(elapsedSec / 60));
+    const cur = stateRef.current;
+    const totalElapsed =
+      cur.accumulatedSec +
+      (cur.running && cur.startedAtEpoch
+        ? Math.max(0, Math.floor((Date.now() - cur.startedAtEpoch) / 1000))
+        : 0);
+    const mins = Math.max(1, Math.round(totalElapsed / 60));
     setIsLogging(true);
     try {
       await api.createFocusSession({
-        taskId: state.taskId,
-        projectId: state.projectId,
+        taskId: cur.taskId,
+        projectId: cur.projectId,
         durationMins: mins,
-        mode: state.mode,
-        note: state.label,
+        mode: cur.mode,
+        note: cur.label,
       });
       setState(DEFAULT_STATE);
       await queryClient.invalidateQueries({ queryKey: ['today'] });
     } finally {
       setIsLogging(false);
     }
-  }, [elapsedSec, queryClient, state.label, state.mode, state.projectId, state.taskId]);
+  }, [queryClient]);
 
   const discard = useCallback(() => {
     setState(DEFAULT_STATE);
   }, []);
 
+  // Stable actions object — consumers using useFocusTimerActions() NEVER re-render on timer ticks
+  const actions = useMemo<FocusTimerActions>(
+    () => ({ startFocus, togglePause, setMode, completeAndLog, discard }),
+    [startFocus, togglePause, setMode, completeAndLog, discard],
+  );
+
+  const stateValue = useMemo<FocusTimerStateValue>(
+    () => ({ state, elapsedSec, displaySec, isLogging }),
+    [state, elapsedSec, displaySec, isLogging],
+  );
+
   return (
-    <FocusTimerContext.Provider
-      value={{
-        state,
-        elapsedSec,
-        displaySec,
-        startFocus,
-        togglePause,
-        setMode,
-        completeAndLog,
-        discard,
-        isLogging,
-      }}
-    >
-      {children}
-    </FocusTimerContext.Provider>
+    <FocusTimerActionsContext.Provider value={actions}>
+      <FocusTimerStateContext.Provider value={stateValue}>
+        {children}
+      </FocusTimerStateContext.Provider>
+    </FocusTimerActionsContext.Provider>
   );
 }
 
-export function useFocusTimer() {
-  const ctx = useContext(FocusTimerContext);
-  if (!ctx) throw new Error('useFocusTimer must be used inside FocusTimerProvider');
+/** Stable actions-only hook — does NOT re-render every second while timer is running. */
+export function useFocusTimerActions(): FocusTimerActions {
+  const ctx = useContext(FocusTimerActionsContext);
+  if (!ctx) throw new Error('useFocusTimerActions must be used inside FocusTimerProvider');
   return ctx;
+}
+
+/** Subscribes to live timer state + actions. Use only in compact timer UI leaves. */
+export function useFocusTimer(): FocusTimerContextValue {
+  const actions = useContext(FocusTimerActionsContext);
+  const state = useContext(FocusTimerStateContext);
+  if (!actions || !state) {
+    throw new Error('useFocusTimer must be used inside FocusTimerProvider');
+  }
+  return { ...state, ...actions };
 }

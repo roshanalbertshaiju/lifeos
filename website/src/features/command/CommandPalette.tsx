@@ -10,10 +10,10 @@ import {
   Sparkles,
   Sun,
 } from 'lucide-react';
-import { parseQuickTaskInput } from '@daily-os/shared';
+import { parseQuickTaskInput } from '@daily-os/shared/domain';
 import { api } from '@/lib/api';
 import { useTheme } from '@/app/ThemeProvider';
-import { useFocusTimer } from '@/app/FocusTimerProvider';
+import { useFocusTimerActions } from '@/app/FocusTimerProvider';
 import type { NavTab } from '@/components/AppShell';
 
 interface CommandPaletteProps {
@@ -37,7 +37,7 @@ export function CommandPalette({
   const inputRef = useRef<HTMLInputElement>(null);
   const queryClient = useQueryClient();
   const { theme, toggleTheme } = useTheme();
-  const { startFocus } = useFocusTimer();
+  const { startFocus } = useFocusTimerActions();
 
   useEffect(() => {
     if (open) {
@@ -142,7 +142,7 @@ export function CommandPalette({
   return (
     <div
       className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4"
-      style={{ background: 'rgba(4, 4, 6, 0.82)', backdropFilter: 'blur(12px)' }}
+      style={{ background: 'rgba(4, 4, 6, 0.86)' }}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

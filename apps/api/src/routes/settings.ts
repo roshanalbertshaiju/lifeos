@@ -6,10 +6,28 @@ import type { AuthVariables } from '../middleware/auth.js';
 
 export const settingsRoutes = new Hono<{ Variables: AuthVariables }>();
 
-export async function getOrCreateSettings(userId: string) {
+type UserSettingsRow = typeof userSettings.$inferSelect;
+const SETTINGS_CACHE_TTL_MS = 60_000;
+const settingsCache = new Map<string, { value: UserSettingsRow; expiresAt: number }>();
+
+export function invalidateSettingsCache(userId?: string) {
+  if (userId) settingsCache.delete(userId);
+  else settingsCache.clear();
+}
+
+export async function getOrCreateSettings(userId: string): Promise<UserSettingsRow> {
+  const now = Date.now();
+  const cached = settingsCache.get(userId);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
+  }
+
   const db = getDb();
   const [existing] = await db.select().from(userSettings).where(eq(userSettings.userId, userId));
-  if (existing) return existing;
+  if (existing) {
+    settingsCache.set(userId, { value: existing, expiresAt: now + SETTINGS_CACHE_TTL_MS });
+    return existing;
+  }
 
   const [created] = await db
     .insert(userSettings)
@@ -17,9 +35,11 @@ export async function getOrCreateSettings(userId: string) {
     .onConflictDoNothing()
     .returning();
 
-  if (created) return created;
-  const [refetched] = await db.select().from(userSettings).where(eq(userSettings.userId, userId));
-  return refetched!;
+  const result =
+    created ??
+    (await db.select().from(userSettings).where(eq(userSettings.userId, userId)))[0]!;
+  settingsCache.set(userId, { value: result, expiresAt: now + SETTINGS_CACHE_TTL_MS });
+  return result;
 }
 
 settingsRoutes.get('/settings', async (c) => {
@@ -44,5 +64,8 @@ settingsRoutes.patch('/settings', async (c) => {
     .where(eq(userSettings.userId, userId))
     .returning();
 
+  if (updated) {
+    settingsCache.set(userId, { value: updated, expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS });
+  }
   return c.json({ settings: updated });
 });

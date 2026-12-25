@@ -12,9 +12,10 @@ import '@/styles/index.css';
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      staleTime: 15_000,
+      staleTime: 60_000,
       gcTime: 1000 * 60 * 60 * 24 * 7, // Keep offline cache for 7 days
       retry: 1,
+      refetchOnWindowFocus: false,
       networkMode: 'offlineFirst',
     },
     mutations: {
@@ -34,7 +35,7 @@ const idbPersister = createAsyncStoragePersister({
     },
   },
   key: 'daily-os-query-cache-v1',
-  throttleTime: 1000,
+  throttleTime: 3000,
 });
 
 createRoot(document.getElementById('root')!).render(

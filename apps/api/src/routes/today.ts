@@ -17,35 +17,37 @@ import {
 import { getDb } from '../db/client.js';
 import type { AuthVariables } from '../middleware/auth.js';
 import { getOrCreateSettings } from './settings.js';
-import { resolveDailyScreenTime } from '../services/screenTimeResolver.js';
 
 export const todayRoutes = new Hono<{ Variables: AuthVariables }>();
 
 todayRoutes.get('/today', async (c) => {
   const userId = c.get('userId');
   const db = getDb();
-  const settings = await getOrCreateSettings(userId);
 
   const rawDate = c.req.query('date');
-  const date =
-    rawDate && isoDateSchema.safeParse(rawDate).success
-      ? rawDate
-      : getLogicalDate(new Date(), settings.dayResetHour);
+  const hasValidDate = Boolean(rawDate && isoDateSchema.safeParse(rawDate).success);
+
+  // If caller already supplied a valid date, fetch settings in parallel with everything else
+  const settingsPromise = getOrCreateSettings(userId);
+  const date = hasValidDate
+    ? rawDate!
+    : getLogicalDate(new Date(), (await settingsPromise).dayResetHour);
 
   const tomorrowDate = addDays(date, 1);
   const horizonDate = addDays(date, 14);
   const weekday = getIsoWeekday(date);
 
   const [
+    settings,
     dailyLogRows,
     activeHabits,
     dayHabitLogs,
     allUserTasks,
     activeProjects,
-    recentLogs,
+    latestBwRows,
     dayFocusRows,
-    screenTimeRows,
   ] = await Promise.all([
+    settingsPromise,
     db
       .select()
       .from(dailyLogs)
@@ -65,21 +67,27 @@ todayRoutes.get('/today', async (c) => {
       .where(and(eq(tasks.userId, userId), ne(tasks.status, 'dropped')))
       .orderBy(asc(tasks.position), asc(tasks.createdAt)),
     db
-      .select()
+      .select({
+        id: projects.id,
+        title: projects.title,
+        deadline: projects.deadline,
+      })
       .from(projects)
       .where(and(eq(projects.userId, userId), ne(projects.status, 'done'))),
     db
-      .select({
-        date: dailyLogs.date,
-        sleepStart: dailyLogs.sleepStart,
-        bodyweightKg: dailyLogs.bodyweightKg,
-      })
+      .select({ bodyweightKg: dailyLogs.bodyweightKg })
       .from(dailyLogs)
-      .where(and(eq(dailyLogs.userId, userId), lte(dailyLogs.date, date)))
+      .where(
+        and(
+          eq(dailyLogs.userId, userId),
+          lte(dailyLogs.date, date),
+          isNotNull(dailyLogs.bodyweightKg),
+        ),
+      )
       .orderBy(desc(dailyLogs.date))
-      .limit(10),
+      .limit(1),
     db
-      .select()
+      .select({ durationMins: focusSessions.durationMins })
       .from(focusSessions)
       .where(
         and(
@@ -88,7 +96,6 @@ todayRoutes.get('/today', async (c) => {
           lte(focusSessions.startedAt, new Date(`${tomorrowDate}T04:00:00.000Z`)),
         ),
       ),
-    resolveDailyScreenTime(db, userId, date, date),
   ]);
 
   const dailyLog = dailyLogRows[0] ?? {
@@ -198,10 +205,9 @@ todayRoutes.get('/today', async (c) => {
   }
   deadlines.sort((a, b) => a.daysLeft - b.daysLeft);
 
-  const latestBodyweight =
-    recentLogs.find((r) => r.bodyweightKg !== null)?.bodyweightKg ?? null;
+  const latestBodyweight = latestBwRows[0]?.bodyweightKg ?? null;
   const todayFocusMins = dayFocusRows.reduce((acc, s) => acc + s.durationMins, 0);
-  const screenTime = screenTimeRows[0] ?? {
+  const screenTime = {
     date,
     totalMins: dailyLog.phoneMinsManual,
     source: 'manual' as const,
@@ -242,8 +248,9 @@ todayRoutes.put('/daily-logs/:date', async (c) => {
 
   const data = parsed.data;
   const db = getDb();
+  const now = new Date();
 
-  const patch: Record<string, unknown> = { updatedAt: new Date() };
+  const patch: Record<string, unknown> = { updatedAt: now };
   if (data.sleepStart !== undefined) patch.sleepStart = data.sleepStart ? new Date(data.sleepStart) : null;
   if (data.sleepEnd !== undefined) patch.sleepEnd = data.sleepEnd ? new Date(data.sleepEnd) : null;
   if (data.sleepQuality !== undefined) patch.sleepQuality = data.sleepQuality;
@@ -258,38 +265,30 @@ todayRoutes.put('/daily-logs/:date', async (c) => {
   if (data.reflectionNext !== undefined) patch.reflectionNext = data.reflectionNext;
   if (data.shutdownDone !== undefined) patch.shutdownDone = data.shutdownDone;
 
-  const [existing] = await db
-    .select()
-    .from(dailyLogs)
-    .where(and(eq(dailyLogs.userId, userId), eq(dailyLogs.date, dateParam)));
-
-  let saved;
-  if (existing) {
-    [saved] = await db
-      .update(dailyLogs)
-      .set(patch)
-      .where(and(eq(dailyLogs.userId, userId), eq(dailyLogs.date, dateParam)))
-      .returning();
-  } else {
-    [saved] = await db
-      .insert(dailyLogs)
-      .values({
-        userId,
-        date: dateParam,
-        sleepStart: data.sleepStart ? new Date(data.sleepStart) : null,
-        sleepEnd: data.sleepEnd ? new Date(data.sleepEnd) : null,
-        sleepQuality: data.sleepQuality ?? null,
-        phoneMinsManual: data.phoneMinsManual ?? null,
-        energyScore: data.energyScore ?? null,
-        bodyweightKg: data.bodyweightKg != null ? data.bodyweightKg.toFixed(2) : null,
-        scratchpadMd: data.scratchpadMd ?? '',
-        reflectionWin: data.reflectionWin ?? '',
-        reflectionBlocker: data.reflectionBlocker ?? '',
-        reflectionNext: data.reflectionNext ?? '',
-        shutdownDone: data.shutdownDone ?? false,
-      })
-      .returning();
-  }
+  // Single atomic upsert (saves 1 DB round-trip on every vital/scratchpad edit)
+  const [saved] = await db
+    .insert(dailyLogs)
+    .values({
+      userId,
+      date: dateParam,
+      sleepStart: data.sleepStart ? new Date(data.sleepStart) : null,
+      sleepEnd: data.sleepEnd ? new Date(data.sleepEnd) : null,
+      sleepQuality: data.sleepQuality ?? null,
+      phoneMinsManual: data.phoneMinsManual ?? null,
+      energyScore: data.energyScore ?? null,
+      bodyweightKg: data.bodyweightKg != null ? data.bodyweightKg.toFixed(2) : null,
+      scratchpadMd: data.scratchpadMd ?? '',
+      reflectionWin: data.reflectionWin ?? '',
+      reflectionBlocker: data.reflectionBlocker ?? '',
+      reflectionNext: data.reflectionNext ?? '',
+      shutdownDone: data.shutdownDone ?? false,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: [dailyLogs.userId, dailyLogs.date],
+      set: patch,
+    })
+    .returning();
 
   return c.json({
     dailyLog: {
@@ -298,6 +297,3 @@ todayRoutes.put('/daily-logs/:date', async (c) => {
     },
   });
 });
-
-// Keep isNotNull referenced cleanly for future deadline helpers
-void isNotNull;

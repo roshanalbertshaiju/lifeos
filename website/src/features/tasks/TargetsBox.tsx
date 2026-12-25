@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Plus, Trash2 } from 'lucide-react';
-import { getIsoWeekKey, getMonthKey } from '@daily-os/shared';
-import { api } from '@/lib/api';
+import { getIsoWeekKey, getMonthKey } from '@daily-os/shared/domain';
+import { api, type TargetDto } from '@/lib/api';
 import { ObsidianTile } from '@/components/ObsidianTile';
 
 interface TargetsBoxProps {
@@ -17,28 +17,69 @@ export function TargetsBox({ currentDate }: TargetsBoxProps) {
   const weekKey = getIsoWeekKey(currentDate);
   const monthKey = getMonthKey(currentDate);
 
+  const targetsKey = ['targets', weekKey, monthKey] as const;
+
   const targetsQuery = useQuery({
-    queryKey: ['targets', weekKey, monthKey],
+    queryKey: targetsKey,
     queryFn: () => api.getTargets(weekKey, monthKey),
   });
 
-  const invalidate = () =>
-    queryClient.invalidateQueries({ queryKey: ['targets', weekKey, monthKey] });
+  type TargetsCache = {
+    weekKey: string;
+    monthKey: string;
+    weekly: TargetDto[];
+    monthly: TargetDto[];
+  };
 
   const createMutation = useMutation({
     mutationFn: api.createTarget,
-    onSuccess: invalidate,
+    onSuccess: (res) => {
+      queryClient.setQueryData<TargetsCache>(targetsKey, (cur) => {
+        if (!cur) return cur;
+        return res.target.periodType === 'weekly'
+          ? { ...cur, weekly: [...cur.weekly, res.target] }
+          : { ...cur, monthly: [...cur.monthly, res.target] };
+      });
+    },
   });
 
   const updateMutation = useMutation({
     mutationFn: ({ id, completed }: { id: string; completed: boolean }) =>
       api.updateTarget(id, { completed }),
-    onSuccess: invalidate,
+    onMutate: async ({ id, completed }) => {
+      await queryClient.cancelQueries({ queryKey: targetsKey });
+      const prev = queryClient.getQueryData<TargetsCache>(targetsKey);
+      if (prev) {
+        queryClient.setQueryData<TargetsCache>(targetsKey, {
+          ...prev,
+          weekly: prev.weekly.map((t) => (t.id === id ? { ...t, completed } : t)),
+          monthly: prev.monthly.map((t) => (t.id === id ? { ...t, completed } : t)),
+        });
+      }
+      return { prev };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(targetsKey, ctx.prev);
+    },
   });
 
   const deleteMutation = useMutation({
     mutationFn: api.deleteTarget,
-    onSuccess: invalidate,
+    onMutate: async (id) => {
+      await queryClient.cancelQueries({ queryKey: targetsKey });
+      const prev = queryClient.getQueryData<TargetsCache>(targetsKey);
+      if (prev) {
+        queryClient.setQueryData<TargetsCache>(targetsKey, {
+          ...prev,
+          weekly: prev.weekly.filter((t) => t.id !== id),
+          monthly: prev.monthly.filter((t) => t.id !== id),
+        });
+      }
+      return { prev };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(targetsKey, ctx.prev);
+    },
   });
 
   const items =

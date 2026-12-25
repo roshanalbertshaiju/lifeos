@@ -22,7 +22,6 @@ import {
 import { getDb } from '../db/client.js';
 import type { AuthVariables } from '../middleware/auth.js';
 import { getOrCreateSettings } from './settings.js';
-import { resolveDailyScreenTime } from '../services/screenTimeResolver.js';
 
 export const insightsRoutes = new Hono<{ Variables: AuthVariables }>();
 
@@ -60,7 +59,6 @@ insightsRoutes.get('/insights', async (c) => {
 
   const [
     logRows,
-    screenTimeRows,
     focusRows,
     habitRows,
     habitLogRows,
@@ -71,13 +69,25 @@ insightsRoutes.get('/insights', async (c) => {
     pinnedVault,
   ] = await Promise.all([
     db
-      .select()
+      .select({
+        date: dailyLogs.date,
+        sleepStart: dailyLogs.sleepStart,
+        sleepEnd: dailyLogs.sleepEnd,
+        sleepQuality: dailyLogs.sleepQuality,
+        phoneMinsManual: dailyLogs.phoneMinsManual,
+        bodyweightKg: dailyLogs.bodyweightKg,
+        reflectionWin: dailyLogs.reflectionWin,
+        reflectionBlocker: dailyLogs.reflectionBlocker,
+        reflectionNext: dailyLogs.reflectionNext,
+      })
       .from(dailyLogs)
       .where(and(eq(dailyLogs.userId, userId), gte(dailyLogs.date, fromDate), lte(dailyLogs.date, today)))
       .orderBy(asc(dailyLogs.date)),
-    resolveDailyScreenTime(db, userId, fromDate, today),
     db
-      .select()
+      .select({
+        startedAt: focusSessions.startedAt,
+        durationMins: focusSessions.durationMins,
+      })
       .from(focusSessions)
       .where(
         and(
@@ -86,31 +96,67 @@ insightsRoutes.get('/insights', async (c) => {
         ),
       ),
     db
-      .select()
+      .select({
+        id: habits.id,
+        name: habits.name,
+        groupName: habits.groupName,
+        scheduleDays: habits.scheduleDays,
+      })
       .from(habits)
       .where(and(eq(habits.userId, userId), eq(habits.active, true)))
       .orderBy(asc(habits.position)),
     db
-      .select()
+      .select({
+        habitId: habitLogs.habitId,
+        date: habitLogs.date,
+        completed: habitLogs.completed,
+      })
       .from(habitLogs)
       .where(and(eq(habitLogs.userId, userId), gte(habitLogs.date, fromDate), lte(habitLogs.date, today))),
     db
-      .select()
+      .select({
+        id: exercises.id,
+        name: exercises.name,
+        muscleGroup: exercises.muscleGroup,
+        type: exercises.type,
+      })
       .from(exercises)
       .where(and(eq(exercises.userId, userId), eq(exercises.archived, false)))
       .orderBy(asc(exercises.name)),
     db
-      .select()
+      .select({
+        id: workouts.id,
+        date: workouts.date,
+        bodyweightKg: workouts.bodyweightKg,
+      })
       .from(workouts)
       .where(and(eq(workouts.userId, userId), eq(workouts.status, 'completed')))
       .orderBy(asc(workouts.date), asc(workouts.startedAt)),
     db
-      .select()
+      .select({
+        workoutId: workoutSets.workoutId,
+        exerciseId: workoutSets.exerciseId,
+        weightKg: workoutSets.weightKg,
+        reps: workoutSets.reps,
+        tag: workoutSets.tag,
+        isPr: workoutSets.isPr,
+      })
       .from(workoutSets)
       .where(and(eq(workoutSets.userId, userId), eq(workoutSets.completed, true))),
-    db.select().from(tasks).where(eq(tasks.userId, userId)),
     db
-      .select()
+      .select({
+        status: tasks.status,
+        completedAt: tasks.completedAt,
+        rolloverCount: tasks.rolloverCount,
+      })
+      .from(tasks)
+      .where(eq(tasks.userId, userId)),
+    db
+      .select({
+        id: vaultNotes.id,
+        title: vaultNotes.title,
+        tags: vaultNotes.tags,
+      })
       .from(vaultNotes)
       .where(and(eq(vaultNotes.userId, userId), eq(vaultNotes.pinned, true)))
       .orderBy(desc(vaultNotes.updatedAt))
@@ -118,7 +164,9 @@ insightsRoutes.get('/insights', async (c) => {
   ]);
 
   const logByDate = new Map(logRows.map((l) => [l.date, l]));
-  const screenByDate = new Map(screenTimeRows.map((s) => [s.date, s]));
+  const screenByDate = new Map(
+    logRows.map((l) => [l.date, { date: l.date, totalMins: l.phoneMinsManual, source: 'manual' as const }]),
+  );
 
   // Aggregate focus minutes by logical date
   const focusMinsByDate = new Map<string, number>();

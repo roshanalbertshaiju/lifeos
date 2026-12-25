@@ -17,8 +17,28 @@ export function SettingsView() {
 
   const updateMutation = useMutation({
     mutationFn: api.updateSettings,
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['settings'] });
+    onMutate: async (patch) => {
+      await queryClient.cancelQueries({ queryKey: ['settings'] });
+      const prev = queryClient.getQueryData<{
+        settings: Record<string, unknown>;
+        authMode: string;
+        userEmail: string | null;
+      }>(['settings']);
+      if (prev) {
+        queryClient.setQueryData(['settings'], {
+          ...prev,
+          settings: { ...prev.settings, ...patch },
+        });
+      }
+      return { prev };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(['settings'], ctx.prev);
+    },
+    onSuccess: (res) => {
+      queryClient.setQueryData(['settings'], (cur: Record<string, unknown> | undefined) =>
+        cur ? { ...cur, settings: res.settings } : cur,
+      );
       void queryClient.invalidateQueries({ queryKey: ['today'] });
     },
   });
