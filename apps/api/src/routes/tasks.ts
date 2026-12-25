@@ -1,8 +1,17 @@
 import { Hono } from 'hono';
-import { and, asc, eq } from 'drizzle-orm';
-import { createTaskSchema, tasks, updateTaskSchema } from '@daily-os/shared';
+import { and, asc, eq, ne } from 'drizzle-orm';
+import {
+  computeNextRecurrenceDate,
+  createTaskSchema,
+  getLogicalDate,
+  projects,
+  reorderTasksSchema,
+  tasks,
+  updateTaskSchema,
+} from '@daily-os/shared';
 import { getDb } from '../db/client.js';
 import type { AuthVariables } from '../middleware/auth.js';
+import { getOrCreateSettings } from './settings.js';
 
 export const taskRoutes = new Hono<{ Variables: AuthVariables }>();
 
@@ -11,10 +20,14 @@ taskRoutes.get('/tasks', async (c) => {
   const status = c.req.query('status');
   const listName = c.req.query('list');
   const scheduledDate = c.req.query('scheduledDate');
+  const projectId = c.req.query('projectId');
+  const includeDropped = c.req.query('includeDropped') === 'true';
 
   const conditions = [eq(tasks.userId, userId)];
   if (status === 'todo' || status === 'done' || status === 'dropped') {
     conditions.push(eq(tasks.status, status));
+  } else if (!includeDropped) {
+    conditions.push(ne(tasks.status, 'dropped'));
   }
   if (listName) {
     conditions.push(eq(tasks.listName, listName));
@@ -22,15 +35,30 @@ taskRoutes.get('/tasks', async (c) => {
   if (scheduledDate) {
     conditions.push(eq(tasks.scheduledDate, scheduledDate));
   }
+  if (projectId) {
+    conditions.push(eq(tasks.projectId, projectId));
+  }
 
   const db = getDb();
-  const rows = await db
-    .select()
-    .from(tasks)
-    .where(and(...conditions))
-    .orderBy(asc(tasks.position), asc(tasks.createdAt));
+  const [rows, projectRows] = await Promise.all([
+    db
+      .select()
+      .from(tasks)
+      .where(and(...conditions))
+      .orderBy(asc(tasks.position), asc(tasks.createdAt)),
+    db.select({ id: projects.id, title: projects.title }).from(projects).where(eq(projects.userId, userId)),
+  ]);
 
-  return c.json({ tasks: rows });
+  const projectMap = new Map(projectRows.map((p) => [p.id, p.title]));
+  const lists = Array.from(new Set(['Inbox', 'Work', 'Studies', 'Personal', ...rows.map((r) => r.listName)]));
+
+  return c.json({
+    tasks: rows.map((t) => ({
+      ...t,
+      projectTitle: t.projectId ? (projectMap.get(t.projectId) ?? null) : null,
+    })),
+    lists,
+  });
 });
 
 taskRoutes.post('/tasks', async (c) => {
@@ -85,6 +113,26 @@ taskRoutes.post('/tasks', async (c) => {
   return c.json({ task: created }, 201);
 });
 
+taskRoutes.post('/tasks/reorder', async (c) => {
+  const userId = c.get('userId');
+  const body = await c.req.json();
+  const parsed = reorderTasksSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid reorder payload', issues: parsed.error.issues }, 400);
+  }
+
+  const db = getDb();
+  const now = new Date();
+  for (const item of parsed.data.items) {
+    await db
+      .update(tasks)
+      .set({ position: item.position, updatedAt: now })
+      .where(and(eq(tasks.id, item.id), eq(tasks.userId, userId)));
+  }
+
+  return c.json({ ok: true, updated: parsed.data.items.length });
+});
+
 taskRoutes.patch('/tasks/:id', async (c) => {
   const userId = c.get('userId');
   const id = c.req.param('id');
@@ -122,7 +170,8 @@ taskRoutes.patch('/tasks/:id', async (c) => {
   }
 
   const patch: Record<string, unknown> = { ...d, updatedAt: new Date() };
-  if (d.status === 'done' && current.status !== 'done') {
+  const completingNow = d.status === 'done' && current.status !== 'done';
+  if (completingNow) {
     patch.completedAt = new Date();
   } else if (d.status && d.status !== 'done') {
     patch.completedAt = null;
@@ -134,7 +183,36 @@ taskRoutes.patch('/tasks/:id', async (c) => {
     .where(and(eq(tasks.id, id), eq(tasks.userId, userId)))
     .returning();
 
-  return c.json({ task: updated });
+  // Spawn next occurrence when completing a recurring task
+  let spawnedTask = null;
+  const activeRule = updated!.recurrenceRule;
+  if (completingNow && activeRule) {
+    const settings = await getOrCreateSettings(userId);
+    const today = getLogicalDate(new Date(), settings.dayResetHour);
+    const baseDate = updated!.scheduledDate || today;
+    const nextDate = computeNextRecurrenceDate(activeRule, baseDate, today);
+    if (nextDate) {
+      const [createdNext] = await db
+        .insert(tasks)
+        .values({
+          userId,
+          title: updated!.title,
+          listName: updated!.listName,
+          projectId: updated!.projectId,
+          parentId: updated!.parentId,
+          scheduledDate: nextDate,
+          dueDate: null,
+          isTop3: false,
+          recurrenceRule: activeRule,
+          notesMd: updated!.notesMd,
+          position: updated!.position + 50,
+        })
+        .returning();
+      spawnedTask = createdNext;
+    }
+  }
+
+  return c.json({ task: updated, spawnedTask });
 });
 
 taskRoutes.delete('/tasks/:id', async (c) => {

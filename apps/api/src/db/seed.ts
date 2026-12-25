@@ -5,11 +5,14 @@ import {
   dailyLogs,
   exercises,
   focusSessions,
+  getIsoWeekKey,
   getLogicalDate,
+  getMonthKey,
   habitLogs,
   habits,
   libraryItems,
   projects,
+  targets,
   tasks,
   userSettings,
   vaultNotes,
@@ -273,6 +276,86 @@ export async function seedUser(userId: string, includeDemo = false) {
     }
   }
 
+  // 6. Starter Weekly & Monthly Targets + Library + Vault (idempotent)
+  const existingTargets = await db.select().from(targets).where(eq(targets.userId, userId));
+  if (existingTargets.length === 0) {
+    const weekKey = getIsoWeekKey(today);
+    const monthKey = getMonthKey(today);
+    await db.insert(targets).values([
+      { userId, title: 'Ship Milestones 1 & 2 cleanly', periodType: 'weekly', periodKey: weekKey, completed: false, position: 1000 },
+      { userId, title: 'Hit 4 gym sessions this week', periodType: 'weekly', periodKey: weekKey, completed: false, position: 2000 },
+      { userId, title: 'Finish Designing Data-Intensive Apps', periodType: 'monthly', periodKey: monthKey, completed: false, position: 1000 },
+      { userId, title: 'Average 7h 30m+ sleep duration', periodType: 'monthly', periodKey: monthKey, completed: false, position: 2000 },
+    ]);
+  }
+
+  const existingLib = await db.select().from(libraryItems).where(eq(libraryItems.userId, userId));
+  if (existingLib.length === 0) {
+    await db.insert(libraryItems).values([
+      {
+        userId,
+        title: 'Designing Data-Intensive Applications',
+        author: 'Martin Kleppmann',
+        type: 'book',
+        status: 'reading',
+        progressCurrent: 245,
+        progressTotal: 560,
+        progressUnit: 'pages',
+        rating: 5,
+        notesMd: '- Replication lag & read-after-write consistency\n- LSM-trees vs B-trees write amplification',
+        startedAt: addDays(today, -14),
+      },
+      {
+        userId,
+        title: 'Lord of the Mysteries',
+        author: 'Cuttlefish That Loves Diving',
+        type: 'webnovel',
+        status: 'reading',
+        progressCurrent: 412,
+        progressTotal: 1432,
+        progressUnit: 'chapters',
+        url: 'https://www.webnovel.com',
+        rating: 5,
+        notesMd: 'Volume 3 pacing is incredible.',
+        startedAt: addDays(today, -30),
+      },
+      {
+        userId,
+        title: 'Local-First Software: You Own Your Data',
+        author: 'Ink & Switch',
+        type: 'article',
+        status: 'completed',
+        progressCurrent: 100,
+        progressTotal: 100,
+        progressUnit: 'percent',
+        url: 'https://www.inkandswitch.com/local-first/',
+        rating: 5,
+        finishedAt: addDays(today, -5),
+      },
+    ]);
+  }
+
+  const existingVault = await db.select().from(vaultNotes).where(eq(vaultNotes.userId, userId));
+  if (existingVault.length === 0) {
+    await db.insert(vaultNotes).values([
+      {
+        userId,
+        title: 'Phase 2 OS Telemetry Collector Idea',
+        contentMd:
+          'Capture active window title + duration locally every 30s and batch-sync to `device_telemetry` nightly so Insights overrides manual phone mins automatically.',
+        tags: ['daily-os', 'architecture', 'phase-2'],
+        pinned: true,
+      },
+      {
+        userId,
+        title: 'DLC Black Metal Design Tokens Reference',
+        contentMd: '92% pure #030304 black void, 6% neutral machined chrome, 2% cold blue specular Fresnel rim (`#8CC2FF`).',
+        tags: ['design', 'ui'],
+        pinned: false,
+      },
+    ]);
+  }
+
   if (includeDemo) {
     // 14-day history for Insights testing
     for (let offset = 1; offset <= 13; offset++) {
@@ -305,46 +388,6 @@ export async function seedUser(userId: string, includeDemo = false) {
         mode: 'pomodoro',
         note: 'Deep work block',
       });
-    }
-
-    const existingLib = await db.select().from(libraryItems).where(eq(libraryItems.userId, userId));
-    if (existingLib.length === 0) {
-      await db.insert(libraryItems).values([
-        {
-          userId,
-          title: 'Designing Data-Intensive Applications',
-          author: 'Martin Kleppmann',
-          type: 'book',
-          status: 'reading',
-          progressCurrent: 245,
-          progressTotal: 560,
-          progressUnit: 'pages',
-          rating: 5,
-        },
-        {
-          userId,
-          title: 'Lord of the Mysteries',
-          author: 'Cuttlefish That Loves Diving',
-          type: 'webnovel',
-          status: 'reading',
-          progressCurrent: 412,
-          progressTotal: 1432,
-          progressUnit: 'chapters',
-        },
-      ]);
-    }
-
-    const existingVault = await db.select().from(vaultNotes).where(eq(vaultNotes.userId, userId));
-    if (existingVault.length === 0) {
-      await db.insert(vaultNotes).values([
-        {
-          userId,
-          title: 'Phase 2 OS Telemetry Collector Idea',
-          contentMd: 'Capture active window title + duration locally every 30s and batch-sync to `device_telemetry` nightly.',
-          tags: ['daily-os', 'architecture', 'phase-2'],
-          pinned: true,
-        },
-      ]);
     }
   }
 }

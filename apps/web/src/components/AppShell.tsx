@@ -159,7 +159,7 @@ export function AppShell({
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 min-w-0 relative z-10 pb-20 md:pb-6">{children}</main>
+      <main className="flex-1 min-w-0 relative z-10 pb-32 md:pb-6">{children}</main>
 
       {/* Mobile Floating Quick Capture Button (Cmd+K parity) */}
       <button

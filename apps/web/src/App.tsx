@@ -4,7 +4,10 @@ import { getLogicalDate } from '@daily-os/shared';
 import { api } from '@/lib/api';
 import { AppShell, type NavTab } from '@/components/AppShell';
 import { ObsidianTile } from '@/components/ObsidianTile';
+import { GlobalFocusPill } from '@/components/GlobalFocusPill';
 import { TodayView } from '@/features/today/TodayView';
+import { TasksProjectsView } from '@/features/tasks/TasksProjectsView';
+import { LibraryVaultView } from '@/features/library/LibraryVaultView';
 import { ShutdownModal } from '@/features/shutdown/ShutdownModal';
 import { CommandPalette } from '@/features/command/CommandPalette';
 import { SettingsView } from '@/features/settings/SettingsView';
@@ -77,36 +80,34 @@ export function App() {
             onOpenShutdown={() => setShutdownOpen(true)}
           />
         )}
-        {activeTab === 'tasks' && (
-          <UpcomingMilestoneView
-            title="Tasks & Projects"
-            milestone="Milestone 2 · Next Up"
-            description="Google Tasks-style split view with Inbox, Lists, Projects, drag-and-drop ordering, subtasks, recurrence rules, and Weekly/Monthly Targets."
-          />
-        )}
+        {activeTab === 'tasks' && <TasksProjectsView currentDate={currentDate} />}
         {activeTab === 'workout' && (
           <UpcomingMilestoneView
             title="Workout Tracker"
-            milestone="Milestone 3"
+            milestone="Milestone 3 · Next Up"
             description="Offline-safe mobile-first gym logger with templates, working-set ghost history, weighted_bw auto-bodyweight, auto-starting rest timer, and automatic PR detection."
           />
         )}
         {activeTab === 'library' && (
-          <UpcomingMilestoneView
-            title="Library & Idea Vault"
-            milestone="Milestone 2 · Next Up"
-            description="Books, webnovels, articles & media shelf with +1 progress steppers, alongside a tagged Idea & Link Vault with unified search across past Daily Scratchpads."
+          <LibraryVaultView
+            currentDate={currentDate}
+            onJumpToDate={(date) => {
+              setCurrentDate(date);
+              setActiveTab('today');
+            }}
           />
         )}
         {activeTab === 'insights' && (
           <UpcomingMilestoneView
             title="Insights & Automated Weekly Review"
-            milestone="Milestone 3"
+            milestone="Milestone 3 · Next Up"
             description="7D/30D/90D Recharts visualizations for Sleep Consistency, Phone vs. Deep Work, Habit Heatmap, Strength 1RM & Bodyweight 7D trends, plus Automated Weekly Review."
           />
         )}
         {activeTab === 'settings' && <SettingsView />}
       </AppShell>
+
+      <GlobalFocusPill visible={activeTab !== 'today'} />
 
       <CommandPalette
         open={commandOpen}

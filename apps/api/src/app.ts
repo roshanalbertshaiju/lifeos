@@ -7,7 +7,10 @@ import { settingsRoutes } from './routes/settings.js';
 import { todayRoutes } from './routes/today.js';
 import { habitRoutes } from './routes/habits.js';
 import { taskRoutes } from './routes/tasks.js';
+import { projectRoutes } from './routes/projects.js';
+import { targetRoutes } from './routes/targets.js';
 import { shutdownRoutes } from './routes/shutdown.js';
+import { libraryRoutes } from './routes/library.js';
 import { vaultRoutes } from './routes/vault.js';
 import { focusRoutes } from './routes/focus.js';
 
@@ -36,7 +39,10 @@ app.route('/', settingsRoutes);
 app.route('/', todayRoutes);
 app.route('/', habitRoutes);
 app.route('/', taskRoutes);
+app.route('/', projectRoutes);
+app.route('/', targetRoutes);
 app.route('/', shutdownRoutes);
+app.route('/', libraryRoutes);
 app.route('/', vaultRoutes);
 app.route('/', focusRoutes);
 

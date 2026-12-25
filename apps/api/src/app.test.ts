@@ -164,4 +164,122 @@ describe('Daily OS Milestone 1 API', () => {
     const deepWorkHabit = todayData.habits.find((h: { autoSource: string }) => h.autoSource === 'focus_mins');
     expect(deepWorkHabit.log.value).toBeGreaterThanOrEqual(50);
   });
+
+  it('supports projects CRUD, weekly/monthly targets, task reorder, and recurring task spawning', async () => {
+    // Create project
+    const projRes = await app.request('/api/projects', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Milestone 2 Launch',
+        category: 'Work',
+        deadline: '2026-12-31',
+      }),
+    });
+    expect(projRes.status).toBe(201);
+    const { project } = await readJson(projRes);
+
+    // Create recurring task linked to project
+    const tRes = await app.request('/api/tasks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Weekly review checklist',
+        listName: 'Work',
+        projectId: project.id,
+        scheduledDate: '2026-12-25',
+        recurrenceRule: 'weekly',
+      }),
+    });
+    expect(tRes.status).toBe(201);
+    const { task } = await readJson(tRes);
+
+    // Complete recurring task -> should spawn next occurrence for 2027-01-01
+    const doneRes = await app.request(`/api/tasks/${task.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'done' }),
+    });
+    expect(doneRes.status).toBe(200);
+    const { spawnedTask } = await readJson(doneRes);
+    expect(spawnedTask).toBeTruthy();
+    expect(spawnedTask.scheduledDate).toBe('2027-01-01');
+    expect(spawnedTask.status).toBe('todo');
+
+    // Reorder tasks
+    const reorderRes = await app.request('/api/tasks/reorder', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: [{ id: spawnedTask.id, position: 250 }] }),
+    });
+    expect(reorderRes.status).toBe(200);
+
+    // Targets CRUD
+    const targetRes = await app.request('/api/targets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Ship Milestone 2',
+        periodType: 'weekly',
+        periodKey: '2026-W52',
+      }),
+    });
+    expect(targetRes.status).toBe(201);
+    const { target } = await readJson(targetRes);
+
+    const listTargets = await app.request('/api/targets?weekKey=2026-W52&monthKey=2026-12');
+    const targetsData = await readJson(listTargets);
+    expect(targetsData.weekly.some((x: { id: string }) => x.id === target.id)).toBe(true);
+  });
+
+  it('tracks Library progress, auto-fulfills reading habit, and searches Vault + Scratchpads', async () => {
+    const createLib = await app.request('/api/library', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'The Pragmatic Programmer',
+        author: 'Hunt & Thomas',
+        type: 'book',
+        status: 'reading',
+        progressCurrent: 10,
+        progressTotal: 350,
+        progressUnit: 'pages',
+      }),
+    });
+    expect(createLib.status).toBe(201);
+    const { item } = await readJson(createLib);
+
+    const progRes = await app.request(`/api/library/${item.id}/progress`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ delta: 15, date: '2026-12-25' }),
+    });
+    expect(progRes.status).toBe(200);
+    const { item: updatedItem } = await readJson(progRes);
+    expect(updatedItem.progressCurrent).toBe(25);
+
+    // Verify reading auto-linked habit was auto-completed on 2026-12-25
+    const todayRes = await app.request('/api/today?date=2026-12-25');
+    const todayData = await readJson(todayRes);
+    const readHabit = todayData.habits.find((h: { autoSource: string }) => h.autoSource === 'reading');
+    expect(readHabit.log?.completed).toBe(true);
+
+    // Create Vault note & search across both Vault notes and Daily Scratchpads
+    const vRes = await app.request('/api/vault', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Unique Milestone Two Signal',
+        contentMd: 'Searchable knowledge artifact',
+        tags: ['knowledge', 'm2'],
+        pinned: true,
+      }),
+    });
+    expect(vRes.status).toBe(201);
+
+    const searchVault = await app.request('/api/vault?q=Milestone');
+    const searchData = await readJson(searchVault);
+    expect(searchData.notes.some((n: { title: string }) => n.title.includes('Unique Milestone Two'))).toBe(true);
+    expect(searchData.scratchpads.some((s: { scratchpadMd: string }) => s.scratchpadMd.includes('Milestone'))).toBe(true);
+  });
 });

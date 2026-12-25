@@ -1,15 +1,29 @@
 import type {
   CreateFocusSessionInput,
   CreateHabitInput,
+  CreateLibraryItemInput,
+  CreateProjectInput,
+  CreateTargetInput,
   CreateTaskInput,
   CreateVaultNoteInput,
   HabitAutoSource,
   HabitType,
+  LibraryItemStatus,
+  LibraryItemType,
+  ProgressUnit,
+  ProjectStatus,
+  ReorderTasksInput,
   ShutdownCommitInput,
+  TargetPeriodType,
   TaskStatus,
   ThemePreference,
+  UpdateLibraryItemInput,
+  UpdateLibraryProgressInput,
+  UpdateProjectInput,
   UpdateSettingsInput,
+  UpdateTargetInput,
   UpdateTaskInput,
+  UpdateVaultNoteInput,
   UpsertDailyLogInput,
   UpsertHabitLogInput,
   WeightUnit,
@@ -80,6 +94,63 @@ export interface TaskDto {
   notesMd: string;
   position: number;
   completedAt: string | null;
+}
+
+export interface ProjectDto {
+  id: string;
+  title: string;
+  category: string;
+  status: ProjectStatus;
+  deadline: string | null;
+  notesMd: string;
+  createdAt: string;
+  totalTasks: number;
+  doneTasks: number;
+  tasks: TaskDto[];
+}
+
+export interface TargetDto {
+  id: string;
+  title: string;
+  periodType: TargetPeriodType;
+  periodKey: string;
+  completed: boolean;
+  position: number;
+}
+
+export interface LibraryItemDto {
+  id: string;
+  title: string;
+  author: string;
+  type: LibraryItemType;
+  status: LibraryItemStatus;
+  progressCurrent: number;
+  progressTotal: number | null;
+  progressUnit: ProgressUnit;
+  url: string | null;
+  rating: number | null;
+  notesMd: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  updatedAt: string;
+}
+
+export interface VaultNoteDto {
+  id: string;
+  title: string;
+  contentMd: string;
+  tags: string[];
+  url: string | null;
+  pinned: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ScratchpadMatchDto {
+  date: string;
+  scratchpadMd: string;
+  reflectionWin: string;
+  updatedAt: string;
 }
 
 export interface DeadlinePillDto {
@@ -164,6 +235,8 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  getTasks: () => apiFetch<{ tasks: TaskDto[]; lists: string[] }>('/tasks'),
+
   createTask: (payload: CreateTaskInput) =>
     apiFetch<{ task: TaskDto }>('/tasks', {
       method: 'POST',
@@ -171,13 +244,68 @@ export const api = {
     }),
 
   updateTask: (taskId: string, payload: UpdateTaskInput) =>
-    apiFetch<{ task: TaskDto }>(`/tasks/${taskId}`, {
+    apiFetch<{ task: TaskDto; spawnedTask?: TaskDto | null }>(`/tasks/${taskId}`, {
       method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  reorderTasks: (payload: ReorderTasksInput) =>
+    apiFetch<{ ok: boolean }>('/tasks/reorder', {
+      method: 'POST',
       body: JSON.stringify(payload),
     }),
 
   deleteTask: (taskId: string) =>
     apiFetch<{ ok: boolean }>(`/tasks/${taskId}`, {
+      method: 'DELETE',
+    }),
+
+  getProjects: () => apiFetch<{ projects: ProjectDto[] }>('/projects'),
+
+  createProject: (payload: CreateProjectInput) =>
+    apiFetch<{ project: ProjectDto }>('/projects', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateProject: (projectId: string, payload: UpdateProjectInput) =>
+    apiFetch<{ project: ProjectDto }>(`/projects/${projectId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteProject: (projectId: string) =>
+    apiFetch<{ ok: boolean }>(`/projects/${projectId}`, {
+      method: 'DELETE',
+    }),
+
+  getTargets: (weekKey?: string, monthKey?: string) => {
+    const params = new URLSearchParams();
+    if (weekKey) params.set('weekKey', weekKey);
+    if (monthKey) params.set('monthKey', monthKey);
+    const qs = params.toString();
+    return apiFetch<{
+      weekKey: string;
+      monthKey: string;
+      weekly: TargetDto[];
+      monthly: TargetDto[];
+    }>(`/targets${qs ? `?${qs}` : ''}`);
+  },
+
+  createTarget: (payload: CreateTargetInput) =>
+    apiFetch<{ target: TargetDto }>('/targets', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateTarget: (targetId: string, payload: UpdateTargetInput) =>
+    apiFetch<{ target: TargetDto }>(`/targets/${targetId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteTarget: (targetId: string) =>
+    apiFetch<{ ok: boolean }>(`/targets/${targetId}`, {
       method: 'DELETE',
     }),
 
@@ -187,10 +315,64 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  createVaultNote: (payload: CreateVaultNoteInput) =>
-    apiFetch<{ note: { id: string; title: string } }>('/vault', {
+  getLibrary: (filters?: { status?: string; type?: string }) => {
+    const params = new URLSearchParams();
+    if (filters?.status && filters.status !== 'all') params.set('status', filters.status);
+    if (filters?.type && filters.type !== 'all') params.set('type', filters.type);
+    const qs = params.toString();
+    return apiFetch<{ items: LibraryItemDto[] }>(`/library${qs ? `?${qs}` : ''}`);
+  },
+
+  createLibraryItem: (payload: CreateLibraryItemInput) =>
+    apiFetch<{ item: LibraryItemDto }>('/library', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  updateLibraryItem: (id: string, payload: UpdateLibraryItemInput) =>
+    apiFetch<{ item: LibraryItemDto }>(`/library/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  updateLibraryProgress: (id: string, payload: UpdateLibraryProgressInput) =>
+    apiFetch<{ item: LibraryItemDto }>(`/library/${id}/progress`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteLibraryItem: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/library/${id}`, {
+      method: 'DELETE',
+    }),
+
+  getVault: (filters?: { q?: string; tag?: string }) => {
+    const params = new URLSearchParams();
+    if (filters?.q) params.set('q', filters.q);
+    if (filters?.tag) params.set('tag', filters.tag);
+    const qs = params.toString();
+    return apiFetch<{
+      notes: VaultNoteDto[];
+      scratchpads: ScratchpadMatchDto[];
+      allTags: string[];
+    }>(`/vault${qs ? `?${qs}` : ''}`);
+  },
+
+  createVaultNote: (payload: CreateVaultNoteInput) =>
+    apiFetch<{ note: VaultNoteDto }>('/vault', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateVaultNote: (id: string, payload: UpdateVaultNoteInput) =>
+    apiFetch<{ note: VaultNoteDto }>(`/vault/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteVaultNote: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/vault/${id}`, {
+      method: 'DELETE',
     }),
 
   createFocusSession: (payload: CreateFocusSessionInput) =>

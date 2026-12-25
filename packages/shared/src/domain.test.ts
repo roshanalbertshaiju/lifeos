@@ -3,27 +3,41 @@ import {
   addDays,
   calculateEpley1RM,
   calculateSleepMinutes,
+  computeNextRecurrenceDate,
   diffDays,
   formatMinutesAsHm,
   getIsoWeekday,
+  getIsoWeekKey,
   getLogicalDate,
+  getMonthKey,
   parseQuickTaskInput,
 } from './domain/index.js';
 
 describe('domain utilities', () => {
   it('respects logical day reset hour past midnight', () => {
-    const lateNight = new Date(2026, 11, 26, 1, 30, 0); // Dec 26 01:30 local
+    const lateNight = new Date(2026, 11, 26, 1, 30, 0);
     expect(getLogicalDate(lateNight, 4)).toBe('2026-12-25');
 
-    const morning = new Date(2026, 11, 26, 6, 15, 0); // Dec 26 06:15 local
+    const morning = new Date(2026, 11, 26, 6, 15, 0);
     expect(getLogicalDate(morning, 4)).toBe('2026-12-26');
   });
 
-  it('handles calendar day arithmetic and diffs cleanly', () => {
+  it('handles calendar day arithmetic, diffs, and ISO week/month keys', () => {
     expect(addDays('2026-12-31', 1)).toBe('2027-01-01');
     expect(addDays('2026-03-01', -1)).toBe('2026-02-28');
     expect(diffDays('2026-12-25', '2026-12-29')).toBe(4);
-    expect(getIsoWeekday('2026-12-25')).toBe(5); // Friday
+    expect(getIsoWeekday('2026-12-25')).toBe(5);
+    expect(getIsoWeekKey('2026-12-25')).toBe('2026-W52');
+    expect(getMonthKey('2026-12-25')).toBe('2026-12');
+  });
+
+  it('computes recurrence dates across daily, weekdays, custom weekdays, and after-completion intervals', () => {
+    expect(computeNextRecurrenceDate('daily', '2026-12-25')).toBe('2026-12-26');
+    // Friday -> Monday for weekdays
+    expect(computeNextRecurrenceDate('weekdays', '2026-12-25')).toBe('2026-12-28');
+    expect(computeNextRecurrenceDate('weekly:1,3,5', '2026-12-25')).toBe('2026-12-28');
+    expect(computeNextRecurrenceDate('every:7d', '2026-12-20', '2026-12-25')).toBe('2027-01-01');
+    expect(computeNextRecurrenceDate('monthly', '2026-12-15')).toBe('2027-01-15');
   });
 
   it('computes sleep duration across midnight timestamps', () => {

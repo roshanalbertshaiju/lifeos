@@ -48,6 +48,17 @@ export const upsertHabitLogSchema = z.object({
   completed: z.boolean().optional(),
 });
 
+export const createProjectSchema = z.object({
+  id: z.string().uuid().optional(),
+  title: z.string().trim().min(1).max(160),
+  category: z.string().trim().min(1).max(60).default('Personal'),
+  status: z.enum(['active', 'waiting', 'done']).default('active'),
+  deadline: isoDateSchema.nullable().optional(),
+  notesMd: z.string().optional().default(''),
+});
+
+export const updateProjectSchema = createProjectSchema.partial();
+
 export const createTaskSchema = z.object({
   id: z.string().uuid().optional(),
   title: z.string().trim().min(1).max(240),
@@ -77,6 +88,32 @@ export const updateTaskSchema = z.object({
   position: z.number().optional(),
 });
 
+export const reorderTasksSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        id: z.string().uuid(),
+        position: z.number(),
+      }),
+    )
+    .min(1),
+});
+
+export const createTargetSchema = z.object({
+  id: z.string().uuid().optional(),
+  title: z.string().trim().min(1).max(200),
+  periodType: z.enum(['weekly', 'monthly']),
+  periodKey: z.string().trim().min(4).max(20),
+  completed: z.boolean().optional().default(false),
+  position: z.number().optional(),
+});
+
+export const updateTargetSchema = z.object({
+  title: z.string().trim().min(1).max(200).optional(),
+  completed: z.boolean().optional(),
+  position: z.number().optional(),
+});
+
 export const shutdownCommitSchema = z.object({
   date: isoDateSchema,
   tomorrowDate: isoDateSchema,
@@ -101,14 +138,40 @@ export const shutdownCommitSchema = z.object({
   tomorrowNewTop3Titles: z.array(z.string().trim().min(1).max(240)).max(3).default([]),
 });
 
+export const createLibraryItemSchema = z.object({
+  id: z.string().uuid().optional(),
+  title: z.string().trim().min(1).max(220),
+  author: z.string().trim().max(160).optional().default(''),
+  type: z.enum(['book', 'webnovel', 'article', 'media']).default('book'),
+  status: z.enum(['reading', 'completed', 'queued', 'dropped']).default('queued'),
+  progressCurrent: z.number().int().min(0).optional().default(0),
+  progressTotal: z.number().int().positive().nullable().optional(),
+  progressUnit: z.enum(['pages', 'chapters', 'episodes', 'mins', 'percent']).optional().default('pages'),
+  url: z.string().trim().url().nullable().optional().or(z.literal('')),
+  rating: z.number().int().min(1).max(5).nullable().optional(),
+  notesMd: z.string().optional().default(''),
+  startedAt: isoDateSchema.nullable().optional(),
+  finishedAt: isoDateSchema.nullable().optional(),
+});
+
+export const updateLibraryItemSchema = createLibraryItemSchema.partial();
+
+export const updateLibraryProgressSchema = z.object({
+  delta: z.number().int().optional(),
+  progressCurrent: z.number().int().min(0).optional(),
+  date: isoDateSchema.optional(),
+});
+
 export const createVaultNoteSchema = z.object({
   id: z.string().uuid().optional(),
   title: z.string().trim().min(1).max(200),
   contentMd: z.string().default(''),
   tags: z.array(z.string().trim().min(1).max(40)).default([]),
-  url: z.string().url().nullable().optional(),
+  url: z.string().trim().url().nullable().optional().or(z.literal('')),
   pinned: z.boolean().optional().default(false),
 });
+
+export const updateVaultNoteSchema = createVaultNoteSchema.partial();
 
 export const createFocusSessionSchema = z.object({
   id: z.string().uuid().optional(),
@@ -125,8 +188,17 @@ export type UpsertDailyLogInput = z.input<typeof upsertDailyLogSchema>;
 export type CreateHabitInput = z.input<typeof createHabitSchema>;
 export type UpdateHabitInput = z.input<typeof updateHabitSchema>;
 export type UpsertHabitLogInput = z.input<typeof upsertHabitLogSchema>;
+export type CreateProjectInput = z.input<typeof createProjectSchema>;
+export type UpdateProjectInput = z.input<typeof updateProjectSchema>;
 export type CreateTaskInput = z.input<typeof createTaskSchema>;
 export type UpdateTaskInput = z.input<typeof updateTaskSchema>;
+export type ReorderTasksInput = z.input<typeof reorderTasksSchema>;
+export type CreateTargetInput = z.input<typeof createTargetSchema>;
+export type UpdateTargetInput = z.input<typeof updateTargetSchema>;
 export type ShutdownCommitInput = z.input<typeof shutdownCommitSchema>;
+export type CreateLibraryItemInput = z.input<typeof createLibraryItemSchema>;
+export type UpdateLibraryItemInput = z.input<typeof updateLibraryItemSchema>;
+export type UpdateLibraryProgressInput = z.input<typeof updateLibraryProgressSchema>;
 export type CreateVaultNoteInput = z.input<typeof createVaultNoteSchema>;
+export type UpdateVaultNoteInput = z.input<typeof updateVaultNoteSchema>;
 export type CreateFocusSessionInput = z.input<typeof createFocusSessionSchema>;
