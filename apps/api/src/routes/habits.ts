@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import {
   createHabitSchema,
   habitLogs,
@@ -41,10 +41,16 @@ habitRoutes.post('/habits', async (c) => {
   }
 
   const db = getDb();
-  const existing = await db.select({ position: habits.position }).from(habits).where(eq(habits.userId, userId));
-  const maxPos = existing.reduce((m, r) => Math.max(m, r.position), 0);
-
   const d = parsed.data;
+  let position = d.position;
+  if (position === undefined) {
+    const [row] = await db
+      .select({ maxPos: sql<number>`COALESCE(MAX(${habits.position}), 0)` })
+      .from(habits)
+      .where(eq(habits.userId, userId));
+    position = Number(row?.maxPos ?? 0) + 1000;
+  }
+
   const [created] = await db
     .insert(habits)
     .values({
@@ -58,7 +64,7 @@ habitRoutes.post('/habits', async (c) => {
       scheduleDays: d.scheduleDays,
       targetPerWeek: d.targetPerWeek ?? null,
       autoSource: d.autoSource,
-      position: d.position ?? maxPos + 1000,
+      position,
     })
     .returning();
 
@@ -125,7 +131,7 @@ habitRoutes.put('/habits/:id/log', async (c) => {
 
   const db = getDb();
   const [habit] = await db
-    .select()
+    .select({ id: habits.id, targetValue: habits.targetValue })
     .from(habits)
     .where(and(eq(habits.id, habitId), eq(habits.userId, userId)));
   if (!habit) return c.json({ error: 'Habit not found' }, 404);
@@ -138,36 +144,28 @@ habitRoutes.put('/habits/:id/log', async (c) => {
   const nextCompleted =
     completed !== undefined ? completed : nextValue >= targetNum;
 
-  const [existing] = await db
-    .select()
-    .from(habitLogs)
-    .where(and(eq(habitLogs.habitId, habitId), eq(habitLogs.date, date)));
-
-  let saved;
-  if (existing) {
-    [saved] = await db
-      .update(habitLogs)
-      .set({
+  const now = new Date();
+  const [saved] = await db
+    .insert(habitLogs)
+    .values({
+      userId,
+      habitId,
+      date,
+      value: nextValue.toFixed(2),
+      targetSnapshot: targetNum.toFixed(2),
+      completed: nextCompleted,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: [habitLogs.habitId, habitLogs.date],
+      set: {
         value: nextValue.toFixed(2),
         targetSnapshot: targetNum.toFixed(2),
         completed: nextCompleted,
-        updatedAt: new Date(),
-      })
-      .where(eq(habitLogs.id, existing.id))
-      .returning();
-  } else {
-    [saved] = await db
-      .insert(habitLogs)
-      .values({
-        userId,
-        habitId,
-        date,
-        value: nextValue.toFixed(2),
-        targetSnapshot: targetNum.toFixed(2),
-        completed: nextCompleted,
-      })
-      .returning();
-  }
+        updatedAt: now,
+      },
+    })
+    .returning();
 
   return c.json({
     log: {

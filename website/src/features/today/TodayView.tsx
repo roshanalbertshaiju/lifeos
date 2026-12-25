@@ -1,7 +1,7 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, ChevronLeft, ChevronRight, Moon, Sun } from 'lucide-react';
-import { addDays, getLogicalDate } from '@daily-os/shared';
-import { api } from '@/lib/api';
+import { addDays, getLogicalDate } from '@daily-os/shared/domain';
+import { api, type TodayPayloadDto } from '@/lib/api';
 import { useTheme } from '@/app/ThemeProvider';
 import { VitalsStrip } from './VitalsStrip';
 import { ExecutionBento } from './ExecutionBento';
@@ -29,22 +29,119 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
   const queryClient = useQueryClient();
   const { theme, toggleTheme } = useTheme();
 
+  const todayKey = ['today', date] as const;
+
   const todayQuery = useQuery({
-    queryKey: ['today', date],
+    queryKey: todayKey,
     queryFn: () => api.getToday(date),
+    placeholderData: keepPreviousData,
   });
 
-  const invalidateToday = () => queryClient.invalidateQueries({ queryKey: ['today', date] });
+  const prefetchDate = (targetDate: string) => {
+    void queryClient.prefetchQuery({
+      queryKey: ['today', targetDate],
+      queryFn: () => api.getToday(targetDate),
+    });
+  };
+
+  const invalidateToday = () => queryClient.invalidateQueries({ queryKey: todayKey });
 
   const dailyLogMutation = useMutation({
     mutationFn: (patch: Record<string, unknown>) => api.upsertDailyLog(date, patch),
-    onSuccess: invalidateToday,
+    onMutate: async (patch) => {
+      await queryClient.cancelQueries({ queryKey: todayKey });
+      const prev = queryClient.getQueryData<TodayPayloadDto>(todayKey);
+      if (prev) {
+        const nextDailyLog = { ...prev.dailyLog, ...patch };
+        queryClient.setQueryData<TodayPayloadDto>(todayKey, {
+          ...prev,
+          dailyLog: nextDailyLog,
+          screenTime:
+            'phoneMinsManual' in patch
+              ? { ...prev.screenTime, totalMins: (patch.phoneMinsManual as number | null) ?? null }
+              : prev.screenTime,
+          latestBodyweightKg:
+            typeof patch.bodyweightKg === 'number' ? patch.bodyweightKg : prev.latestBodyweightKg,
+        });
+      }
+      return { prev };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(todayKey, ctx.prev);
+    },
+    onSuccess: (res) => {
+      queryClient.setQueryData<TodayPayloadDto>(todayKey, (cur) =>
+        cur
+          ? {
+              ...cur,
+              dailyLog: res.dailyLog,
+              screenTime: { ...cur.screenTime, totalMins: res.dailyLog.phoneMinsManual },
+              latestBodyweightKg: res.dailyLog.bodyweightKg ?? cur.latestBodyweightKg,
+            }
+          : cur,
+      );
+    },
   });
 
   const habitLogMutation = useMutation({
-    mutationFn: ({ habitId, payload }: { habitId: string; payload: { date: string; value?: number; completed?: boolean } }) =>
-      api.logHabit(habitId, payload),
-    onSuccess: invalidateToday,
+    mutationFn: ({
+      habitId,
+      payload,
+    }: {
+      habitId: string;
+      payload: { date: string; value?: number; completed?: boolean };
+    }) => api.logHabit(habitId, payload),
+    onMutate: async ({ habitId, payload }) => {
+      await queryClient.cancelQueries({ queryKey: todayKey });
+      const prev = queryClient.getQueryData<TodayPayloadDto>(todayKey);
+      if (prev) {
+        queryClient.setQueryData<TodayPayloadDto>(todayKey, {
+          ...prev,
+          habits: prev.habits.map((h) => {
+            if (h.id !== habitId) return h;
+            const nextVal =
+              payload.value !== undefined ? payload.value : payload.completed ? h.targetValue : 0;
+            const nextCompleted =
+              payload.completed !== undefined ? payload.completed : nextVal >= h.targetValue;
+            return {
+              ...h,
+              log: {
+                id: h.log?.id ?? `optimistic-${habitId}`,
+                value: nextVal,
+                completed: nextCompleted,
+                targetSnapshot: h.targetValue,
+              },
+            };
+          }),
+        });
+      }
+      return { prev };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(todayKey, ctx.prev);
+    },
+    onSuccess: (res, { habitId }) => {
+      queryClient.setQueryData<TodayPayloadDto>(todayKey, (cur) =>
+        cur
+          ? {
+              ...cur,
+              habits: cur.habits.map((h) =>
+                h.id === habitId
+                  ? {
+                      ...h,
+                      log: {
+                        id: res.log.id,
+                        value: res.log.value,
+                        completed: res.log.completed,
+                        targetSnapshot: h.targetValue,
+                      },
+                    }
+                  : h,
+              ),
+            }
+          : cur,
+      );
+    },
   });
 
   const createHabitMutation = useMutation({
@@ -54,13 +151,66 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
 
   const createTaskMutation = useMutation({
     mutationFn: api.createTask,
-    onSuccess: invalidateToday,
+    onSuccess: (res) => {
+      queryClient.setQueryData<TodayPayloadDto>(todayKey, (cur) => {
+        if (!cur) return cur;
+        const created = res.task;
+        if (created.scheduledDate !== date) return cur;
+        if (created.isTop3 && cur.top3.length < 3) {
+          return { ...cur, top3: [...cur.top3, created] };
+        }
+        return { ...cur, todayTasks: [...cur.todayTasks, created] };
+      });
+      void queryClient.invalidateQueries({ queryKey: ['tasks'] });
+    },
   });
 
   const updateTaskMutation = useMutation({
     mutationFn: ({ taskId, patch }: { taskId: string; patch: Record<string, unknown> }) =>
       api.updateTask(taskId, patch),
-    onSuccess: invalidateToday,
+    onMutate: async ({ taskId, patch }) => {
+      await queryClient.cancelQueries({ queryKey: todayKey });
+      const prev = queryClient.getQueryData<TodayPayloadDto>(todayKey);
+      if (prev) {
+        const applyPatch = (t: TodayPayloadDto['top3'][number]) =>
+          t.id === taskId ? { ...t, ...patch } : t;
+
+        let nextTop3 = prev.top3.map(applyPatch);
+        let nextToday = prev.todayTasks.map(applyPatch);
+
+        if ('isTop3' in patch) {
+          if (patch.isTop3 === true) {
+            const target = prev.todayTasks.find((t) => t.id === taskId);
+            if (target && prev.top3.length < 3) {
+              nextToday = nextToday.filter((t) => t.id !== taskId);
+              nextTop3 = [...nextTop3, { ...target, ...patch, isTop3: true }];
+            }
+          } else if (patch.isTop3 === false) {
+            const target = prev.top3.find((t) => t.id === taskId);
+            if (target) {
+              nextTop3 = nextTop3.filter((t) => t.id !== taskId);
+              nextToday = [{ ...target, ...patch, isTop3: false }, ...nextToday];
+            }
+          }
+        }
+
+        queryClient.setQueryData<TodayPayloadDto>(todayKey, {
+          ...prev,
+          top3: nextTop3,
+          todayTasks: nextToday,
+        });
+      }
+      return { prev };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(todayKey, ctx.prev);
+    },
+    onSuccess: (res) => {
+      if (res.spawnedTask) {
+        void invalidateToday();
+      }
+      void queryClient.invalidateQueries({ queryKey: ['tasks'] });
+    },
   });
 
   const logicalToday = getLogicalDate(new Date(), todayQuery.data?.settings.dayResetHour ?? 4);
@@ -110,8 +260,6 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
         style={{
           borderBottom: '1px solid var(--os-border)',
           background: 'var(--os-header)',
-          backdropFilter: 'blur(18px)',
-          WebkitBackdropFilter: 'blur(18px)',
           boxShadow: '0 8px 24px -16px rgba(0, 0, 0, 0.85)',
         }}
         className="sticky top-0 z-20 px-4 sm:px-6 lg:px-7 py-3.5 relative"
@@ -135,6 +283,7 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
               <button
                 type="button"
                 onClick={() => onChangeDate(addDays(date, -1))}
+                onMouseEnter={() => prefetchDate(addDays(date, -1))}
                 aria-label="Previous day"
                 className="os-snap p-1.5 well well-interactive cursor-pointer"
                 style={{ color: 'var(--os-ink-muted)' }}
@@ -147,6 +296,7 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
               <button
                 type="button"
                 onClick={() => onChangeDate(addDays(date, 1))}
+                onMouseEnter={() => prefetchDate(addDays(date, 1))}
                 aria-label="Next day"
                 className="os-snap p-1.5 well well-interactive cursor-pointer"
                 style={{ color: 'var(--os-ink-muted)' }}

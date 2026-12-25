@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { addDays, calculateSleepMinutes, formatMinutesAsHm } from '@daily-os/shared';
+import { addDays, calculateSleepMinutes, formatMinutesAsHm } from '@daily-os/shared/domain';
 import type { DailyLogDto } from '@/lib/api';
 import { ObsidianTile } from '@/components/ObsidianTile';
 

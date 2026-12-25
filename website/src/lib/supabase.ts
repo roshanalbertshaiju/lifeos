@@ -1,12 +1,53 @@
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { createClient, type Session, type SupabaseClient } from '@supabase/supabase-js';
 
 let client: SupabaseClient | null = null;
 let runtimeUrl: string | undefined;
 let runtimePublishableKey: string | undefined;
+let cachedAccessToken: string | null = null;
+let tokenHydrated = false;
+
+const RUNTIME_CONFIG_KEY = 'daily-os-runtime-config-v1';
+
+export interface CachedRuntimeConfig {
+  ok: boolean;
+  driver: 'pglite' | 'postgres';
+  authMode: string;
+  supabaseUrl?: string | null;
+  supabasePublishableKey?: string | null;
+}
+
+export function loadCachedRuntimeConfig(): CachedRuntimeConfig | undefined {
+  try {
+    const raw = localStorage.getItem(RUNTIME_CONFIG_KEY);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as CachedRuntimeConfig;
+    if (parsed && typeof parsed.ok === 'boolean' && typeof parsed.authMode === 'string') {
+      configureSupabaseRuntime(parsed.supabaseUrl, parsed.supabasePublishableKey);
+      return parsed;
+    }
+  } catch {
+    // ignore corrupted cache
+  }
+  return undefined;
+}
+
+export function saveCachedRuntimeConfig(config: CachedRuntimeConfig) {
+  configureSupabaseRuntime(config.supabaseUrl, config.supabasePublishableKey);
+  try {
+    localStorage.setItem(RUNTIME_CONFIG_KEY, JSON.stringify(config));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 export function configureSupabaseRuntime(url?: string | null, publishableKey?: string | null) {
   if (url && !runtimeUrl) runtimeUrl = url;
   if (publishableKey && !runtimePublishableKey) runtimePublishableKey = publishableKey;
+}
+
+export function syncCachedSession(session: Session | null) {
+  cachedAccessToken = session?.access_token ?? null;
+  tokenHydrated = true;
 }
 
 export function getSupabaseBrowserClient(): SupabaseClient | null {
@@ -29,8 +70,11 @@ export function getSupabaseBrowserClient(): SupabaseClient | null {
 export async function getAccessToken(): Promise<string | null> {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) return null;
+  if (tokenHydrated) return cachedAccessToken;
   const { data } = await supabase.auth.getSession();
-  return data.session?.access_token ?? null;
+  cachedAccessToken = data.session?.access_token ?? null;
+  tokenHydrated = true;
+  return cachedAccessToken;
 }
 
 export async function signInWithEmail(email: string, password: string) {
@@ -38,6 +82,7 @@ export async function signInWithEmail(email: string, password: string) {
   if (!supabase) throw new Error('Supabase auth is not configured.');
   const { data, error } = await supabase.auth.signInWithPassword({ email, password });
   if (error) throw error;
+  syncCachedSession(data.session ?? null);
   return data;
 }
 
@@ -52,11 +97,13 @@ export async function signUpWithEmail(email: string, password: string) {
     },
   });
   if (error) throw error;
+  syncCachedSession(data.session ?? null);
   return data;
 }
 
 export async function signOutSupabase() {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) return;
+  syncCachedSession(null);
   await supabase.auth.signOut();
 }

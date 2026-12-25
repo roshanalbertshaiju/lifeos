@@ -109,7 +109,7 @@ export function ShutdownModal({ open, onClose, todayData }: ShutdownModalProps) 
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ background: 'rgba(4, 4, 6, 0.84)', backdropFilter: 'blur(12px)' }}
+      style={{ background: 'rgba(4, 4, 6, 0.88)' }}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

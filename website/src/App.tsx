@@ -1,26 +1,53 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Session } from '@supabase/supabase-js';
-import { getLogicalDate } from '@daily-os/shared';
-import { api } from '@/lib/api';
+import { getIsoWeekKey, getLogicalDate, getMonthKey } from '@daily-os/shared/domain';
+import { api, type TodayPayloadDto } from '@/lib/api';
 import {
-  configureSupabaseRuntime,
   getAccessToken,
   getSupabaseBrowserClient,
+  loadCachedRuntimeConfig,
+  saveCachedRuntimeConfig,
   signOutSupabase,
+  syncCachedSession,
 } from '@/lib/supabase';
 import { useOfflineSync } from '@/lib/offlineQueue';
 import { AppShell, type NavTab } from '@/components/AppShell';
 import { GlobalFocusPill } from '@/components/GlobalFocusPill';
-import { AuthScreen } from '@/features/auth/AuthScreen';
 import { TodayView } from '@/features/today/TodayView';
-import { TasksProjectsView } from '@/features/tasks/TasksProjectsView';
-import { WorkoutView } from '@/features/workouts/WorkoutView';
-import { LibraryVaultView } from '@/features/library/LibraryVaultView';
-import { InsightsView } from '@/features/insights/InsightsView';
-import { ShutdownModal } from '@/features/shutdown/ShutdownModal';
-import { CommandPalette } from '@/features/command/CommandPalette';
-import { SettingsView } from '@/features/settings/SettingsView';
+
+// Lazy-load non-default views & modals so initial load downloads only TodayView
+const loadAuthScreen = () => import('@/features/auth/AuthScreen').then((m) => ({ default: m.AuthScreen }));
+const loadTasksView = () => import('@/features/tasks/TasksProjectsView').then((m) => ({ default: m.TasksProjectsView }));
+const loadWorkoutView = () => import('@/features/workouts/WorkoutView').then((m) => ({ default: m.WorkoutView }));
+const loadLibraryView = () => import('@/features/library/LibraryVaultView').then((m) => ({ default: m.LibraryVaultView }));
+const loadInsightsView = () => import('@/features/insights/InsightsView').then((m) => ({ default: m.InsightsView }));
+const loadSettingsView = () => import('@/features/settings/SettingsView').then((m) => ({ default: m.SettingsView }));
+const loadCommandPalette = () => import('@/features/command/CommandPalette').then((m) => ({ default: m.CommandPalette }));
+const loadShutdownModal = () => import('@/features/shutdown/ShutdownModal').then((m) => ({ default: m.ShutdownModal }));
+
+const AuthScreen = lazy(loadAuthScreen);
+const TasksProjectsView = lazy(loadTasksView);
+const WorkoutView = lazy(loadWorkoutView);
+const LibraryVaultView = lazy(loadLibraryView);
+const InsightsView = lazy(loadInsightsView);
+const SettingsView = lazy(loadSettingsView);
+const CommandPalette = lazy(loadCommandPalette);
+const ShutdownModal = lazy(loadShutdownModal);
+
+function ViewFallback() {
+  return (
+    <div className="p-4 sm:p-6 lg:p-7 max-w-7xl mx-auto space-y-4">
+      <div className="h-14 rounded-2xl well animate-pulse" />
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-8 h-72 rounded-2xl well animate-pulse" />
+        <div className="lg:col-span-4 h-72 rounded-2xl well animate-pulse" />
+      </div>
+    </div>
+  );
+}
+
+const initialHealthConfig = loadCachedRuntimeConfig();
 
 export function App() {
   const queryClient = useQueryClient();
@@ -31,20 +58,24 @@ export function App() {
 
   const healthQuery = useQuery({
     queryKey: ['health'],
-    queryFn: api.getHealth,
-    staleTime: 60_000,
+    queryFn: async () => {
+      const data = await api.getHealth();
+      saveCachedRuntimeConfig(data);
+      return data;
+    },
+    initialData: initialHealthConfig,
+    initialDataUpdatedAt: 0,
+    staleTime: 5 * 60_000,
   });
 
   if (healthQuery.data) {
-    configureSupabaseRuntime(
-      healthQuery.data.supabaseUrl,
-      healthQuery.data.supabasePublishableKey,
-    );
+    saveCachedRuntimeConfig(healthQuery.data);
   }
 
   const supabase = getSupabaseBrowserClient();
   const [session, setSession] = useState<Session | null>(null);
-  const [authReady, setAuthReady] = useState(false);
+  const [authReady, setAuthReady] = useState(() => !supabase && Boolean(initialHealthConfig));
+  const lastUserIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!supabase) {
@@ -54,15 +85,26 @@ export function App() {
     let active = true;
     void supabase.auth.getSession().then(({ data }) => {
       if (!active) return;
-      setSession(data.session ?? null);
+      const nextSession = data.session ?? null;
+      syncCachedSession(nextSession);
+      lastUserIdRef.current = nextSession?.user.id ?? null;
+      setSession(nextSession);
       setAuthReady(true);
     });
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      syncCachedSession(nextSession);
       setSession(nextSession);
       setAuthReady(true);
-      void queryClient.invalidateQueries();
+      const nextUserId = nextSession?.user.id ?? null;
+      // Only invalidate cached queries when the authenticated user actually changes
+      if (event === 'SIGNED_OUT' || (event === 'SIGNED_IN' && nextUserId !== lastUserIdRef.current)) {
+        lastUserIdRef.current = nextUserId;
+        void queryClient.invalidateQueries();
+      } else {
+        lastUserIdRef.current = nextUserId;
+      }
     });
     return () => {
       active = false;
@@ -77,12 +119,57 @@ export function App() {
   const { isOnline, pendingCount, isSyncing } = useOfflineSync(getAccessToken, handleSynced);
 
   const requiresAuth = healthQuery.data?.authMode === 'supabase';
+  const canQuery = authReady && !healthQuery.isLoading && (!requiresAuth || Boolean(session));
 
-  const todayQuery = useQuery({
-    queryKey: ['today', currentDate],
-    queryFn: () => api.getToday(currentDate),
-    enabled: authReady && !healthQuery.isLoading && (!requiresAuth || Boolean(session)),
-  });
+  // Preload both the JS chunk and TanStack Query cache when hovering/focusing a tab
+  const handlePrefetchTab = useCallback(
+    (tab: NavTab) => {
+      if (!canQuery) return;
+      if (tab === 'today') {
+        void queryClient.prefetchQuery({
+          queryKey: ['today', currentDate],
+          queryFn: () => api.getToday(currentDate),
+        });
+      } else if (tab === 'tasks') {
+        void loadTasksView();
+        void queryClient.prefetchQuery({ queryKey: ['tasks'], queryFn: api.getTasks });
+        void queryClient.prefetchQuery({ queryKey: ['projects'], queryFn: api.getProjects });
+        const wk = getIsoWeekKey(currentDate);
+        const mk = getMonthKey(currentDate);
+        void queryClient.prefetchQuery({
+          queryKey: ['targets', wk, mk],
+          queryFn: () => api.getTargets(wk, mk),
+        });
+      } else if (tab === 'workout') {
+        void loadWorkoutView();
+        void queryClient.prefetchQuery({
+          queryKey: ['workouts-overview'],
+          queryFn: api.getWorkoutsOverview,
+        });
+        void queryClient.prefetchQuery({ queryKey: ['settings'], queryFn: api.getSettings });
+      } else if (tab === 'library') {
+        void loadLibraryView();
+        void queryClient.prefetchQuery({
+          queryKey: ['library'],
+          queryFn: () => api.getLibrary(),
+        });
+        void queryClient.prefetchQuery({
+          queryKey: ['vault'],
+          queryFn: () => api.getVault(),
+        });
+      } else if (tab === 'insights') {
+        void loadInsightsView();
+        void queryClient.prefetchQuery({
+          queryKey: ['insights', '30d', ''],
+          queryFn: () => api.getInsights('30d'),
+        });
+      } else if (tab === 'settings') {
+        void loadSettingsView();
+        void queryClient.prefetchQuery({ queryKey: ['settings'], queryFn: api.getSettings });
+      }
+    },
+    [canQuery, currentDate, queryClient],
+  );
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -95,7 +182,7 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  if (healthQuery.isLoading || !authReady) {
+  if ((!healthQuery.data && healthQuery.isLoading) || !authReady) {
     return (
       <div className="black-metal-canvas min-h-screen flex items-center justify-center">
         <div className="os-mono text-xs" style={{ color: 'var(--os-ink-dim)' }}>
@@ -106,14 +193,31 @@ export function App() {
   }
 
   if (requiresAuth && !session) {
-    return <AuthScreen />;
+    return (
+      <Suspense
+        fallback={
+          <div className="black-metal-canvas min-h-screen flex items-center justify-center">
+            <div className="os-mono text-xs" style={{ color: 'var(--os-ink-dim)' }}>
+              Loading sign-in...
+            </div>
+          </div>
+        }
+      >
+        <AuthScreen />
+      </Suspense>
+    );
   }
+
+  const cachedTodayData = shutdownOpen
+    ? queryClient.getQueryData<TodayPayloadDto>(['today', currentDate])
+    : undefined;
 
   return (
     <>
       <AppShell
         activeTab={activeTab}
         onSelectTab={setActiveTab}
+        onPrefetchTab={handlePrefetchTab}
         onOpenCommand={() => setCommandOpen(true)}
         authMode={healthQuery.data?.authMode}
         driver={healthQuery.data?.driver}
@@ -130,36 +234,48 @@ export function App() {
             onOpenShutdown={() => setShutdownOpen(true)}
           />
         )}
-        {activeTab === 'tasks' && <TasksProjectsView currentDate={currentDate} />}
-        {activeTab === 'workout' && <WorkoutView currentDate={currentDate} />}
-        {activeTab === 'library' && (
-          <LibraryVaultView
-            currentDate={currentDate}
-            onJumpToDate={(date) => {
-              setCurrentDate(date);
-              setActiveTab('today');
-            }}
-          />
+        {activeTab !== 'today' && (
+          <Suspense fallback={<ViewFallback />}>
+            {activeTab === 'tasks' && <TasksProjectsView currentDate={currentDate} />}
+            {activeTab === 'workout' && <WorkoutView currentDate={currentDate} />}
+            {activeTab === 'library' && (
+              <LibraryVaultView
+                currentDate={currentDate}
+                onJumpToDate={(date) => {
+                  setCurrentDate(date);
+                  setActiveTab('today');
+                }}
+              />
+            )}
+            {activeTab === 'insights' && <InsightsView />}
+            {activeTab === 'settings' && <SettingsView />}
+          </Suspense>
         )}
-        {activeTab === 'insights' && <InsightsView />}
-        {activeTab === 'settings' && <SettingsView />}
       </AppShell>
 
       <GlobalFocusPill visible={activeTab !== 'today'} />
 
-      <CommandPalette
-        open={commandOpen}
-        onClose={() => setCommandOpen(false)}
-        currentDate={currentDate}
-        onNavigate={setActiveTab}
-        onOpenShutdown={() => setShutdownOpen(true)}
-      />
+      {commandOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            open={commandOpen}
+            onClose={() => setCommandOpen(false)}
+            currentDate={currentDate}
+            onNavigate={setActiveTab}
+            onOpenShutdown={() => setShutdownOpen(true)}
+          />
+        </Suspense>
+      )}
 
-      <ShutdownModal
-        open={shutdownOpen}
-        onClose={() => setShutdownOpen(false)}
-        todayData={todayQuery.data}
-      />
+      {shutdownOpen && (
+        <Suspense fallback={null}>
+          <ShutdownModal
+            open={shutdownOpen}
+            onClose={() => setShutdownOpen(false)}
+            todayData={cachedTodayData}
+          />
+        </Suspense>
+      )}
     </>
   );
 }

@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { and, asc, desc, eq, ne } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm';
 import {
   computeEffectiveLoadKg,
   createExerciseSchema,
@@ -33,35 +33,17 @@ export interface GhostSetDto {
   tag: 'warmup' | 'working' | 'failure';
 }
 
-async function buildExerciseGhosts(
-  userId: string,
-  excludeWorkoutId?: string,
-): Promise<Record<string, GhostSetDto[]>> {
-  const db = getDb();
-  const completedWorkouts = await db
-    .select({ id: workouts.id, date: workouts.date, startedAt: workouts.startedAt })
-    .from(workouts)
-    .where(
-      excludeWorkoutId
-        ? and(eq(workouts.userId, userId), eq(workouts.status, 'completed'), ne(workouts.id, excludeWorkoutId))
-        : and(eq(workouts.userId, userId), eq(workouts.status, 'completed')),
-    )
-    .orderBy(desc(workouts.date), desc(workouts.startedAt))
-    .limit(40);
-
+function computeExerciseGhostsFromData(
+  completedWorkouts: Array<{ id: string }>,
+  completedSets: Array<typeof workoutSets.$inferSelect>,
+): Record<string, GhostSetDto[]> {
   if (completedWorkouts.length === 0) return {};
 
   const workoutOrder = new Map(completedWorkouts.map((w, i) => [w.id, i]));
-  const allSets = await db
-    .select()
-    .from(workoutSets)
-    .where(and(eq(workoutSets.userId, userId), eq(workoutSets.completed, true)));
-
-  // Group sets by exerciseId -> workoutId, picking the most recent completed workout per exercise
   const bestWorkoutByExercise = new Map<string, { order: number; workoutId: string }>();
-  const setsByExWorkout = new Map<string, typeof allSets>();
+  const setsByExWorkout = new Map<string, typeof completedSets>();
 
-  for (const s of allSets) {
+  for (const s of completedSets) {
     const order = workoutOrder.get(s.workoutId);
     if (order === undefined) continue;
     const key = `${s.exerciseId}:${s.workoutId}`;
@@ -91,6 +73,39 @@ async function buildExerciseGhosts(
   return ghosts;
 }
 
+async function buildExerciseGhosts(
+  userId: string,
+  excludeWorkoutId?: string,
+): Promise<Record<string, GhostSetDto[]>> {
+  const db = getDb();
+  const completedWorkouts = await db
+    .select({ id: workouts.id })
+    .from(workouts)
+    .where(
+      excludeWorkoutId
+        ? and(eq(workouts.userId, userId), eq(workouts.status, 'completed'), ne(workouts.id, excludeWorkoutId))
+        : and(eq(workouts.userId, userId), eq(workouts.status, 'completed')),
+    )
+    .orderBy(desc(workouts.date), desc(workouts.startedAt))
+    .limit(40);
+
+  if (completedWorkouts.length === 0) return {};
+
+  const workoutIds = completedWorkouts.map((w) => w.id);
+  const allSets = await db
+    .select()
+    .from(workoutSets)
+    .where(
+      and(
+        eq(workoutSets.userId, userId),
+        eq(workoutSets.completed, true),
+        inArray(workoutSets.workoutId, workoutIds),
+      ),
+    );
+
+  return computeExerciseGhostsFromData(completedWorkouts, allSets);
+}
+
 async function formatWorkoutWithSets(userId: string, workoutRow: typeof workouts.$inferSelect) {
   const db = getDb();
   const sets = await db
@@ -113,7 +128,7 @@ workoutRoutes.get('/workouts/overview', async (c) => {
   const userId = c.get('userId');
   const db = getDb();
 
-  const [exerciseRows, templateRows, workoutRows, recentLogs] = await Promise.all([
+  const [exerciseRows, templateRows, workoutRows, latestBwRows] = await Promise.all([
     db
       .select()
       .from(exercises)
@@ -129,32 +144,45 @@ workoutRoutes.get('/workouts/overview', async (c) => {
       .from(workouts)
       .where(eq(workouts.userId, userId))
       .orderBy(desc(workouts.date), desc(workouts.startedAt))
-      .limit(20),
+      .limit(40),
     db
       .select({ bodyweightKg: dailyLogs.bodyweightKg })
       .from(dailyLogs)
-      .where(eq(dailyLogs.userId, userId))
+      .where(and(eq(dailyLogs.userId, userId), isNotNull(dailyLogs.bodyweightKg)))
       .orderBy(desc(dailyLogs.date))
-      .limit(10),
+      .limit(1),
   ]);
 
   const activeRow = workoutRows.find((w) => w.status === 'in_progress') ?? null;
-  const activeWorkout = activeRow ? await formatWorkoutWithSets(userId, activeRow) : null;
-  const ghosts = await buildExerciseGhosts(userId, activeRow?.id);
+  const completedRows = workoutRows.filter((w) => w.status === 'completed');
+  const completedIds = completedRows.map((w) => w.id);
+
+  // Fetch active workout sets and completed workout sets in a single parallel round-trip
+  const [activeWorkout, allCompletedSets] = await Promise.all([
+    activeRow ? formatWorkoutWithSets(userId, activeRow) : Promise.resolve(null),
+    completedIds.length > 0
+      ? db
+          .select()
+          .from(workoutSets)
+          .where(
+            and(
+              eq(workoutSets.userId, userId),
+              eq(workoutSets.completed, true),
+              inArray(workoutSets.workoutId, completedIds),
+            ),
+          )
+      : Promise.resolve([]),
+  ]);
+
+  const ghosts = computeExerciseGhostsFromData(completedRows, allCompletedSets);
 
   // Compute last performed date per template + recent session summaries
   const lastPerformedByTemplate = new Map<string, string>();
-  const completedRows = workoutRows.filter((w) => w.status === 'completed');
   for (const w of completedRows) {
     if (w.templateId && !lastPerformedByTemplate.has(w.templateId)) {
       lastPerformedByTemplate.set(w.templateId, w.date);
     }
   }
-
-  const allCompletedSets = await db
-    .select()
-    .from(workoutSets)
-    .where(and(eq(workoutSets.userId, userId), eq(workoutSets.completed, true)));
 
   const setsByWorkout = new Map<string, typeof allCompletedSets>();
   for (const s of allCompletedSets) {
@@ -195,7 +223,7 @@ workoutRoutes.get('/workouts/overview', async (c) => {
     };
   });
 
-  const latestBodyweight = recentLogs.find((r) => r.bodyweightKg !== null)?.bodyweightKg ?? null;
+  const latestBodyweight = latestBwRows[0]?.bodyweightKg ?? null;
 
   return c.json({
     activeWorkout,
@@ -233,18 +261,21 @@ workoutRoutes.post('/workout-templates', async (c) => {
     return c.json({ error: 'Invalid template payload', issues: parsed.error.issues }, 400);
   }
   const db = getDb();
-  const existing = await db
-    .select({ position: workoutTemplates.position })
-    .from(workoutTemplates)
-    .where(eq(workoutTemplates.userId, userId));
-  const maxPos = existing.reduce((m, r) => Math.max(m, r.position), 0);
+  let position = parsed.data.position;
+  if (position === undefined) {
+    const [row] = await db
+      .select({ maxPos: sql<number>`COALESCE(MAX(${workoutTemplates.position}), 0)` })
+      .from(workoutTemplates)
+      .where(eq(workoutTemplates.userId, userId));
+    position = Number(row?.maxPos ?? 0) + 1000;
+  }
 
   const [created] = await db
     .insert(workoutTemplates)
     .values({
       ...parsed.data,
       userId,
-      position: parsed.data.position ?? maxPos + 1000,
+      position,
     })
     .returning();
   return c.json({ template: created }, 201);
@@ -330,8 +361,10 @@ workoutRoutes.post('/workouts/start', async (c) => {
     }
   }
 
-  const formatted = await formatWorkoutWithSets(userId, created!);
-  const ghosts = await buildExerciseGhosts(userId, created!.id);
+  const [formatted, ghosts] = await Promise.all([
+    formatWorkoutWithSets(userId, created!),
+    buildExerciseGhosts(userId, created!.id),
+  ]);
   return c.json({ workout: formatted, ghosts }, 201);
 });
 
@@ -398,23 +431,14 @@ workoutRoutes.put('/workouts/:id/sets', async (c) => {
 
   let saved;
   if (d.id) {
-    const [existing] = await db
-      .select({ id: workoutSets.id })
-      .from(workoutSets)
-      .where(and(eq(workoutSets.id, d.id), eq(workoutSets.userId, userId)));
-
-    if (existing) {
-      [saved] = await db
-        .update(workoutSets)
-        .set(payload)
-        .where(eq(workoutSets.id, d.id))
-        .returning();
-    } else {
-      [saved] = await db
-        .insert(workoutSets)
-        .values({ id: d.id, userId, workoutId, ...payload })
-        .returning();
-    }
+    [saved] = await db
+      .insert(workoutSets)
+      .values({ id: d.id, userId, workoutId, ...payload })
+      .onConflictDoUpdate({
+        target: workoutSets.id,
+        set: payload,
+      })
+      .returning();
   } else {
     [saved] = await db
       .insert(workoutSets)
@@ -551,6 +575,7 @@ workoutRoutes.post('/workouts/:id/finish', async (c) => {
   }> = [];
 
   let totalVolumeKg = 0;
+  const prUpdates: Array<Promise<unknown>> = [];
 
   for (const s of currentSets) {
     const ex = exerciseMap.get(s.exerciseId);
@@ -585,10 +610,12 @@ workoutRoutes.post('/workouts/:id/finish', async (c) => {
     }
 
     if (prTypes.length > 0) {
-      await db
-        .update(workoutSets)
-        .set({ isPr: true, prTypes, updatedAt: now })
-        .where(eq(workoutSets.id, s.id));
+      prUpdates.push(
+        db
+          .update(workoutSets)
+          .set({ isPr: true, prTypes, updatedAt: now })
+          .where(eq(workoutSets.id, s.id)),
+      );
       prsHit.push({
         setId: s.id,
         exerciseName: ex?.name ?? 'Exercise',
@@ -600,54 +627,54 @@ workoutRoutes.post('/workouts/:id/finish', async (c) => {
     }
   }
 
-  const [finished] = await db
-    .update(workouts)
-    .set({
-      status: 'completed',
-      endedAt: now,
-      durationMins,
-      bodyweightKg: bw != null ? bw.toFixed(2) : null,
-      notes: parsed.data.notes !== undefined ? parsed.data.notes : wk.notes,
-      updatedAt: now,
-    })
-    .where(and(eq(workouts.id, id), eq(workouts.userId, userId)))
-    .returning();
-
-  // Auto-fulfill any active habit with autoSource === 'workout' on wk.date
-  const workoutHabits = await db
-    .select()
-    .from(habits)
-    .where(
-      and(eq(habits.userId, userId), eq(habits.active, true), eq(habits.autoSource, 'workout')),
-    );
-
-  for (const h of workoutHabits) {
-    const target = Number(h.targetValue ?? 1);
-    const [existingLog] = await db
+  const [[finished], workoutHabits] = await Promise.all([
+    db
+      .update(workouts)
+      .set({
+        status: 'completed',
+        endedAt: now,
+        durationMins,
+        bodyweightKg: bw != null ? bw.toFixed(2) : null,
+        notes: parsed.data.notes !== undefined ? parsed.data.notes : wk.notes,
+        updatedAt: now,
+      })
+      .where(and(eq(workouts.id, id), eq(workouts.userId, userId)))
+      .returning(),
+    db
       .select()
-      .from(habitLogs)
-      .where(and(eq(habitLogs.habitId, h.id), eq(habitLogs.date, wk.date)));
+      .from(habits)
+      .where(
+        and(eq(habits.userId, userId), eq(habits.active, true), eq(habits.autoSource, 'workout')),
+      ),
+    ...prUpdates,
+  ]);
 
-    if (existingLog) {
-      await db
-        .update(habitLogs)
-        .set({
-          value: Math.max(Number(existingLog.value), target).toFixed(2),
-          targetSnapshot: target.toFixed(2),
-          completed: true,
-          updatedAt: now,
-        })
-        .where(eq(habitLogs.id, existingLog.id));
-    } else {
-      await db.insert(habitLogs).values({
-        userId,
-        habitId: h.id,
-        date: wk.date,
-        value: target.toFixed(2),
-        targetSnapshot: target.toFixed(2),
-        completed: true,
-      });
-    }
+  if (workoutHabits.length > 0) {
+    await Promise.all(
+      workoutHabits.map((h) => {
+        const target = Number(h.targetValue ?? 1);
+        return db
+          .insert(habitLogs)
+          .values({
+            userId,
+            habitId: h.id,
+            date: wk.date,
+            value: target.toFixed(2),
+            targetSnapshot: target.toFixed(2),
+            completed: true,
+            updatedAt: now,
+          })
+          .onConflictDoUpdate({
+            target: [habitLogs.habitId, habitLogs.date],
+            set: {
+              value: sql`GREATEST(${habitLogs.value}, ${target.toFixed(2)}::numeric)`,
+              targetSnapshot: target.toFixed(2),
+              completed: true,
+              updatedAt: now,
+            },
+          });
+      }),
+    );
   }
 
   return c.json({

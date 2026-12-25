@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Context, Next } from 'hono';
 import { createClient } from '@supabase/supabase-js';
 
@@ -8,6 +9,33 @@ export type AuthVariables = {
   userEmail: string | null;
   authMode: 'supabase' | 'dev-bypass';
 };
+
+interface CachedAuthEntry {
+  userId: string;
+  userEmail: string | null;
+  expiresAtMs: number;
+}
+
+const TOKEN_CACHE_TTL_MS = 60_000;
+const TOKEN_CACHE_MAX_SIZE = 256;
+const tokenCache = new Map<string, CachedAuthEntry>();
+
+function hashToken(token: string): string {
+  return createHash('sha256').update(token).digest('base64url');
+}
+
+function getJwtExpMs(token: string): number | null {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const payload = JSON.parse(Buffer.from(parts[1]!, 'base64url').toString('utf8')) as {
+      exp?: unknown;
+    };
+    return typeof payload.exp === 'number' ? payload.exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
 
 let supabaseClient: ReturnType<typeof createClient> | null = null;
 
@@ -54,18 +82,45 @@ export async function authMiddleware(c: Context<{ Variables: AuthVariables }>, n
   }
 
   const token = header.slice('Bearer '.length).trim();
-  const { data, error } = await supabase.auth.getUser(token);
-  if (error || !data.user) {
-    return c.json({ error: 'Invalid or expired session token' }, 401);
+  const cacheKey = hashToken(token);
+  const now = Date.now();
+  const cached = tokenCache.get(cacheKey);
+
+  let userId: string;
+  let userEmail: string | null;
+
+  if (cached && cached.expiresAtMs > now) {
+    userId = cached.userId;
+    userEmail = cached.userEmail;
+  } else {
+    if (cached) tokenCache.delete(cacheKey);
+    const { data, error } = await supabase.auth.getUser(token);
+    if (error || !data.user) {
+      return c.json({ error: 'Invalid or expired session token' }, 401);
+    }
+
+    userId = data.user.id;
+    userEmail = data.user.email ?? null;
+
+    const jwtExpMs = getJwtExpMs(token);
+    const ttlExp = now + TOKEN_CACHE_TTL_MS;
+    const expiresAtMs = jwtExpMs ? Math.min(ttlExp, jwtExpMs - 2_000) : ttlExp;
+    if (expiresAtMs > now) {
+      if (tokenCache.size >= TOKEN_CACHE_MAX_SIZE) {
+        const oldestKey = tokenCache.keys().next().value;
+        if (oldestKey) tokenCache.delete(oldestKey);
+      }
+      tokenCache.set(cacheKey, { userId, userEmail, expiresAtMs });
+    }
   }
 
   const allowedEmail = process.env.ALLOWED_USER_EMAIL?.trim().toLowerCase();
-  if (allowedEmail && data.user.email?.toLowerCase() !== allowedEmail) {
+  if (allowedEmail && userEmail?.toLowerCase() !== allowedEmail) {
     return c.json({ error: 'Forbidden: single-user access restricted' }, 403);
   }
 
-  c.set('userId', data.user.id);
-  c.set('userEmail', data.user.email ?? null);
+  c.set('userId', userId);
+  c.set('userEmail', userEmail);
   c.set('authMode', 'supabase');
   return next();
 }

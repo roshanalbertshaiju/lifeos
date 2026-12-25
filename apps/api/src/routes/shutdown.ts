@@ -20,44 +20,10 @@ shutdownRoutes.post('/shutdown', async (c) => {
   const db = getDb();
   const now = new Date();
 
-  // 1. Apply smart rollover / triage decisions
-  for (const item of triage) {
-    if (item.action === 'tomorrow') {
-      await db
-        .update(tasks)
-        .set({
-          scheduledDate: tomorrowDate,
-          isTop3: false,
-          rolloverCount: sql`${tasks.rolloverCount} + 1`,
-          updatedAt: now,
-        })
-        .where(and(eq(tasks.id, item.taskId), eq(tasks.userId, userId)));
-    } else if (item.action === 'backlog') {
-      await db
-        .update(tasks)
-        .set({
-          scheduledDate: null,
-          isTop3: false,
-          updatedAt: now,
-        })
-        .where(and(eq(tasks.id, item.taskId), eq(tasks.userId, userId)));
-    } else if (item.action === 'drop') {
-      await db
-        .update(tasks)
-        .set({
-          status: 'dropped',
-          isTop3: false,
-          updatedAt: now,
-        })
-        .where(and(eq(tasks.id, item.taskId), eq(tasks.userId, userId)));
-    }
-  }
-
-  // 2. Patch daily_logs and mark shutdown_done = true
-  const [existingLog] = await db
-    .select()
-    .from(dailyLogs)
-    .where(and(eq(dailyLogs.userId, userId), eq(dailyLogs.date, date)));
+  // 1. Batch triage decisions by action + upsert daily_logs in parallel
+  const tomorrowIds = triage.filter((i) => i.action === 'tomorrow').map((i) => i.taskId);
+  const backlogIds = triage.filter((i) => i.action === 'backlog').map((i) => i.taskId);
+  const dropIds = triage.filter((i) => i.action === 'drop').map((i) => i.taskId);
 
   const logUpdates: Record<string, unknown> = {
     shutdownDone: true,
@@ -79,23 +45,65 @@ shutdownRoutes.post('/shutdown', async (c) => {
     logUpdates.reflectionNext = dailyLogPatch.reflectionNext;
   }
 
-  if (existingLog) {
-    await db
-      .update(dailyLogs)
-      .set(logUpdates)
-      .where(and(eq(dailyLogs.userId, userId), eq(dailyLogs.date, date)));
-  } else {
-    await db.insert(dailyLogs).values({
-      userId,
-      date,
-      phoneMinsManual: dailyLogPatch?.phoneMinsManual ?? null,
-      energyScore: dailyLogPatch?.energyScore ?? null,
-      reflectionWin: dailyLogPatch?.reflectionWin ?? '',
-      reflectionBlocker: dailyLogPatch?.reflectionBlocker ?? '',
-      reflectionNext: dailyLogPatch?.reflectionNext ?? '',
-      shutdownDone: true,
-    });
+  const stage1Ops: Array<Promise<unknown>> = [
+    db
+      .insert(dailyLogs)
+      .values({
+        userId,
+        date,
+        phoneMinsManual: dailyLogPatch?.phoneMinsManual ?? null,
+        energyScore: dailyLogPatch?.energyScore ?? null,
+        reflectionWin: dailyLogPatch?.reflectionWin ?? '',
+        reflectionBlocker: dailyLogPatch?.reflectionBlocker ?? '',
+        reflectionNext: dailyLogPatch?.reflectionNext ?? '',
+        shutdownDone: true,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: [dailyLogs.userId, dailyLogs.date],
+        set: logUpdates,
+      }),
+  ];
+
+  if (tomorrowIds.length > 0) {
+    stage1Ops.push(
+      db
+        .update(tasks)
+        .set({
+          scheduledDate: tomorrowDate,
+          isTop3: false,
+          rolloverCount: sql`${tasks.rolloverCount} + 1`,
+          updatedAt: now,
+        })
+        .where(and(eq(tasks.userId, userId), inArray(tasks.id, tomorrowIds))),
+    );
   }
+  if (backlogIds.length > 0) {
+    stage1Ops.push(
+      db
+        .update(tasks)
+        .set({
+          scheduledDate: null,
+          isTop3: false,
+          updatedAt: now,
+        })
+        .where(and(eq(tasks.userId, userId), inArray(tasks.id, backlogIds))),
+    );
+  }
+  if (dropIds.length > 0) {
+    stage1Ops.push(
+      db
+        .update(tasks)
+        .set({
+          status: 'dropped',
+          isTop3: false,
+          updatedAt: now,
+        })
+        .where(and(eq(tasks.userId, userId), inArray(tasks.id, dropIds))),
+    );
+  }
+
+  await Promise.all(stage1Ops);
 
   // 3. Set Tomorrow's Top 3 (up to 3 total across selected existing IDs + newly typed titles)
   const totalRequested = tomorrowTop3Ids.length + tomorrowNewTop3Titles.length;
@@ -113,30 +121,38 @@ shutdownRoutes.post('/shutdown', async (c) => {
       );
 
     const cappedIds = tomorrowTop3Ids.slice(0, 3);
-    if (cappedIds.length > 0) {
-      await db
-        .update(tasks)
-        .set({
-          scheduledDate: tomorrowDate,
-          isTop3: true,
-          status: 'todo',
-          updatedAt: now,
-        })
-        .where(and(eq(tasks.userId, userId), inArray(tasks.id, cappedIds)));
-    }
-
     const remainingSlots = Math.max(0, 3 - cappedIds.length);
     const titlesToCreate = tomorrowNewTop3Titles.slice(0, remainingSlots);
-    for (let i = 0; i < titlesToCreate.length; i++) {
-      await db.insert(tasks).values({
-        userId,
-        title: titlesToCreate[i]!,
-        listName: 'Inbox',
-        scheduledDate: tomorrowDate,
-        isTop3: true,
-        position: 500 + i * 100,
-      });
+
+    const stage2Ops: Array<Promise<unknown>> = [];
+    if (cappedIds.length > 0) {
+      stage2Ops.push(
+        db
+          .update(tasks)
+          .set({
+            scheduledDate: tomorrowDate,
+            isTop3: true,
+            status: 'todo',
+            updatedAt: now,
+          })
+          .where(and(eq(tasks.userId, userId), inArray(tasks.id, cappedIds))),
+      );
     }
+    if (titlesToCreate.length > 0) {
+      stage2Ops.push(
+        db.insert(tasks).values(
+          titlesToCreate.map((title, i) => ({
+            userId,
+            title,
+            listName: 'Inbox',
+            scheduledDate: tomorrowDate,
+            isTop3: true,
+            position: 500 + i * 100,
+          })),
+        ),
+      );
+    }
+    await Promise.all(stage2Ops);
   }
 
   return c.json({

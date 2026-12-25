@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { and, asc, eq, or } from 'drizzle-orm';
+import { and, asc, eq, or, sql } from 'drizzle-orm';
 import {
   createTargetSchema,
   getIsoWeekKey,
@@ -16,10 +16,14 @@ export const targetRoutes = new Hono<{ Variables: AuthVariables }>();
 
 targetRoutes.get('/targets', async (c) => {
   const userId = c.get('userId');
-  const settings = await getOrCreateSettings(userId);
-  const today = getLogicalDate(new Date(), settings.dayResetHour);
-  const weekKey = c.req.query('weekKey') || getIsoWeekKey(today);
-  const monthKey = c.req.query('monthKey') || getMonthKey(today);
+  let weekKey = c.req.query('weekKey');
+  let monthKey = c.req.query('monthKey');
+  if (!weekKey || !monthKey) {
+    const settings = await getOrCreateSettings(userId);
+    const today = getLogicalDate(new Date(), settings.dayResetHour);
+    weekKey = weekKey || getIsoWeekKey(today);
+    monthKey = monthKey || getMonthKey(today);
+  }
 
   const db = getDb();
   const rows = await db
@@ -53,13 +57,16 @@ targetRoutes.post('/targets', async (c) => {
   }
 
   const db = getDb();
-  const existing = await db
-    .select({ position: targets.position })
-    .from(targets)
-    .where(eq(targets.userId, userId));
-  const maxPos = existing.reduce((m, r) => Math.max(m, r.position), 0);
-
   const d = parsed.data;
+  let position = d.position;
+  if (position === undefined) {
+    const [row] = await db
+      .select({ maxPos: sql<number>`COALESCE(MAX(${targets.position}), 0)` })
+      .from(targets)
+      .where(eq(targets.userId, userId));
+    position = Number(row?.maxPos ?? 0) + 1000;
+  }
+
   const [created] = await db
     .insert(targets)
     .values({
@@ -69,7 +76,7 @@ targetRoutes.post('/targets', async (c) => {
       periodType: d.periodType,
       periodKey: d.periodKey,
       completed: d.completed,
-      position: d.position ?? maxPos + 1000,
+      position,
     })
     .returning();
 

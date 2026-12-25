@@ -7,7 +7,7 @@ html.dark {
   /* Plane 0: Obsidian Canvas — dark matte base where real shadows read cleanly */
   --os-canvas: #09090B;
   --os-sidebar: #070709;
-  --os-header: rgba(9, 9, 11, 0.86);
+  --os-header: rgba(9, 9, 11, 0.96);
 
   /* Planes 1-3: Recessed Wells, Standard Monolith, Quiet Sidecar, Raised Hero */
   --os-well-bg: #050507;
@@ -83,7 +83,7 @@ html.light {
   color-scheme: light;
   --os-canvas: #ECECEF;
   --os-sidebar: #E6E6EA;
-  --os-header: rgba(236, 236, 239, 0.86);
+  --os-header: rgba(236, 236, 239, 0.96);
 
   --os-well-bg: #E2E2E7;
   --os-tile-bg: linear-gradient(180deg, #FFFFFF 0%, #F7F7F9 100%);
@@ -148,6 +148,13 @@ html.light {
 
 * {
   box-sizing: border-box;
+}
+
+button,
+a,
+input,
+select {
+  touch-action: manipulation;
 }
 
 button:focus:not(:focus-visible) {
@@ -215,13 +222,14 @@ html.light input[type="date"]::-webkit-calendar-picker-indicator {
   background-color: var(--os-canvas);
 }
 
-/* Neutral overhead studio vignette — zero hue */
+/* Neutral overhead studio vignette — zero hue, compositor-promoted */
 .skylight-caustic {
   position: fixed;
   inset: 0;
   pointer-events: none;
   opacity: var(--os-skylight-opacity);
   z-index: 0;
+  transform: translateZ(0);
   background:
     radial-gradient(56% 28% at 50% -6%, rgba(255, 255, 255, 0.036) 0%, rgba(255, 255, 255, 0.01) 46%, transparent 76%),
     radial-gradient(85% 65% at 50% 110%, rgba(0, 0, 0, 0.55) 0%, transparent 72%);
@@ -235,7 +243,8 @@ html.light input[type="date"]::-webkit-calendar-picker-indicator {
   border-radius: var(--os-radius);
   box-shadow: var(--os-shadow);
   overflow: hidden;
-  transition: border-color 180ms ease, box-shadow 180ms ease, transform 120ms ease;
+  contain: layout style;
+  transition: border-color 140ms ease;
 }
 
 /* Plane 2B: Quiet Sidecar Surface */
@@ -256,7 +265,7 @@ html.light .obsidian-tile-raised {
   border-color: rgba(10, 10, 14, 0.11);
 }
 
-/* Subtle neutral pointer sheen — calm, never distracting */
+/* Subtle static overhead sheen — opacity-only GPU transition, zero JS/reflows */
 .obsidian-tile::after {
   content: "";
   position: absolute;
@@ -264,11 +273,11 @@ html.light .obsidian-tile-raised {
   border-radius: inherit;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 240ms ease;
+  transition: opacity 180ms ease;
   background: radial-gradient(
-    320px circle at var(--mx, 50%) var(--my, 0%),
+    75% 45% at 50% 0%,
     var(--os-signal-glow) 0%,
-    transparent 65%
+    transparent 70%
   );
 }
 
@@ -299,11 +308,11 @@ html.light .obsidian-tile:hover {
     inset 0 1px 0 rgba(255, 255, 255, 0.85),
     0 2px 6px rgba(0, 0, 0, 0.55),
     0 8px 20px -6px rgba(0, 0, 0, 0.72);
-  transition: filter 140ms ease, transform 100ms ease, box-shadow 140ms ease;
+  transition: opacity 120ms ease, transform 90ms ease;
 }
 
 .chrome-btn:hover {
-  filter: brightness(1.05);
+  opacity: 0.93;
 }
 
 /* Plane 1: Carved Recessed Well (inputs, tracks, secondary chips) */
@@ -312,7 +321,7 @@ html.light .obsidian-tile:hover {
   border: 1px solid var(--os-border);
   border-radius: var(--os-radius-sm);
   box-shadow: var(--os-well-shadow);
-  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+  transition: border-color 120ms ease, background-color 120ms ease;
 }
 
 .well-interactive:hover {
@@ -336,7 +345,7 @@ html.light .well-interactive:hover {
   border: 1px solid var(--os-border);
   border-radius: var(--os-radius-sm);
   box-shadow: var(--os-item-shadow);
-  transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease, transform 100ms ease;
+  transition: background-color 120ms ease, border-color 120ms ease, transform 90ms ease;
 }
 
 .shadow-item:hover {
@@ -396,7 +405,7 @@ html.light .progress-fill {
 }
 
 .os-snap {
-  transition: transform 100ms ease, border-color 150ms ease, background-color 150ms ease, opacity 150ms ease, color 150ms ease, box-shadow 150ms ease;
+  transition: transform 90ms ease, border-color 120ms ease, background-color 120ms ease, opacity 120ms ease, color 120ms ease;
 }
 
 .os-snap:active {

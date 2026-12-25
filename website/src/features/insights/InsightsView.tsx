@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
   Area,
   AreaChart,
@@ -105,6 +105,7 @@ export function InsightsView() {
   const insightsQuery = useQuery({
     queryKey: ['insights', range, exerciseId],
     queryFn: () => api.getInsights(range, exerciseId || undefined),
+    placeholderData: keepPreviousData,
   });
 
   const sleepModel = useMemo(() => {
@@ -316,6 +317,7 @@ export function InsightsView() {
                     name="Sleep Window"
                     radius={[5, 5, 5, 5]}
                     maxBarSize={18}
+                    isAnimationActive={false}
                   >
                     {sleepModel.series.map((entry) => (
                       <Cell
@@ -374,6 +376,7 @@ export function InsightsView() {
                     strokeWidth={2}
                     fill="url(#sleepAreaFade)"
                     connectNulls
+                    isAnimationActive={false}
                     dot={{ r: 2.5, fill: '#F2F2F5', stroke: '#09090B', strokeWidth: 1.5 }}
                     activeDot={{ r: 4.5, fill: '#FFFFFF', stroke: '#09090B', strokeWidth: 1.5 }}
                   />
@@ -533,8 +536,8 @@ export function InsightsView() {
                 <XAxis dataKey="date" tickFormatter={shortDate} stroke={AXIS_TICK_COLOR} fontSize={11} tickLine={false} axisLine={false} />
                 <YAxis stroke={AXIS_TICK_COLOR} fontSize={11} tickLine={false} axisLine={false} />
                 <Tooltip contentStyle={TOOLTIP_STYLE} cursor={{ fill: 'rgba(255,255,255,0.03)' }} />
-                <Bar dataKey="phoneHours" name="Phone (hrs)" fill="#3F3F48" radius={[3, 3, 0, 0]} />
-                <Bar dataKey="deepWorkHours" name="Deep Work (hrs)" fill="#EAEAEF" radius={[3, 3, 0, 0]} />
+                <Bar dataKey="phoneHours" name="Phone (hrs)" fill="#3F3F48" radius={[3, 3, 0, 0]} isAnimationActive={false} />
+                <Bar dataKey="deepWorkHours" name="Deep Work (hrs)" fill="#EAEAEF" radius={[3, 3, 0, 0]} isAnimationActive={false} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -589,6 +592,7 @@ export function InsightsView() {
                     name="Est. 1RM (kg)"
                     stroke="#ECECF0"
                     strokeWidth={2}
+                    isAnimationActive={false}
                     dot={(props) => {
                       const { cx, cy, payload } = props as { cx?: number; cy?: number; payload?: { isPr?: boolean } };
                       if (cx == null || cy == null) return <g />;
@@ -642,8 +646,8 @@ export function InsightsView() {
                 <XAxis dataKey="date" tickFormatter={shortDate} stroke={AXIS_TICK_COLOR} fontSize={11} tickLine={false} axisLine={false} />
                 <YAxis domain={['dataMin - 1', 'dataMax + 1']} stroke={AXIS_TICK_COLOR} fontSize={11} tickLine={false} axisLine={false} />
                 <Tooltip contentStyle={TOOLTIP_STYLE} />
-                <Line type="monotone" dataKey="value" name="Daily (kg)" stroke="#5A5A66" strokeWidth={1} dot={{ r: 2.2, fill: '#8E8E9A' }} connectNulls />
-                <Line type="monotone" dataKey="rollingAvg" name="7D Avg (kg)" stroke="#ECECF0" strokeWidth={2.2} dot={false} connectNulls />
+                <Line type="monotone" dataKey="value" name="Daily (kg)" stroke="#5A5A66" strokeWidth={1} dot={{ r: 2.2, fill: '#8E8E9A' }} connectNulls isAnimationActive={false} />
+                <Line type="monotone" dataKey="rollingAvg" name="7D Avg (kg)" stroke="#ECECF0" strokeWidth={2.2} dot={false} connectNulls isAnimationActive={false} />
               </ComposedChart>
             </ResponsiveContainer>
           </div>
