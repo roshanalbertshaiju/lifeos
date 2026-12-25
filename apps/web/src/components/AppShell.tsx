@@ -22,6 +22,9 @@ interface AppShellProps {
   onOpenCommand: () => void;
   authMode?: string;
   driver?: string;
+  isOnline?: boolean;
+  pendingSyncCount?: number;
+  isSyncing?: boolean;
   children: ReactNode;
 }
 
@@ -39,6 +42,9 @@ export function AppShell({
   onOpenCommand,
   authMode,
   driver,
+  isOnline = true,
+  pendingSyncCount = 0,
+  isSyncing = false,
   children,
 }: AppShellProps) {
   const { theme, toggleTheme } = useTheme();
@@ -143,13 +149,21 @@ export function AppShell({
           >
             <span className="flex items-center gap-1.5 truncate">
               <span
-                className="w-1.5 h-1.5 rounded-full shrink-0"
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${isSyncing ? 'animate-pulse' : ''}`}
                 style={{
-                  background: 'var(--os-shine)',
-                  boxShadow: '0 0 8px var(--os-shine)',
+                  background: !isOnline ? 'var(--os-ink-dim)' : 'var(--os-shine)',
+                  boxShadow: isOnline ? '0 0 8px var(--os-shine)' : 'none',
                 }}
               />
-              {authMode === 'dev-bypass' ? 'Local Dev' : 'Synced'}
+              {!isOnline
+                ? `Offline${pendingSyncCount > 0 ? ` · ${pendingSyncCount}` : ''}`
+                : isSyncing
+                  ? 'Syncing...'
+                  : pendingSyncCount > 0
+                    ? `${pendingSyncCount} queued`
+                    : authMode === 'dev-bypass'
+                      ? 'Local · PWA'
+                      : 'Synced · PWA'}
             </span>
             <span className="os-mono uppercase" style={{ color: 'var(--os-ink-dim)' }}>
               {driver || 'pglite'}

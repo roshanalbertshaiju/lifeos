@@ -183,6 +183,60 @@ export const createFocusSessionSchema = z.object({
   note: z.string().max(500).optional().default(''),
 });
 
+export const createExerciseSchema = z.object({
+  id: z.string().uuid().optional(),
+  name: z.string().trim().min(1).max(120),
+  muscleGroup: z.string().trim().min(1).max(60),
+  type: z.enum(['weighted', 'weighted_bw', 'bodyweight', 'timed']).default('weighted'),
+  defaultRestSec: z.number().int().min(15).max(600).default(90),
+});
+
+export const workoutTemplateExerciseSchema = z.object({
+  exercise_id: z.string().uuid(),
+  default_sets: z.number().int().min(1).max(20).default(3),
+  default_rest_sec: z.number().int().min(15).max(600).optional(),
+  superset_group: z.string().max(8).nullable().optional(),
+});
+
+export const createWorkoutTemplateSchema = z.object({
+  id: z.string().uuid().optional(),
+  name: z.string().trim().min(1).max(120),
+  exercisesJson: z.array(workoutTemplateExerciseSchema).default([]),
+  position: z.number().optional(),
+});
+
+export const startWorkoutSchema = z.object({
+  id: z.string().uuid().optional(),
+  date: isoDateSchema.optional(),
+  templateId: z.string().uuid().nullable().optional(),
+  bodyweightKg: z.number().min(20).max(350).nullable().optional(),
+  notes: z.string().max(1000).optional().default(''),
+});
+
+export const updateWorkoutSchema = z.object({
+  bodyweightKg: z.number().min(20).max(350).nullable().optional(),
+  notes: z.string().max(1000).optional(),
+});
+
+export const upsertWorkoutSetSchema = z.object({
+  id: z.string().uuid().optional(),
+  exerciseId: z.string().uuid(),
+  exerciseOrder: z.number().int().min(0).default(0),
+  setNo: z.number().int().min(1).max(50),
+  supersetGroup: z.string().max(8).nullable().optional(),
+  weightKg: z.number().min(-200).max(600).nullable().optional(),
+  reps: z.number().int().min(0).max(500).nullable().optional(),
+  durationSec: z.number().int().min(0).max(7200).nullable().optional(),
+  tag: z.enum(['warmup', 'working', 'failure']).default('working'),
+  completed: z.boolean().default(true),
+});
+
+export const finishWorkoutSchema = z.object({
+  durationMins: z.number().int().min(1).max(600).optional(),
+  bodyweightKg: z.number().min(20).max(350).nullable().optional(),
+  notes: z.string().max(1000).optional(),
+});
+
 export type UpdateSettingsInput = z.input<typeof updateSettingsSchema>;
 export type UpsertDailyLogInput = z.input<typeof upsertDailyLogSchema>;
 export type CreateHabitInput = z.input<typeof createHabitSchema>;
@@ -202,3 +256,9 @@ export type UpdateLibraryProgressInput = z.input<typeof updateLibraryProgressSch
 export type CreateVaultNoteInput = z.input<typeof createVaultNoteSchema>;
 export type UpdateVaultNoteInput = z.input<typeof updateVaultNoteSchema>;
 export type CreateFocusSessionInput = z.input<typeof createFocusSessionSchema>;
+export type CreateExerciseInput = z.input<typeof createExerciseSchema>;
+export type CreateWorkoutTemplateInput = z.input<typeof createWorkoutTemplateSchema>;
+export type StartWorkoutInput = z.input<typeof startWorkoutSchema>;
+export type UpdateWorkoutInput = z.input<typeof updateWorkoutSchema>;
+export type UpsertWorkoutSetInput = z.input<typeof upsertWorkoutSetSchema>;
+export type FinishWorkoutInput = z.input<typeof finishWorkoutSchema>;

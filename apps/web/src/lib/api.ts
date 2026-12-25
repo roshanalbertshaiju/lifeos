@@ -1,4 +1,5 @@
 import type {
+  CreateExerciseInput,
   CreateFocusSessionInput,
   CreateHabitInput,
   CreateLibraryItemInput,
@@ -6,6 +7,9 @@ import type {
   CreateTargetInput,
   CreateTaskInput,
   CreateVaultNoteInput,
+  CreateWorkoutTemplateInput,
+  ExerciseType,
+  FinishWorkoutInput,
   HabitAutoSource,
   HabitType,
   LibraryItemStatus,
@@ -14,6 +18,7 @@ import type {
   ProjectStatus,
   ReorderTasksInput,
   ShutdownCommitInput,
+  StartWorkoutInput,
   TargetPeriodType,
   TaskStatus,
   ThemePreference,
@@ -24,11 +29,17 @@ import type {
   UpdateTargetInput,
   UpdateTaskInput,
   UpdateVaultNoteInput,
+  UpdateWorkoutInput,
   UpsertDailyLogInput,
   UpsertHabitLogInput,
+  UpsertWorkoutSetInput,
   WeightUnit,
+  WorkoutSetTag,
+  WorkoutStatus,
+  WorkoutTemplateExercise,
 } from '@daily-os/shared';
 import { getAccessToken } from './supabase';
+import { enqueueOfflineMutation } from './offlineQueue';
 
 const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) || '/api';
 
@@ -177,7 +188,171 @@ export interface TodayPayloadDto {
   todayFocusMins: number;
 }
 
-async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+export interface ExerciseDto {
+  id: string;
+  name: string;
+  muscleGroup: string;
+  type: ExerciseType;
+  defaultRestSec: number;
+  archived: boolean;
+}
+
+export interface WorkoutTemplateDto {
+  id: string;
+  name: string;
+  exercisesJson: WorkoutTemplateExercise[];
+  position: number;
+  lastPerformed: string | null;
+}
+
+export interface WorkoutSetDto {
+  id: string;
+  workoutId: string;
+  exerciseId: string;
+  exerciseOrder: number;
+  setNo: number;
+  supersetGroup: string | null;
+  weightKg: number | null;
+  reps: number | null;
+  durationSec: number | null;
+  tag: WorkoutSetTag;
+  completed: boolean;
+  isPr: boolean;
+  prTypes: string[] | null;
+}
+
+export interface ActiveWorkoutDto {
+  id: string;
+  date: string;
+  templateId: string | null;
+  status: WorkoutStatus;
+  startedAt: string;
+  endedAt: string | null;
+  bodyweightKg: number | null;
+  durationMins: number | null;
+  notes: string;
+  sets: WorkoutSetDto[];
+}
+
+export interface GhostSetDto {
+  setNo: number;
+  weightKg: number | null;
+  reps: number | null;
+  durationSec: number | null;
+  tag: WorkoutSetTag;
+}
+
+export interface RecentWorkoutDto {
+  id: string;
+  date: string;
+  templateName: string;
+  durationMins: number | null;
+  bodyweightKg: number | null;
+  setCount: number;
+  totalVolumeKg: number;
+  prCount: number;
+  notes: string;
+}
+
+export interface WorkoutsOverviewDto {
+  activeWorkout: ActiveWorkoutDto | null;
+  ghosts: Record<string, GhostSetDto[]>;
+  exercises: ExerciseDto[];
+  templates: WorkoutTemplateDto[];
+  recentSessions: RecentWorkoutDto[];
+  latestBodyweightKg: number | null;
+}
+
+export interface WorkoutFinishSummaryDto {
+  workoutId: string;
+  date: string;
+  durationMins: number;
+  totalSets: number;
+  totalVolumeKg: number;
+  prsHit: Array<{
+    setId: string;
+    exerciseName: string;
+    weightKg: number | null;
+    reps: number | null;
+    durationSec: number | null;
+    prTypes: string[];
+  }>;
+}
+
+export interface InsightsPayloadDto {
+  range: '7d' | '30d' | '90d';
+  fromDate: string;
+  toDate: string;
+  sleep: {
+    avgHours: number | null;
+    bedtimeDriftMins: number | null;
+    series: Array<{
+      date: string;
+      hours: number | null;
+      quality: number | null;
+      bedtimeHour: number | null;
+      wakeHour: number | null;
+    }>;
+  };
+  phoneVsFocus: {
+    source: 'manual' | 'telemetry';
+    series: Array<{
+      date: string;
+      phoneHours: number | null;
+      deepWorkHours: number;
+      source: 'manual' | 'telemetry';
+    }>;
+  };
+  habits: {
+    heatmap: Array<{
+      date: string;
+      completed: number;
+      total: number;
+      pct: number;
+      level: number;
+    }>;
+    breakdown: Array<{
+      id: string;
+      name: string;
+      groupName: string;
+      pct7d: number;
+      pct30d: number;
+    }>;
+  };
+  strength: {
+    selectedExerciseId: string | null;
+    selectedExerciseName: string | null;
+    exercises: Array<{ id: string; name: string; muscleGroup: string; hasData: boolean }>;
+    series: Array<{
+      date: string;
+      est1RmKg: number;
+      topWeightKg: number;
+      topReps: number;
+      isPr: boolean;
+    }>;
+  };
+  bodyweight: {
+    series: Array<{ date: string; value: number | null; rollingAvg: number | null }>;
+  };
+  weeklyReview: {
+    weekKey: string;
+    fromDate: string;
+    toDate: string;
+    habitCompletionPct: number;
+    tasksCompleted: number;
+    tasksRolledOver: number;
+    deepWorkHours: number;
+    workoutsCompleted: number;
+    prsHit: number;
+    reflections: Array<{ date: string; win: string; blocker: string; next: string }>;
+    pinnedNotes: Array<{ id: string; title: string; tags: string[] }>;
+  };
+}
+
+async function apiFetch<T>(
+  path: string,
+  init?: RequestInit & { offlineFallback?: () => T },
+): Promise<T> {
   const token = await getAccessToken();
   const headers = new Headers(init?.headers);
   if (init?.body && !headers.has('Content-Type')) {
@@ -187,18 +362,45 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const res = await fetch(`${API_BASE}${path}`, { ...init, headers });
-  if (!res.ok) {
-    let message = `Request failed (${res.status})`;
-    try {
-      const errBody = (await res.json()) as { error?: string };
-      if (errBody.error) message = errBody.error;
-    } catch {
-      // ignore json parse failure
-    }
-    throw new Error(message);
+  const method = (init?.method || 'GET').toUpperCase();
+  const canQueueOffline =
+    Boolean(init?.offlineFallback) &&
+    (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE');
+
+  if (canQueueOffline && typeof navigator !== 'undefined' && !navigator.onLine) {
+    await enqueueOfflineMutation({
+      method: method as 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+      path,
+      body: typeof init?.body === 'string' ? init.body : undefined,
+    });
+    return init!.offlineFallback!();
   }
-  return res.json() as Promise<T>;
+
+  try {
+    const res = await fetch(`${API_BASE}${path}`, { ...init, headers });
+    if (!res.ok) {
+      let message = `Request failed (${res.status})`;
+      try {
+        const errBody = (await res.json()) as { error?: string };
+        if (errBody.error) message = errBody.error;
+      } catch {
+        // ignore json parse failure
+      }
+      throw new Error(message);
+    }
+    return (await res.json()) as T;
+  } catch (err) {
+    // Queue on genuine network failure when offlineFallback is supplied
+    if (canQueueOffline && err instanceof TypeError) {
+      await enqueueOfflineMutation({
+        method: method as 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+        path,
+        body: typeof init?.body === 'string' ? init.body : undefined,
+      });
+      return init!.offlineFallback!();
+    }
+    throw err;
+  }
 }
 
 export const api = {
@@ -221,6 +423,22 @@ export const api = {
     apiFetch<{ dailyLog: DailyLogDto }>(`/daily-logs/${date}`, {
       method: 'PUT',
       body: JSON.stringify(payload),
+      offlineFallback: () => ({
+        dailyLog: {
+          date,
+          sleepStart: payload.sleepStart ?? null,
+          sleepEnd: payload.sleepEnd ?? null,
+          sleepQuality: payload.sleepQuality ?? null,
+          phoneMinsManual: payload.phoneMinsManual ?? null,
+          energyScore: payload.energyScore ?? null,
+          bodyweightKg: payload.bodyweightKg ?? null,
+          scratchpadMd: payload.scratchpadMd ?? '',
+          reflectionWin: payload.reflectionWin ?? '',
+          reflectionBlocker: payload.reflectionBlocker ?? '',
+          reflectionNext: payload.reflectionNext ?? '',
+          shutdownDone: payload.shutdownDone ?? false,
+        },
+      }),
     }),
 
   createHabit: (payload: CreateHabitInput) =>
@@ -233,6 +451,13 @@ export const api = {
     apiFetch<{ log: { id: string; value: number; completed: boolean } }>(`/habits/${habitId}/log`, {
       method: 'PUT',
       body: JSON.stringify(payload),
+      offlineFallback: () => ({
+        log: {
+          id: crypto.randomUUID(),
+          value: payload.value ?? (payload.completed ? 1 : 0),
+          completed: Boolean(payload.completed),
+        },
+      }),
     }),
 
   getTasks: () => apiFetch<{ tasks: TaskDto[]; lists: string[] }>('/tasks'),
@@ -380,4 +605,116 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  // Workouts (offline-safe set logging!)
+  getWorkoutsOverview: () => apiFetch<WorkoutsOverviewDto>('/workouts/overview'),
+
+  createExercise: (payload: CreateExerciseInput) =>
+    apiFetch<{ exercise: ExerciseDto }>('/exercises', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  createWorkoutTemplate: (payload: CreateWorkoutTemplateInput) =>
+    apiFetch<{ template: WorkoutTemplateDto }>('/workout-templates', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteWorkoutTemplate: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/workout-templates/${id}`, { method: 'DELETE' }),
+
+  startWorkout: (payload: StartWorkoutInput) =>
+    apiFetch<{ workout: ActiveWorkoutDto; ghosts: Record<string, GhostSetDto[]> }>('/workouts/start', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateWorkout: (id: string, payload: UpdateWorkoutInput) =>
+    apiFetch<{ workout: ActiveWorkoutDto }>(`/workouts/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+      offlineFallback: () => ({
+        workout: {
+          id,
+          date: '',
+          templateId: null,
+          status: 'in_progress',
+          startedAt: new Date().toISOString(),
+          endedAt: null,
+          bodyweightKg: payload.bodyweightKg ?? null,
+          durationMins: null,
+          notes: payload.notes ?? '',
+          sets: [],
+        },
+      }),
+    }),
+
+  upsertWorkoutSet: (workoutId: string, payload: UpsertWorkoutSetInput) => {
+    const setId = payload.id || crypto.randomUUID();
+    const withId = { ...payload, id: setId };
+    return apiFetch<{ set: WorkoutSetDto }>(`/workouts/${workoutId}/sets`, {
+      method: 'PUT',
+      body: JSON.stringify(withId),
+      offlineFallback: () => ({
+        set: {
+          id: setId,
+          workoutId,
+          exerciseId: payload.exerciseId,
+          exerciseOrder: payload.exerciseOrder ?? 0,
+          setNo: payload.setNo,
+          supersetGroup: payload.supersetGroup ?? null,
+          weightKg: payload.weightKg ?? null,
+          reps: payload.reps ?? null,
+          durationSec: payload.durationSec ?? null,
+          tag: payload.tag ?? 'working',
+          completed: payload.completed ?? true,
+          isPr: false,
+          prTypes: null,
+        },
+      }),
+    });
+  },
+
+  deleteWorkoutSet: (workoutId: string, setId: string) =>
+    apiFetch<{ ok: boolean }>(`/workouts/${workoutId}/sets/${setId}`, {
+      method: 'DELETE',
+      offlineFallback: () => ({ ok: true }),
+    }),
+
+  finishWorkout: (id: string, payload?: FinishWorkoutInput) =>
+    apiFetch<{ summary: WorkoutFinishSummaryDto }>(`/workouts/${id}/finish`, {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
+    }),
+
+  deleteWorkout: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/workouts/${id}`, { method: 'DELETE' }),
+
+  // Insights
+  getInsights: (range: '7d' | '30d' | '90d', exerciseId?: string) => {
+    const params = new URLSearchParams({ range });
+    if (exerciseId) params.set('exerciseId', exerciseId);
+    return apiFetch<InsightsPayloadDto>(`/insights?${params.toString()}`);
+  },
+
+  // Export All Data (.zip containing data.json + Markdown folders)
+  downloadExportArchive: async () => {
+    const token = await getAccessToken();
+    const headers = new Headers();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    const res = await fetch(`${API_BASE}/export`, { headers });
+    if (!res.ok) throw new Error(`Export failed (${res.status})`);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const disp = res.headers.get('Content-Disposition') || '';
+    const match = /filename="([^"]+)"/.exec(disp);
+    a.href = url;
+    a.download = match?.[1] || 'daily-os-export.zip';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
 };

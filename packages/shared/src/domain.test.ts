@@ -3,8 +3,12 @@ import {
   addDays,
   calculateEpley1RM,
   calculateSleepMinutes,
+  computeEffectiveLoadKg,
   computeNextRecurrenceDate,
+  computeRollingAverage,
   diffDays,
+  evaluateSetPRs,
+  extractWorkingGhostSets,
   formatMinutesAsHm,
   getIsoWeekday,
   getIsoWeekKey,
@@ -59,5 +63,52 @@ describe('domain utilities', () => {
       scheduledDate: '2026-12-26',
       isTop3: true,
     });
+  });
+
+  it('evaluates workout PRs excluding warmups and supporting weighted_bw assisted/added loads', () => {
+    expect(computeEffectiveLoadKg('weighted_bw', 20, 74)).toBe(94);
+    expect(computeEffectiveLoadKg('weighted_bw', -15, 74)).toBe(59);
+
+    const history = [
+      { weightKg: 20, reps: 8, durationSec: null, tag: 'working' as const, bodyweightKg: 74 },
+    ];
+    // Warmup set never triggers a PR
+    expect(
+      evaluateSetPRs(
+        { weightKg: 30, reps: 10, durationSec: null, tag: 'warmup', bodyweightKg: 74 },
+        history,
+        'weighted_bw',
+      ),
+    ).toEqual([]);
+
+    // Heavier working set triggers weight, 1rm, and volume PRs
+    const prs = evaluateSetPRs(
+      { weightKg: 22.5, reps: 8, durationSec: null, tag: 'working', bodyweightKg: 74 },
+      history,
+      'weighted_bw',
+    );
+    expect(prs).toContain('weight');
+    expect(prs).toContain('1rm');
+    expect(prs).toContain('volume');
+
+    // Working-set ghost extraction excludes warmups
+    const ghosts = extractWorkingGhostSets([
+      { setNo: 1, tag: 'warmup' as const },
+      { setNo: 2, tag: 'working' as const },
+      { setNo: 3, tag: 'failure' as const },
+    ]);
+    expect(ghosts.map((g) => g.setNo)).toEqual([2, 3]);
+  });
+
+  it('computes 7-day rolling bodyweight average cleanly across missing days', () => {
+    const out = computeRollingAverage(
+      [
+        { date: '2026-12-23', value: 74.0 },
+        { date: '2026-12-24', value: null },
+        { date: '2026-12-25', value: 74.4 },
+      ],
+      7,
+    );
+    expect(out[2]!.rollingAvg).toBe(74.2);
   });
 });

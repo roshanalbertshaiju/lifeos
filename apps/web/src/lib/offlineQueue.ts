@@ -1,0 +1,155 @@
+import { useEffect, useState } from 'react';
+import { get, set } from 'idb-keyval';
+
+export interface OfflineMutationRecord {
+  id: string;
+  method: 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  path: string;
+  body?: string;
+  createdAt: number;
+}
+
+const OUTBOX_KEY = 'daily-os-offline-outbox-v1';
+const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) || '/api';
+
+type Listener = (count: number, syncing: boolean) => void;
+const listeners = new Set<Listener>();
+let currentSyncing = false;
+
+async function readQueue(): Promise<OfflineMutationRecord[]> {
+  try {
+    const items = await get<OfflineMutationRecord[]>(OUTBOX_KEY);
+    return Array.isArray(items) ? items : [];
+  } catch {
+    return [];
+  }
+}
+
+async function notify(count?: number) {
+  const c = count ?? (await readQueue()).length;
+  for (const fn of listeners) fn(c, currentSyncing);
+}
+
+export async function enqueueOfflineMutation(
+  entry: Omit<OfflineMutationRecord, 'id' | 'createdAt'>,
+): Promise<void> {
+  const queue = await readQueue();
+  queue.push({
+    ...entry,
+    id: crypto.randomUUID(),
+    createdAt: Date.now(),
+  });
+  await set(OUTBOX_KEY, queue);
+  await notify(queue.length);
+}
+
+export async function flushOfflineQueue(
+  getToken: () => Promise<string | null>,
+): Promise<{ syncedCount: number; remainingCount: number }> {
+  if (currentSyncing) {
+    const q = await readQueue();
+    return { syncedCount: 0, remainingCount: q.length };
+  }
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    const q = await readQueue();
+    return { syncedCount: 0, remainingCount: q.length };
+  }
+
+  const queue = await readQueue();
+  if (queue.length === 0) return { syncedCount: 0, remainingCount: 0 };
+
+  currentSyncing = true;
+  await notify(queue.length);
+
+  let syncedCount = 0;
+  const remaining: OfflineMutationRecord[] = [];
+  const token = await getToken();
+
+  try {
+    for (let i = 0; i < queue.length; i++) {
+      const item = queue[i]!;
+      const headers = new Headers();
+      if (item.body) headers.set('Content-Type', 'application/json');
+      if (token) headers.set('Authorization', `Bearer ${token}`);
+
+      try {
+        const res = await fetch(`${API_BASE}${item.path}`, {
+          method: item.method,
+          headers,
+          body: item.body,
+        });
+        if (res.ok || (res.status >= 400 && res.status < 500)) {
+          // 2xx synced, or 4xx unrecoverable client error — remove so queue doesn't stall
+          if (res.ok) syncedCount++;
+        } else {
+          remaining.push(...queue.slice(i));
+          break;
+        }
+      } catch {
+        // Still offline — preserve remainder
+        remaining.push(...queue.slice(i));
+        break;
+      }
+    }
+    await set(OUTBOX_KEY, remaining);
+  } finally {
+    currentSyncing = false;
+    await notify(remaining.length);
+  }
+
+  return { syncedCount, remainingCount: remaining.length };
+}
+
+export function useOfflineSync(
+  getToken: () => Promise<string | null>,
+  onSynced?: () => void,
+) {
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine,
+  );
+  const [pendingCount, setPendingCount] = useState(0);
+  const [isSyncing, setIsSyncing] = useState(false);
+
+  useEffect(() => {
+    const listener: Listener = (count, syncing) => {
+      setPendingCount(count);
+      setIsSyncing(syncing);
+    };
+    listeners.add(listener);
+    void readQueue().then((q) => setPendingCount(q.length));
+
+    const handleOnline = () => {
+      setIsOnline(true);
+      void flushOfflineQueue(getToken).then(({ syncedCount }) => {
+        if (syncedCount > 0) onSynced?.();
+      });
+    };
+    const handleOffline = () => setIsOnline(false);
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+
+    // Attempt initial flush on mount if online
+    if (navigator.onLine) {
+      void flushOfflineQueue(getToken).then(({ syncedCount }) => {
+        if (syncedCount > 0) onSynced?.();
+      });
+    }
+
+    return () => {
+      listeners.delete(listener);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [getToken, onSynced]);
+
+  return {
+    isOnline,
+    pendingCount,
+    isSyncing,
+    flushNow: async () => {
+      const res = await flushOfflineQueue(getToken);
+      if (res.syncedCount > 0) onSynced?.();
+    },
+  };
+}

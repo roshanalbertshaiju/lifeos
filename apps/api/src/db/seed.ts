@@ -16,6 +16,8 @@ import {
   tasks,
   userSettings,
   vaultNotes,
+  workouts,
+  workoutSets,
   workoutTemplates,
 } from '@daily-os/shared';
 import { ensureDbReady, getDb } from './client.js';
@@ -357,7 +359,7 @@ export async function seedUser(userId: string, includeDemo = false) {
   }
 
   if (includeDemo) {
-    // 14-day history for Insights testing
+    // 14-day history for Insights & Workout Ghost History testing
     for (let offset = 1; offset <= 13; offset++) {
       const d = addDays(today, -offset);
       const prev = addDays(d, -1);
@@ -372,11 +374,12 @@ export async function seedUser(userId: string, includeDemo = false) {
           date: d,
           sleepStart,
           sleepEnd,
-          sleepQuality: ((offset % 3) + 3),
+          sleepQuality: (offset % 3) + 3,
           phoneMinsManual: 35 + ((offset * 11) % 65),
-          energyScore: ((offset % 3) + 3),
+          energyScore: (offset % 3) + 3,
           bodyweightKg: (74.6 - offset * 0.03 + (offset % 2) * 0.15).toFixed(2),
           scratchpadMd: `Notes for ${d}: Steady progress on core priorities.`,
+          reflectionWin: offset <= 5 ? `Closed deep work block cleanly on ${d}` : '',
           shutdownDone: true,
         })
         .onConflictDoNothing();
@@ -388,6 +391,75 @@ export async function seedUser(userId: string, includeDemo = false) {
         mode: 'pomodoro',
         note: 'Deep work block',
       });
+
+      // Seed habit completion across past 13 days for heatmap realism
+      for (let hi = 0; hi < seededHabits.length; hi++) {
+        const h = seededHabits[hi]!;
+        const completed = (offset + hi) % 4 !== 0;
+        const target = Number(h.targetValue ?? 1);
+        await db
+          .insert(habitLogs)
+          .values({
+            userId,
+            habitId: h.id,
+            date: d,
+            value: (completed ? target : Math.floor(target * 0.4)).toFixed(2),
+            targetSnapshot: target.toFixed(2),
+            completed,
+          })
+          .onConflictDoNothing();
+      }
+    }
+
+    // Seed 3 historical completed workouts so ghost text + Strength 1RM progression work immediately
+    const existingWorkouts = await db.select().from(workouts).where(eq(workouts.userId, userId));
+    const templates = await db.select().from(workoutTemplates).where(eq(workoutTemplates.userId, userId));
+    const pushTpl = templates.find((t) => t.name === 'Push A');
+    const pullTpl = templates.find((t) => t.name === 'Pull A');
+    const benchId = exMap.get('Bench Press');
+    const dipsId = exMap.get('Weighted Dips');
+    const pullupId = exMap.get('Weighted Pull-Ups');
+
+    if (existingWorkouts.length === 0 && benchId && dipsId && pullupId) {
+      const sessions = [
+        { date: addDays(today, -10), tpl: pushTpl?.id ?? null, bw: '74.50', bench: 77.5, dips: 17.5, pr: false },
+        { date: addDays(today, -6), tpl: pullTpl?.id ?? null, bw: '74.30', bench: 0, dips: 0, pr: false, isPull: true },
+        { date: addDays(today, -3), tpl: pushTpl?.id ?? null, bw: '74.20', bench: 80, dips: 20, pr: true },
+      ];
+
+      for (const s of sessions) {
+        const [wk] = await db
+          .insert(workouts)
+          .values({
+            userId,
+            date: s.date,
+            templateId: s.tpl,
+            status: 'completed',
+            startedAt: new Date(`${s.date}T17:00:00.000Z`),
+            endedAt: new Date(`${s.date}T17:52:00.000Z`),
+            bodyweightKg: s.bw,
+            durationMins: 52,
+            notes: 'Solid progressive overload session',
+          })
+          .returning();
+
+        if (s.isPull) {
+          await db.insert(workoutSets).values([
+            { userId, workoutId: wk!.id, exerciseId: pullupId, exerciseOrder: 0, setNo: 1, weightKg: '0.00', reps: 8, tag: 'warmup', completed: true },
+            { userId, workoutId: wk!.id, exerciseId: pullupId, exerciseOrder: 0, setNo: 2, weightKg: '15.00', reps: 8, tag: 'working', completed: true },
+            { userId, workoutId: wk!.id, exerciseId: pullupId, exerciseOrder: 0, setNo: 3, weightKg: '15.00', reps: 7, tag: 'failure', completed: true },
+          ]);
+        } else {
+          await db.insert(workoutSets).values([
+            { userId, workoutId: wk!.id, exerciseId: benchId, exerciseOrder: 0, setNo: 1, weightKg: '50.00', reps: 10, tag: 'warmup', completed: true },
+            { userId, workoutId: wk!.id, exerciseId: benchId, exerciseOrder: 0, setNo: 2, weightKg: s.bench.toFixed(2), reps: 8, tag: 'working', completed: true, isPr: s.pr, prTypes: s.pr ? ['weight', '1rm'] : null },
+            { userId, workoutId: wk!.id, exerciseId: benchId, exerciseOrder: 0, setNo: 3, weightKg: s.bench.toFixed(2), reps: 7, tag: 'working', completed: true },
+            { userId, workoutId: wk!.id, exerciseId: dipsId, exerciseOrder: 1, setNo: 1, weightKg: '0.00', reps: 8, tag: 'warmup', completed: true },
+            { userId, workoutId: wk!.id, exerciseId: dipsId, exerciseOrder: 1, setNo: 2, weightKg: s.dips.toFixed(2), reps: 8, tag: 'working', completed: true, isPr: s.pr, prTypes: s.pr ? ['weight', '1rm'] : null },
+            { userId, workoutId: wk!.id, exerciseId: dipsId, exerciseOrder: 1, setNo: 3, weightKg: s.dips.toFixed(2), reps: 7, tag: 'failure', completed: true },
+          ]);
+        }
+      }
     }
   }
 }

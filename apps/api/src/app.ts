@@ -13,6 +13,9 @@ import { shutdownRoutes } from './routes/shutdown.js';
 import { libraryRoutes } from './routes/library.js';
 import { vaultRoutes } from './routes/vault.js';
 import { focusRoutes } from './routes/focus.js';
+import { workoutRoutes } from './routes/workouts.js';
+import { insightsRoutes } from './routes/insights.js';
+import { exportRoutes } from './routes/export.js';
 
 export const app = new Hono<{ Variables: AuthVariables }>().basePath('/api');
 
@@ -45,6 +48,9 @@ app.route('/', shutdownRoutes);
 app.route('/', libraryRoutes);
 app.route('/', vaultRoutes);
 app.route('/', focusRoutes);
+app.route('/', workoutRoutes);
+app.route('/', insightsRoutes);
+app.route('/', exportRoutes);
 
 app.onError((err, c) => {
   console.error('[api] Unhandled error:', err);

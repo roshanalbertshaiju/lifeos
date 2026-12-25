@@ -282,4 +282,116 @@ describe('Daily OS Milestone 1 API', () => {
     expect(searchData.notes.some((n: { title: string }) => n.title.includes('Unique Milestone Two'))).toBe(true);
     expect(searchData.scratchpads.some((s: { scratchpadMd: string }) => s.scratchpadMd.includes('Milestone'))).toBe(true);
   });
+
+  it('logs a workout from template, detects PRs excluding warmups, auto-syncs workout habit, and serves Insights + Export ZIP', async () => {
+    const overviewRes = await app.request('/api/workouts/overview');
+    expect(overviewRes.status).toBe(200);
+    const overview = await readJson(overviewRes);
+    const pushTpl = overview.templates.find((t: { name: string }) => t.name === 'Push A');
+    const bench = overview.exercises.find((e: { name: string }) => e.name === 'Bench Press');
+    expect(pushTpl).toBeTruthy();
+    expect(bench).toBeTruthy();
+
+    // Baseline workout 1 (so workout 2 can break a PR against it)
+    const start1 = await app.request('/api/workouts/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ date: '2026-12-20', templateId: pushTpl.id }),
+    });
+    expect(start1.status).toBe(201);
+    const w1 = (await readJson(start1)).workout;
+
+    await app.request(`/api/workouts/${w1.id}/sets`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        exerciseId: bench.id,
+        exerciseOrder: 0,
+        setNo: 1,
+        weightKg: 80,
+        reps: 8,
+        tag: 'working',
+        completed: true,
+      }),
+    });
+    const fin1 = await app.request(`/api/workouts/${w1.id}/finish`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ durationMins: 45 }),
+    });
+    expect(fin1.status).toBe(200);
+
+    // Workout 2: verify ghost history returns 80kg x 8, then beat it with 85kg x 8 (PR!)
+    const start2 = await app.request('/api/workouts/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ date: '2026-12-25', templateId: pushTpl.id }),
+    });
+    expect(start2.status).toBe(201);
+    const start2Data = await readJson(start2);
+    expect(start2Data.ghosts[bench.id][0].weightKg).toBe(80);
+
+    // Warmup set at 90kg should NOT trigger PR, working set at 85kg x 8 SHOULD trigger PR
+    await app.request(`/api/workouts/${start2Data.workout.id}/sets`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        exerciseId: bench.id,
+        exerciseOrder: 0,
+        setNo: 1,
+        weightKg: 90,
+        reps: 5,
+        tag: 'warmup',
+        completed: true,
+      }),
+    });
+    await app.request(`/api/workouts/${start2Data.workout.id}/sets`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        exerciseId: bench.id,
+        exerciseOrder: 0,
+        setNo: 2,
+        weightKg: 85,
+        reps: 8,
+        tag: 'working',
+        completed: true,
+      }),
+    });
+
+    const fin2 = await app.request(`/api/workouts/${start2Data.workout.id}/finish`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ durationMins: 50 }),
+    });
+    expect(fin2.status).toBe(200);
+    const { summary } = await readJson(fin2);
+    expect(summary.prsHit.length).toBe(1);
+    expect(summary.prsHit[0].weightKg).toBe(85);
+    expect(summary.prsHit[0].prTypes).toContain('weight');
+
+    // Verify auto-linked Train habit was checked off on 2026-12-25
+    const todayRes = await app.request('/api/today?date=2026-12-25');
+    const todayData = await readJson(todayRes);
+    const trainHabit = todayData.habits.find((h: { autoSource: string }) => h.autoSource === 'workout');
+    expect(trainHabit.log?.completed).toBe(true);
+
+    // Insights endpoint check
+    const insightsRes = await app.request(`/api/insights?range=30d&exerciseId=${bench.id}`);
+    expect(insightsRes.status).toBe(200);
+    const insights = await readJson(insightsRes);
+    expect(insights.sleep.series.length).toBe(30);
+    expect(insights.phoneVsFocus.source).toBe('manual');
+    expect(insights.strength.series.length).toBeGreaterThanOrEqual(2);
+    expect(insights.weeklyReview.workoutsCompleted).toBeGreaterThanOrEqual(1);
+
+    // Export ZIP endpoint check
+    const exportRes = await app.request('/api/export');
+    expect(exportRes.status).toBe(200);
+    expect(exportRes.headers.get('Content-Type')).toContain('application/zip');
+    const buf = new Uint8Array(await exportRes.arrayBuffer());
+    // ZIP magic bytes: PK\x03\x04
+    expect(buf[0]).toBe(0x50);
+    expect(buf[1]).toBe(0x4b);
+  });
 });

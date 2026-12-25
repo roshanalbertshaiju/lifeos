@@ -157,6 +157,133 @@ export function calculateEpley1RM(weightKg: number, reps: number): number {
   return Math.round(weightKg * (1 + reps / 30) * 10) / 10;
 }
 
+export type ExerciseKind = 'weighted' | 'weighted_bw' | 'bodyweight' | 'timed';
+export type SetTagKind = 'warmup' | 'working' | 'failure';
+
+export interface SetPerformance {
+  weightKg: number | null;
+  reps: number | null;
+  durationSec: number | null;
+  tag: SetTagKind;
+  bodyweightKg?: number | null;
+}
+
+/**
+ * Computes effective external+bodyweight load for PR & 1RM calculations.
+ * Supports negative `weightKg` on `weighted_bw` for assisted pull-ups/dips.
+ */
+export function computeEffectiveLoadKg(
+  exerciseType: ExerciseKind,
+  weightKg: number | null | undefined,
+  bodyweightKg: number | null | undefined,
+): number {
+  const w = weightKg ?? 0;
+  const bw = bodyweightKg ?? 0;
+  if (exerciseType === 'weighted') return Math.max(0, w);
+  if (exerciseType === 'weighted_bw') return Math.max(0, bw + w);
+  if (exerciseType === 'bodyweight') return Math.max(0, bw);
+  return 0;
+}
+
+export type PrType = 'weight' | '1rm' | 'reps' | 'volume' | 'duration';
+
+/**
+ * Evaluates whether a completed set achieves any personal records compared to prior history.
+ * Warmup sets are strictly excluded from PR evaluation.
+ */
+export function evaluateSetPRs(
+  candidate: SetPerformance,
+  history: SetPerformance[],
+  exerciseType: ExerciseKind,
+): PrType[] {
+  if (candidate.tag === 'warmup') return [];
+
+  const validHistory = history.filter((h) => h.tag !== 'warmup');
+  if (validHistory.length === 0) {
+    // First ever working set for this exercise isn't flagged as a broken PR unless there is prior baseline
+    return [];
+  }
+
+  const prs: PrType[] = [];
+
+  if (exerciseType === 'timed') {
+    const curDur = candidate.durationSec ?? 0;
+    const maxDur = validHistory.reduce((m, h) => Math.max(m, h.durationSec ?? 0), 0);
+    if (curDur > maxDur && curDur > 0) prs.push('duration');
+    return prs;
+  }
+
+  const curReps = candidate.reps ?? 0;
+  if (curReps <= 0) return [];
+
+  if (exerciseType === 'bodyweight') {
+    const maxReps = validHistory.reduce((m, h) => Math.max(m, h.reps ?? 0), 0);
+    if (curReps > maxReps) prs.push('reps');
+    return prs;
+  }
+
+  const curLoad = computeEffectiveLoadKg(exerciseType, candidate.weightKg, candidate.bodyweightKg);
+  const cur1RM = calculateEpley1RM(curLoad, curReps);
+  const curVol = curLoad * curReps;
+
+  let maxLoad = 0;
+  let max1RM = 0;
+  let maxVol = 0;
+  let maxRepsAtOrAboveLoad = 0;
+  let hasComparableLoad = false;
+
+  for (const h of validHistory) {
+    const hReps = h.reps ?? 0;
+    if (hReps <= 0) continue;
+    const hLoad = computeEffectiveLoadKg(exerciseType, h.weightKg, h.bodyweightKg);
+    maxLoad = Math.max(maxLoad, hLoad);
+    max1RM = Math.max(max1RM, calculateEpley1RM(hLoad, hReps));
+    maxVol = Math.max(maxVol, hLoad * hReps);
+    if (hLoad >= curLoad - 0.01) {
+      hasComparableLoad = true;
+      maxRepsAtOrAboveLoad = Math.max(maxRepsAtOrAboveLoad, hReps);
+    }
+  }
+
+  if (curLoad > maxLoad && curLoad > 0) prs.push('weight');
+  if (cur1RM > max1RM && cur1RM > 0) prs.push('1rm');
+  if (hasComparableLoad && curReps > maxRepsAtOrAboveLoad) prs.push('reps');
+  if (curVol > maxVol && curVol > 0) prs.push('volume');
+
+  return prs;
+}
+
+/**
+ * Extracts only working/failure sets from a previous session in set order
+ * so extra warmups never shift ghost alignment off by one.
+ */
+export function extractWorkingGhostSets<T extends { tag: SetTagKind; setNo: number }>(
+  previousSets: T[],
+): T[] {
+  return previousSets
+    .filter((s) => s.tag !== 'warmup')
+    .sort((a, b) => a.setNo - b.setNo);
+}
+
+/** Computes a rolling moving average over nullable numeric daily points. */
+export function computeRollingAverage(
+  points: Array<{ date: string; value: number | null }>,
+  windowSize = 7,
+): Array<{ date: string; value: number | null; rollingAvg: number | null }> {
+  return points.map((pt, idx) => {
+    const start = Math.max(0, idx - windowSize + 1);
+    const slice = points
+      .slice(start, idx + 1)
+      .map((p) => p.value)
+      .filter((v): v is number => v !== null);
+    const avg =
+      slice.length > 0
+        ? Math.round((slice.reduce((a, b) => a + b, 0) / slice.length) * 100) / 100
+        : null;
+    return { ...pt, rollingAvg: avg };
+  });
+}
+
 export interface ParsedQuickTask {
   title: string;
   listName: string;
