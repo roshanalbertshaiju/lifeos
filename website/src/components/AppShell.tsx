@@ -6,6 +6,7 @@ import {
   Command,
   Dumbbell,
   LayoutGrid,
+  LogOut,
   Moon,
   Plus,
   Settings,
@@ -22,6 +23,8 @@ interface AppShellProps {
   onOpenCommand: () => void;
   authMode?: string;
   driver?: string;
+  userEmail?: string | null;
+  onSignOut?: () => void;
   isOnline?: boolean;
   pendingSyncCount?: number;
   isSyncing?: boolean;
@@ -42,6 +45,8 @@ export function AppShell({
   onOpenCommand,
   authMode,
   driver,
+  userEmail,
+  onSignOut,
   isOnline = true,
   pendingSyncCount = 0,
   isSyncing = false,
@@ -167,6 +172,18 @@ export function AppShell({
             >
               <Settings className="w-3.5 h-3.5" />
             </button>
+            {onSignOut && (
+              <button
+                type="button"
+                onClick={onSignOut}
+                className="os-snap px-3 py-2 text-xs well well-interactive cursor-pointer"
+                style={{ color: 'var(--os-ink-muted)' }}
+                aria-label="Sign out"
+                title={userEmail ? `Sign out (${userEmail})` : 'Sign out'}
+              >
+                <LogOut className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
           <div
             className="flex items-center justify-between px-1.5 text-[11px]"

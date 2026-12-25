@@ -8,7 +8,11 @@ healthRoutes.get('/health', (c) => {
   return c.json({
     ok: true,
     driver: getDriverMode(),
-    authMode: process.env.SUPABASE_URL ? 'supabase' : isDevBypassEnabled() ? 'dev-bypass' : 'unconfigured',
+    authMode: isDevBypassEnabled()
+      ? 'dev-bypass'
+      : process.env.SUPABASE_URL
+        ? 'supabase'
+        : 'unconfigured',
     timestamp: new Date().toISOString(),
   });
 });

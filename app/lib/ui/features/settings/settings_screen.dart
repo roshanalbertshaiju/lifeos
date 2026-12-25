@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../../data/models/daily_os_models.dart';
+import '../../../data/services/api_client.dart';
+import '../../../data/services/supabase_config.dart';
 import '../../core/app_controller.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
@@ -37,11 +39,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final s = await widget.controller.repo.getSettings();
       if (mounted) setState(() => _settings = s);
     } catch (_) {
-      // Offline or unreachable server
+      // Offline or unauthenticated
     }
   }
 
-  Future<void> _saveApiUrl() async {
+  Future<void> _saveApiUrl([String? override]) async {
+    if (override != null) _urlCtrl.text = override;
     setState(() => _savingUrl = true);
     try {
       await widget.controller.setApiBaseUrl(_urlCtrl.text);
@@ -73,6 +76,43 @@ class _SettingsScreenState extends State<SettingsScreen> {
           return ListView(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
             children: [
+              // Account / Supabase Session Card
+              if (c.isAuthenticated) ...[
+                ObsidianCard(
+                  variant: ObsidianSurfaceVariant.raised,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const SectionMonoLabel('Signed In Account'),
+                            const SizedBox(height: 4),
+                            Text(
+                              c.userEmail ?? 'Authenticated User',
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: p.ink),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      CarvedWell(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                        borderColor: p.borderStrong,
+                        onTap: () async {
+                          await c.signOut();
+                          if (context.mounted) Navigator.of(context).pop();
+                        },
+                        child: Text('Sign Out', style: OsTheme.mono(context, size: 11.5, color: p.inkSecondary)),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+              ],
+
               // API Server Connection Card
               ObsidianCard(
                 variant: ObsidianSurfaceVariant.raised,
@@ -108,11 +148,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ],
                     ),
                     const SizedBox(height: 10),
-                    Text(
-                      'Connect to your local Daily OS API (e.g. http://10.0.2.2:3001/api on Android emulator, or your LAN IP / Vercel URL).',
-                      style: TextStyle(fontSize: 12.5, color: p.inkMuted),
-                    ),
-                    const SizedBox(height: 10),
                     CarvedWell(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                       child: TextField(
@@ -122,14 +157,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                     ),
                     const SizedBox(height: 10),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: PrimarySilverButton(
-                        label: 'Save & Test Connection',
-                        compact: true,
-                        loading: _savingUrl,
-                        onPressed: _saveApiUrl,
-                      ),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      alignment: WrapAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            CarvedWell(
+                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                              onTap: () => _saveApiUrl(SupabaseConfig.productionApiBaseUrl),
+                              child: Text('Vercel Prod', style: OsTheme.mono(context, size: 11, color: p.inkMuted)),
+                            ),
+                            const SizedBox(width: 6),
+                            CarvedWell(
+                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                              onTap: () => _saveApiUrl(ApiClient.localDevBaseUrl()),
+                              child: Text('Local Dev', style: OsTheme.mono(context, size: 11, color: p.inkMuted)),
+                            ),
+                          ],
+                        ),
+                        PrimarySilverButton(
+                          label: 'Save & Test',
+                          compact: true,
+                          loading: _savingUrl,
+                          onPressed: () => _saveApiUrl(),
+                        ),
+                      ],
                     ),
                   ],
                 ),

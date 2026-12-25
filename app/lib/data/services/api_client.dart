@@ -2,14 +2,19 @@ import 'dart:convert';
 import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'supabase_config.dart';
 
 /// Stateless HTTP service communicating with the shared `@daily-os/api` server.
 class ApiClient {
-  ApiClient({http.Client? httpClient, String? baseUrl})
-      : _client = httpClient ?? http.Client(),
+  ApiClient({
+    http.Client? httpClient,
+    String? baseUrl,
+    this.tokenProvider,
+  })  : _client = httpClient ?? http.Client(),
         _baseUrl = baseUrl ?? defaultBaseUrl();
 
   final http.Client _client;
+  final Future<String?> Function()? tokenProvider;
   String _baseUrl;
 
   String get baseUrl => _baseUrl;
@@ -22,10 +27,15 @@ class ApiClient {
   }
 
   static String defaultBaseUrl() {
+    const fromEnv = String.fromEnvironment('API_BASE_URL');
+    if (fromEnv.isNotEmpty) return fromEnv;
+    return SupabaseConfig.productionApiBaseUrl;
+  }
+
+  static String localDevBaseUrl() {
     if (kIsWeb) return 'http://localhost:3001/api';
     try {
       if (Platform.isAndroid) {
-        // Android emulator maps host localhost to 10.0.2.2
         return 'http://10.0.2.2:3001/api';
       }
     } catch (_) {
@@ -34,10 +44,22 @@ class ApiClient {
     return 'http://localhost:3001/api';
   }
 
+  Future<Map<String, String>> _headers({bool jsonBody = false}) async {
+    final map = <String, String>{
+      'Accept': 'application/json',
+      if (jsonBody) 'Content-Type': 'application/json; charset=UTF-8',
+    };
+    final token = await tokenProvider?.call();
+    if (token != null && token.isNotEmpty) {
+      map['Authorization'] = 'Bearer $token';
+    }
+    return map;
+  }
+
   Future<Map<String, dynamic>> getJson(String path) async {
     final res = await _client.get(
       Uri.parse('$_baseUrl$path'),
-      headers: const {'Accept': 'application/json'},
+      headers: await _headers(),
     );
     return _decode(res);
   }
@@ -45,10 +67,7 @@ class ApiClient {
   Future<Map<String, dynamic>> postJson(String path, Map<String, dynamic> body) async {
     final res = await _client.post(
       Uri.parse('$_baseUrl$path'),
-      headers: const {
-        'Content-Type': 'application/json; charset=UTF-8',
-        'Accept': 'application/json',
-      },
+      headers: await _headers(jsonBody: true),
       body: jsonEncode(body),
     );
     return _decode(res);
@@ -57,10 +76,7 @@ class ApiClient {
   Future<Map<String, dynamic>> putJson(String path, Map<String, dynamic> body) async {
     final res = await _client.put(
       Uri.parse('$_baseUrl$path'),
-      headers: const {
-        'Content-Type': 'application/json; charset=UTF-8',
-        'Accept': 'application/json',
-      },
+      headers: await _headers(jsonBody: true),
       body: jsonEncode(body),
     );
     return _decode(res);
@@ -69,10 +85,7 @@ class ApiClient {
   Future<Map<String, dynamic>> patchJson(String path, Map<String, dynamic> body) async {
     final res = await _client.patch(
       Uri.parse('$_baseUrl$path'),
-      headers: const {
-        'Content-Type': 'application/json; charset=UTF-8',
-        'Accept': 'application/json',
-      },
+      headers: await _headers(jsonBody: true),
       body: jsonEncode(body),
     );
     return _decode(res);
@@ -81,7 +94,7 @@ class ApiClient {
   Future<Map<String, dynamic>> deleteJson(String path) async {
     final res = await _client.delete(
       Uri.parse('$_baseUrl$path'),
-      headers: const {'Accept': 'application/json'},
+      headers: await _headers(),
     );
     return _decode(res);
   }

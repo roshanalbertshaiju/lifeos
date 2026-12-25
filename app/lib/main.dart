@@ -1,13 +1,16 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'data/repositories/daily_os_repository.dart';
 import 'data/services/api_client.dart';
+import 'data/services/supabase_config.dart';
 import 'ui/core/app_controller.dart';
 import 'ui/core/theme.dart';
+import 'ui/features/auth/auth_screen.dart';
 import 'ui/features/shell/daily_os_shell.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(
@@ -17,8 +20,26 @@ void main() {
       systemNavigationBarIconBrightness: Brightness.light,
     ),
   );
+
+  var supabaseReady = false;
+  if (SupabaseConfig.isConfigured) {
+    await Supabase.initialize(
+      url: SupabaseConfig.supabaseUrl,
+      publishableKey: SupabaseConfig.supabasePublishableKey,
+    );
+    supabaseReady = true;
+  }
+
+  final apiClient = ApiClient(
+    tokenProvider: () async {
+      if (!supabaseReady) return null;
+      return Supabase.instance.client.auth.currentSession?.accessToken;
+    },
+  );
+
   final controller = AppController(
-    repo: DailyOsRepository(apiClient: ApiClient()),
+    repo: DailyOsRepository(apiClient: apiClient),
+    supabaseEnabled: supabaseReady,
   );
   unawaited(controller.init());
   runApp(DailyOsApp(controller: controller));
@@ -40,7 +61,13 @@ class DailyOsApp extends StatelessWidget {
           themeMode: controller.themeMode,
           theme: OsTheme.build(OsPalette.light),
           darkTheme: OsTheme.build(OsPalette.dark),
-          home: DailyOsShell(controller: controller),
+          home: !controller.initialized
+              ? const Scaffold(
+                  body: Center(child: CircularProgressIndicator(strokeWidth: 1.8)),
+                )
+              : controller.requiresSignIn
+                  ? AuthScreen(controller: controller)
+                  : DailyOsShell(controller: controller),
         );
       },
     );

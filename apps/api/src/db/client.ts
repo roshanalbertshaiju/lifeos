@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PGlite } from '@electric-sql/pglite';
-import { drizzle as drizzlePglite, type PgliteDatabase } from 'drizzle-orm/pglite';
+import type { PGlite } from '@electric-sql/pglite';
+import type { PgliteDatabase } from 'drizzle-orm/pglite';
 import { drizzle as drizzlePostgres, type PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { schema } from '@daily-os/shared';
@@ -38,31 +38,45 @@ export function getDb(): AppDb {
     return dbInstance;
   }
 
-  driverMode = 'pglite';
-  const dataDir =
-    process.env.PGLITE_DATA_DIR === 'memory'
-      ? undefined
-      : process.env.PGLITE_DATA_DIR || path.join(repoRoot, '.local-pgdata');
-
-  if (dataDir) {
-    fs.mkdirSync(dataDir, { recursive: true });
-  }
-  pgliteClient = new PGlite(dataDir);
-  dbInstance = drizzlePglite(pgliteClient, { schema });
-  return dbInstance;
+  throw new Error('Local PGlite database not initialized yet. Ensure ensureDbReady() has been awaited.');
 }
 
 /**
  * Ensures tables exist when using local PGlite (zero-setup dev & tests).
- * Splits Drizzle's generated SQL by `--> statement-breakpoint` and runs idempotently.
+ * Dynamically imports PGlite ONLY when DATABASE_URL is absent so Vercel
+ * serverless functions using Supabase Postgres never bundle/load PGlite WASM.
  */
 export async function ensureDbReady(): Promise<void> {
+  if (process.env.DATABASE_URL) {
+    getDb();
+    return;
+  }
+
   if (initPromise) return initPromise;
 
   initPromise = (async () => {
-    getDb();
-    if (!pgliteClient) return; // External Postgres uses explicit drizzle-kit / db:migrate
+    driverMode = 'pglite';
+    const [{ PGlite: PGliteCtor }, { drizzle: drizzlePglite }] = await Promise.all([
+      import('@electric-sql/pglite'),
+      import('drizzle-orm/pglite'),
+    ]);
 
+    let dataDir: string | undefined =
+      process.env.PGLITE_DATA_DIR === 'memory'
+        ? undefined
+        : process.env.PGLITE_DATA_DIR || path.join(repoRoot, '.local-pgdata');
+
+    if (dataDir) {
+      try {
+        fs.mkdirSync(dataDir, { recursive: true });
+      } catch {
+        // Fallback to in-memory PGlite on read-only serverless filesystems
+        dataDir = undefined;
+      }
+    }
+
+    pgliteClient = new PGliteCtor(dataDir);
+    dbInstance = drizzlePglite(pgliteClient, { schema });
     await pgliteClient.waitReady;
 
     // Quick check if core tables already exist

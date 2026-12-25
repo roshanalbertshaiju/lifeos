@@ -1,17 +1,21 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../data/repositories/daily_os_repository.dart';
+import '../../data/services/supabase_config.dart';
 
-/// Global app state: theme mode, configurable API base URL, active logical date,
-/// global Focus Timer, and cross-tab refresh trigger.
+/// Global app state: theme mode, Supabase Auth session, configurable API base URL,
+/// active logical date, global Focus Timer, and cross-tab refresh trigger.
 class AppController extends ChangeNotifier {
-  AppController({required this.repo});
+  AppController({required this.repo, this.supabaseEnabled = false});
 
   static const _prefTheme = 'daily_os_theme';
   static const _prefApiUrl = 'daily_os_api_url';
 
   final DailyOsRepository repo;
+  final bool supabaseEnabled;
 
   ThemeMode _themeMode = ThemeMode.dark;
   ThemeMode get themeMode => _themeMode;
@@ -22,15 +26,33 @@ class AppController extends ChangeNotifier {
   int _revision = 0;
   int get revision => _revision;
 
-  String _healthDriver = 'pglite';
+  String _healthDriver = 'postgres';
+  String _authMode = 'supabase';
   bool _isConnected = false;
+  bool _initialized = false;
+
   String get healthDriver => _healthDriver;
+  String get authMode => _authMode;
   bool get isConnected => _isConnected;
+  bool get initialized => _initialized;
+
+  Session? _session;
+  StreamSubscription<AuthState>? _authSub;
+
+  Session? get session => _session;
+  String? get userEmail => _session?.user.email;
+  bool get isAuthenticated => _session != null;
+
+  bool get requiresSignIn {
+    if (!supabaseEnabled) return false;
+    if (_authMode == 'dev-bypass') return false;
+    return !isAuthenticated;
+  }
 
   // Global Focus Timer state
   bool _focusActive = false;
   bool _focusRunning = false;
-  String _focusMode = 'pomodoro'; // pomodoro | stopwatch
+  String _focusMode = 'pomodoro';
   int _focusTargetSec = 25 * 60;
   int _focusAccumulatedSec = 0;
   DateTime? _focusStartedAt;
@@ -77,8 +99,20 @@ class AppController extends ChangeNotifier {
     if (savedUrl != null && savedUrl.trim().isNotEmpty) {
       repo.client.setBaseUrl(savedUrl);
     }
-    notifyListeners();
+
+    if (supabaseEnabled) {
+      final auth = Supabase.instance.client.auth;
+      _session = auth.currentSession;
+      _authSub = auth.onAuthStateChange.listen((data) {
+        _session = data.session;
+        _revision++;
+        notifyListeners();
+      });
+    }
+
     await checkHealth();
+    _initialized = true;
+    notifyListeners();
   }
 
   Future<void> checkHealth() async {
@@ -86,10 +120,53 @@ class AppController extends ChangeNotifier {
       final h = await repo.getHealth();
       _isConnected = h.ok;
       _healthDriver = h.driver;
+      _authMode = h.authMode;
     } catch (_) {
       _isConnected = false;
+      // Keep supabase auth requirement when pointing at non-localhost servers
+      final url = repo.client.baseUrl;
+      final isLocal = url.contains('localhost') || url.contains('127.0.0.1') || url.contains('10.0.2.2');
+      _authMode = isLocal ? 'dev-bypass' : 'supabase';
     }
     notifyListeners();
+  }
+
+  Future<void> signInWithGoogle() async {
+    if (!supabaseEnabled) throw Exception('Supabase is not configured.');
+    await Supabase.instance.client.auth.signInWithOAuth(
+      OAuthProvider.google,
+      redirectTo: kIsWeb ? null : SupabaseConfig.oauthRedirectUrl,
+      authScreenLaunchMode: LaunchMode.externalApplication,
+    );
+  }
+
+  Future<void> signInWithEmail(String email, String password) async {
+    if (!supabaseEnabled) throw Exception('Supabase is not configured.');
+    final res = await Supabase.instance.client.auth.signInWithPassword(
+      email: email.trim(),
+      password: password,
+    );
+    _session = res.session;
+    bumpRevision();
+  }
+
+  Future<bool> signUpWithEmail(String email, String password) async {
+    if (!supabaseEnabled) throw Exception('Supabase is not configured.');
+    final res = await Supabase.instance.client.auth.signUp(
+      email: email.trim(),
+      password: password,
+      emailRedirectTo: kIsWeb ? null : SupabaseConfig.oauthRedirectUrl,
+    );
+    _session = res.session;
+    if (_session != null) bumpRevision();
+    return _session != null;
+  }
+
+  Future<void> signOut() async {
+    if (!supabaseEnabled) return;
+    await Supabase.instance.client.auth.signOut();
+    _session = null;
+    bumpRevision();
   }
 
   Future<void> setApiBaseUrl(String url) async {
@@ -204,6 +281,7 @@ class AppController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _authSub?.cancel();
     _ticker?.cancel();
     super.dispose();
   }
