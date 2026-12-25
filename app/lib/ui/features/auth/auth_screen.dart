@@ -28,21 +28,6 @@ class _AuthScreenState extends State<AuthScreen> {
     super.dispose();
   }
 
-  Future<void> _googleSignIn() async {
-    setState(() {
-      _busy = true;
-      _errorMsg = null;
-      _infoMsg = null;
-    });
-    try {
-      await widget.controller.signInWithGoogle();
-    } catch (e) {
-      if (mounted) setState(() => _errorMsg = e.toString().replaceFirst('Exception: ', ''));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
   Future<void> _submitEmail() async {
     final email = _emailCtrl.text.trim();
     final pass = _passCtrl.text;
@@ -118,32 +103,11 @@ class _AuthScreenState extends State<AuthScreen> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Sign in to sync with your Vercel & Supabase workspace.',
+                      'Sign in with email to sync with your workspace.',
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 12.5, color: p.inkMuted),
                     ),
                     const SizedBox(height: 20),
-
-                    // Google OAuth Primary CTA
-                    PrimarySilverButton(
-                      label: 'Continue with Google',
-                      icon: Icons.g_mobiledata_rounded,
-                      loading: _busy,
-                      onPressed: _googleSignIn,
-                    ),
-                    const SizedBox(height: 18),
-
-                    Row(
-                      children: [
-                        Expanded(child: Divider(color: p.border, height: 1)),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          child: Text('OR EMAIL', style: OsTheme.mono(context, size: 10, color: p.inkDim)),
-                        ),
-                        Expanded(child: Divider(color: p.border, height: 1)),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
 
                     // Mode Toggle
                     CarvedWell(
@@ -234,21 +198,12 @@ class _AuthScreenState extends State<AuthScreen> {
                         onSubmitted: (_) => _submitEmail(),
                       ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 18),
 
-                    ShadowRowCard(
-                      highlighted: true,
-                      onTap: _busy ? null : _submitEmail,
-                      child: Center(
-                        child: Text(
-                          _busy
-                              ? 'Authenticating...'
-                              : _mode == 'signin'
-                                  ? 'Sign In with Email'
-                                  : 'Create Account',
-                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.ink),
-                        ),
-                      ),
+                    PrimarySilverButton(
+                      label: _mode == 'signin' ? 'Sign In' : 'Create Account',
+                      loading: _busy,
+                      onPressed: _submitEmail,
                     ),
                     const SizedBox(height: 14),
 

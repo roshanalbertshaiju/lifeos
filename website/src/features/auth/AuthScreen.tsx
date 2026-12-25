@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ObsidianTile } from '@/components/ObsidianTile';
-import { signInWithEmail, signInWithGoogle, signUpWithEmail } from '@/lib/supabase';
+import { signInWithEmail, signUpWithEmail } from '@/lib/supabase';
 
 export function AuthScreen() {
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
@@ -9,18 +9,6 @@ export function AuthScreen() {
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
-
-  const handleGoogle = async () => {
-    setBusy(true);
-    setErrorMsg(null);
-    setInfoMsg(null);
-    try {
-      await signInWithGoogle();
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Google sign-in failed');
-      setBusy(false);
-    }
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -71,43 +59,6 @@ export function AuthScreen() {
           <p className="text-xs" style={{ color: 'var(--os-ink-muted)' }}>
             Sign in to sync your habits, tasks, workouts &amp; insights.
           </p>
-        </div>
-
-        {/* Google OAuth Button */}
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void handleGoogle()}
-          className="os-snap chrome-btn w-full py-2.5 px-4 rounded-[10px] text-[13px] font-semibold cursor-pointer flex items-center justify-center gap-2.5 disabled:opacity-50"
-        >
-          <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-            <path
-              fill="currentColor"
-              d="M21.35 11.1h-9.18v2.98h5.27c-.23 1.24-.93 2.29-1.98 3v2.49h3.2c1.87-1.72 2.95-4.26 2.95-7.27 0-.42-.04-.82-.26-1.2z"
-            />
-            <path
-              fill="currentColor"
-              d="M12.17 22c2.67 0 4.91-.88 6.55-2.43l-3.2-2.49c-.89.6-2.02.95-3.35.95-2.58 0-4.77-1.74-5.55-4.08H3.31v2.57A9.89 9.89 0 0 0 12.17 22z"
-            />
-            <path
-              fill="currentColor"
-              d="M6.62 13.95a5.94 5.94 0 0 1 0-3.9V7.48H3.31a9.9 9.9 0 0 0 0 9.04l3.31-2.57z"
-            />
-            <path
-              fill="currentColor"
-              d="M12.17 5.97c1.45 0 2.76.5 3.79 1.48l2.84-2.84C17.07 2.99 14.84 2 12.17 2a9.89 9.89 0 0 0-8.86 5.48l3.31 2.57c.78-2.34 2.97-4.08 5.55-4.08z"
-            />
-          </svg>
-          <span>Continue with Google</span>
-        </button>
-
-        {/* Hairline Divider */}
-        <div className="flex items-center gap-3">
-          <div className="flex-1 h-px" style={{ background: 'var(--os-border)' }} />
-          <span className="os-mono text-[10px] uppercase tracking-[0.12em]" style={{ color: 'var(--os-ink-dim)' }}>
-            or email
-          </span>
-          <div className="flex-1 h-px" style={{ background: 'var(--os-border)' }} />
         </div>
 
         {/* Mode Toggle */}
@@ -194,14 +145,9 @@ export function AuthScreen() {
           <button
             type="submit"
             disabled={busy}
-            className="os-snap shadow-item w-full py-2.5 text-[13px] font-semibold cursor-pointer disabled:opacity-50"
-            style={{
-              background: 'var(--os-inset-active)',
-              borderColor: 'var(--os-border-strong)',
-              color: 'var(--os-ink)',
-            }}
+            className="os-snap chrome-btn w-full py-2.5 rounded-[10px] text-[13px] font-semibold cursor-pointer disabled:opacity-50"
           >
-            {busy ? 'Authenticating...' : mode === 'signin' ? 'Sign In with Email' : 'Create Account'}
+            {busy ? 'Authenticating...' : mode === 'signin' ? 'Sign In' : 'Create Account'}
           </button>
         </form>
       </ObsidianTile>

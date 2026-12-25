@@ -131,15 +131,6 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> signInWithGoogle() async {
-    if (!supabaseEnabled) throw Exception('Supabase is not configured.');
-    await Supabase.instance.client.auth.signInWithOAuth(
-      OAuthProvider.google,
-      redirectTo: kIsWeb ? null : SupabaseConfig.oauthRedirectUrl,
-      authScreenLaunchMode: LaunchMode.externalApplication,
-    );
-  }
-
   Future<void> signInWithEmail(String email, String password) async {
     if (!supabaseEnabled) throw Exception('Supabase is not configured.');
     final res = await Supabase.instance.client.auth.signInWithPassword(

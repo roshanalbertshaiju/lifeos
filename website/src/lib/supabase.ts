@@ -25,18 +25,6 @@ export async function getAccessToken(): Promise<string | null> {
   return data.session?.access_token ?? null;
 }
 
-export async function signInWithGoogle() {
-  const supabase = getSupabaseBrowserClient();
-  if (!supabase) throw new Error('Supabase auth is not configured.');
-  const { error } = await supabase.auth.signInWithOAuth({
-    provider: 'google',
-    options: {
-      redirectTo: window.location.origin,
-    },
-  });
-  if (error) throw error;
-}
-
 export async function signInWithEmail(email: string, password: string) {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error('Supabase auth is not configured.');
