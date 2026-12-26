@@ -185,6 +185,8 @@ export class GeminiLiveVoiceSession {
   private rafId: number | null = null;
   private analyserBins: Uint8Array<ArrayBuffer> | null = null;
 
+  private workletLoaded = false;
+  private audioPrepared = false;
   private state: LiveSessionState = 'idle';
   private muted = false;
   private setupReady = false;
@@ -211,20 +213,13 @@ export class GeminiLiveVoiceSession {
     return this.muted;
   }
 
-  async connect(options: GeminiLiveConnectOptions): Promise<void> {
-    if (options.callbacks) {
-      this.callbacks = options.callbacks;
-    }
-    this.closingIntentionally = false;
-    this.hangupPending = false;
-    this.hangupTurnDone = false;
-    this.cancelledToolIds.clear();
-    this.clearHangupTimers();
-    this.setupReady = false;
-    this.muted = false;
-    this.userCaption = '';
-    this.assistantCaption = '';
-    this.setState('connecting');
+  /**
+   * Acquires microphone + initializes AudioContexts & AudioWorklet module.
+   * Can be invoked in parallel with fetching the backend ephemeral token to
+   * cut Live Talk startup latency.
+   */
+  async prepareAudio(): Promise<void> {
+    if (this.audioPrepared) return;
 
     if (typeof window === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       const msg = 'Microphone capture is not supported in this browser.';
@@ -233,7 +228,6 @@ export class GeminiLiveVoiceSession {
       throw new Error(msg);
     }
 
-    // 1. Acquire microphone & initialize audio contexts inside user gesture
     try {
       this.micStream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -255,7 +249,9 @@ export class GeminiLiveVoiceSession {
       throw new Error(msg);
     }
 
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     this.captureCtx = new AudioCtx();
     this.playbackCtx = new AudioCtx({ sampleRate: OUTPUT_PCM_SAMPLE_RATE });
     if (this.captureCtx.state === 'suspended') {
@@ -273,6 +269,39 @@ export class GeminiLiveVoiceSession {
     this.analyserBins = new Uint8Array(new ArrayBuffer(this.playbackAnalyser.frequencyBinCount));
     this.playbackGain.connect(this.playbackAnalyser);
     this.playbackAnalyser.connect(this.playbackCtx.destination);
+
+    // Preload AudioWorklet module while token fetch is still in flight
+    if (this.captureCtx.audioWorklet && !this.workletLoaded) {
+      const blob = new Blob([CAPTURE_WORKLET_SOURCE], { type: 'application/javascript' });
+      const url = URL.createObjectURL(blob);
+      try {
+        await this.captureCtx.audioWorklet.addModule(url);
+        this.workletLoaded = true;
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }
+
+    this.audioPrepared = true;
+  }
+
+  async connect(options: GeminiLiveConnectOptions): Promise<void> {
+    if (options.callbacks) {
+      this.callbacks = options.callbacks;
+    }
+    this.closingIntentionally = false;
+    this.hangupPending = false;
+    this.hangupTurnDone = false;
+    this.cancelledToolIds.clear();
+    this.clearHangupTimers();
+    this.setupReady = false;
+    this.muted = false;
+    this.userCaption = '';
+    this.assistantCaption = '';
+    this.setState('connecting');
+
+    // 1. Ensure microphone & audio contexts are ready (instant if prepareAudio() already ran)
+    await this.prepareAudio();
 
     // 2. Connect directly to Gemini Live API constrained endpoint using ephemeral token
     const apiVersion = options.apiVersion ?? 'v1beta';
@@ -664,12 +693,15 @@ export class GeminiLiveVoiceSession {
     this.micSource = this.captureCtx.createMediaStreamSource(this.micStream);
 
     if (this.captureCtx.audioWorklet) {
-      const blob = new Blob([CAPTURE_WORKLET_SOURCE], { type: 'application/javascript' });
-      const url = URL.createObjectURL(blob);
-      try {
-        await this.captureCtx.audioWorklet.addModule(url);
-      } finally {
-        URL.revokeObjectURL(url);
+      if (!this.workletLoaded) {
+        const blob = new Blob([CAPTURE_WORKLET_SOURCE], { type: 'application/javascript' });
+        const url = URL.createObjectURL(blob);
+        try {
+          await this.captureCtx.audioWorklet.addModule(url);
+          this.workletLoaded = true;
+        } finally {
+          URL.revokeObjectURL(url);
+        }
       }
 
       const worklet = new AudioWorkletNode(this.captureCtx, 'daily-os-pcm-capture', {
@@ -873,6 +905,8 @@ export class GeminiLiveVoiceSession {
     }
 
     this.setupReady = false;
+    this.audioPrepared = false;
+    this.workletLoaded = false;
     this.latestInputLevel = 0;
     this.callbacks.onLevels?.({ input: 0, output: 0 });
     this.setState(finalState);

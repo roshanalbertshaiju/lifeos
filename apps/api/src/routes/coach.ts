@@ -11,12 +11,22 @@ import {
   getCoachStatus,
   runCoachChat,
 } from '../services/geminiCoach.js';
+import { warmDailyOsCoachContext } from '../services/coachContext.js';
 import { executeCoachTaskTool } from '../services/coachTools.js';
 
 export const coachRoutes = new Hono<{ Variables: AuthVariables }>();
 
 coachRoutes.get('/coach/status', (c) => {
-  return c.json(getCoachStatus());
+  const status = getCoachStatus();
+  const warm = c.req.query('warm');
+  const date = c.req.query('date');
+  if (status.configured && warm === '1') {
+    const userId = c.get('userId');
+    if (userId) {
+      warmDailyOsCoachContext(userId, date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined);
+    }
+  }
+  return c.json(status);
 });
 
 coachRoutes.post('/coach/chat', async (c) => {

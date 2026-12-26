@@ -175,9 +175,9 @@ export function CoachView({
   }, []);
 
   const statusQuery = useQuery({
-    queryKey: ['coach-status'],
-    queryFn: api.getCoachStatus,
-    staleTime: 60_000,
+    queryKey: ['coach-status', currentDate],
+    queryFn: () => api.getCoachStatus(currentDate, true),
+    staleTime: 20_000,
   });
 
   const todayQuery = useQuery({

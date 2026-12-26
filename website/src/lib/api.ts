@@ -946,7 +946,13 @@ export const api = {
     apiFetch<DayDossierPayloadDto>(`/day/${encodeURIComponent(date)}`),
 
   // Gemini Daily OS Coach
-  getCoachStatus: () => apiFetch<CoachStatusDto>('/coach/status'),
+  getCoachStatus: (date?: string, warm = false) => {
+    const params = new URLSearchParams();
+    if (date) params.set('date', date);
+    if (warm) params.set('warm', '1');
+    const qs = params.toString();
+    return apiFetch<CoachStatusDto>(`/coach/status${qs ? `?${qs}` : ''}`);
+  },
 
   sendCoachMessage: (payload: CoachChatRequestInput, signal?: AbortSignal) =>
     apiFetch<CoachChatResponseDto>('/coach/chat', {

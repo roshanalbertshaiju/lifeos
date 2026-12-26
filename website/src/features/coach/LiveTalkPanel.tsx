@@ -192,60 +192,67 @@ export function LiveTalkPanel({
       setMuted(false);
       setCaptions({ user: '', assistant: '' });
       setElapsedSec(0);
-      setConnectStage('Syncing Daily OS context…');
+      setConnectStage('Connecting mic & live channel…');
       setState('connecting');
 
+      const session = new GeminiLiveVoiceSession({
+        onStateChange: (next) => {
+          if (!mountedRef.current || attemptIdRef.current !== attemptId) return;
+          setState(next);
+          if (next === 'muted') setMuted(true);
+          else if (next === 'listening') setMuted(false);
+        },
+        onLevels: (nextLevels) => {
+          if (!mountedRef.current || attemptIdRef.current !== attemptId) return;
+          setLevels(nextLevels);
+        },
+        onLiveCaption: (nextCaption) => {
+          if (!mountedRef.current || attemptIdRef.current !== attemptId) return;
+          setCaptions(nextCaption);
+        },
+        onTranscriptTurn: (turn) => {
+          if (!mountedRef.current) return;
+          turnsRef.current = [...turnsRef.current, turn];
+          setTurns(turnsRef.current);
+        },
+        onToolCall: handleLiveToolCall,
+        onAutoHangup: () => {
+          commitNewTurns();
+          if (mountedRef.current) onClose();
+        },
+        onNotice: (msg) => {
+          if (mountedRef.current && attemptIdRef.current === attemptId) setNotice(msg);
+        },
+        onError: (msg) => {
+          if (mountedRef.current && attemptIdRef.current === attemptId) setErrorMsg(msg);
+        },
+        onClose: () => {
+          commitNewTurns();
+        },
+      });
+      sessionRef.current = session;
+
       try {
-        const tokenRes = await api.createCoachLiveToken(
-          {
-            date: currentDate,
-            voice: selectedVoice,
-            history: chatHistoryRef.current.slice(-10),
-          },
-          abortController.signal,
-        );
-        if (!mountedRef.current || attemptIdRef.current !== attemptId) return;
+        // Overlap mic/worklet initialization with backend ephemeral token creation
+        const [, tokenRes] = await Promise.all([
+          session.prepareAudio(),
+          api.createCoachLiveToken(
+            {
+              date: currentDate,
+              voice: selectedVoice,
+              history: chatHistoryRef.current.slice(-10),
+            },
+            abortController.signal,
+          ),
+        ]);
+        if (!mountedRef.current || attemptIdRef.current !== attemptId) {
+          session.disconnect();
+          return;
+        }
         tokenAbortRef.current = null;
         onContextSynced?.(tokenRes.contextSummary);
-        setConnectStage('Opening microphone & live channel…');
+        setConnectStage('Opening live voice stream…');
 
-        const session = new GeminiLiveVoiceSession({
-          onStateChange: (next) => {
-            if (!mountedRef.current || attemptIdRef.current !== attemptId) return;
-            setState(next);
-            if (next === 'muted') setMuted(true);
-            else if (next === 'listening') setMuted(false);
-          },
-          onLevels: (nextLevels) => {
-            if (!mountedRef.current || attemptIdRef.current !== attemptId) return;
-            setLevels(nextLevels);
-          },
-          onLiveCaption: (nextCaption) => {
-            if (!mountedRef.current || attemptIdRef.current !== attemptId) return;
-            setCaptions(nextCaption);
-          },
-          onTranscriptTurn: (turn) => {
-            if (!mountedRef.current) return;
-            turnsRef.current = [...turnsRef.current, turn];
-            setTurns(turnsRef.current);
-          },
-          onToolCall: handleLiveToolCall,
-          onAutoHangup: () => {
-            commitNewTurns();
-            if (mountedRef.current) onClose();
-          },
-          onNotice: (msg) => {
-            if (mountedRef.current && attemptIdRef.current === attemptId) setNotice(msg);
-          },
-          onError: (msg) => {
-            if (mountedRef.current && attemptIdRef.current === attemptId) setErrorMsg(msg);
-          },
-          onClose: () => {
-            commitNewTurns();
-          },
-        });
-
-        sessionRef.current = session;
         await session.connect({
           token: tokenRes.token,
           model: tokenRes.model,
@@ -255,6 +262,8 @@ export function LiveTalkPanel({
           session.disconnect();
         }
       } catch (err) {
+        session.disconnect();
+        if (sessionRef.current === session) sessionRef.current = null;
         if (abortController.signal.aborted) return;
         if (!mountedRef.current || attemptIdRef.current !== attemptId) return;
         const msg =

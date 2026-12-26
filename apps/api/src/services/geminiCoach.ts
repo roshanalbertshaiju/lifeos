@@ -383,7 +383,7 @@ export async function runCoachChat(params: {
 
     const mutatedTasks = Boolean(result.mutatedTasks);
     const finalSummary = mutatedTasks
-      ? (await buildDailyOsCoachContext(params.userId, context.date)).summary
+      ? (await buildDailyOsCoachContext(params.userId, context.date, { bypassCache: true })).summary
       : context.summary;
 
     return {

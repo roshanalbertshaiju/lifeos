@@ -214,8 +214,8 @@ export function App() {
       } else if (tab === 'coach') {
         void loadCoachView();
         void queryClient.prefetchQuery({
-          queryKey: ['coach-status'],
-          queryFn: api.getCoachStatus,
+          queryKey: ['coach-status', currentDate],
+          queryFn: () => api.getCoachStatus(currentDate, true),
         });
       } else if (tab === 'settings') {
         void loadSettingsView();

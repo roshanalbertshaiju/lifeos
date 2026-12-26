@@ -9,6 +9,7 @@ import {
 } from '@daily-os/shared';
 import { getDb } from '../db/client.js';
 import { getOrCreateSettings } from '../routes/settings.js';
+import { invalidateCoachContextCache } from './coachContext.js';
 
 export interface CoachActionRecord {
   tool: CoachTaskToolName;
@@ -250,6 +251,7 @@ export async function executeCoachTaskTool(params: {
       })
       .returning();
 
+    invalidateCoachContextCache(params.userId);
     const detailBits = [
       created!.isTop3 ? 'Top 3' : null,
       created!.scheduledDate === today ? 'Today' : created!.scheduledDate || 'Backlog',
@@ -407,6 +409,7 @@ export async function executeCoachTaskTool(params: {
       }
     }
 
+    invalidateCoachContextCache(params.userId);
     return {
       ok: true,
       mutatedTasks: true,
@@ -434,6 +437,7 @@ export async function executeCoachTaskTool(params: {
       .where(and(eq(tasks.id, resolved.task.id), eq(tasks.userId, params.userId)))
       .returning();
 
+    invalidateCoachContextCache(params.userId);
     return {
       ok: true,
       mutatedTasks: true,
