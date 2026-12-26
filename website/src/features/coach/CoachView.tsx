@@ -293,6 +293,8 @@ export function CoachView({
         void queryClient.invalidateQueries({ queryKey: ['today'] });
         void queryClient.invalidateQueries({ queryKey: ['tasks'] });
         void queryClient.invalidateQueries({ queryKey: ['projects'] });
+        void queryClient.invalidateQueries({ queryKey: ['targets'] });
+        void queryClient.invalidateQueries({ queryKey: ['weekly-reset'] });
         void queryClient.invalidateQueries({ queryKey: ['calendar'] });
         void queryClient.invalidateQueries({ queryKey: ['insights'] });
       }
@@ -501,7 +503,10 @@ export function CoachView({
                 type="button"
                 onClick={() => {
                   if (isGenerating) stopGeneration();
-                  setLiveTalkOpen((open) => !open);
+                  setLiveTalkOpen((open) => {
+                    if (open) setActiveRitualMode('freeform');
+                    return !open;
+                  });
                 }}
                 className={
                   liveTalkOpen

@@ -27,6 +27,8 @@ interface MorningBriefBannerProps {
   yesterdayShutdownDone: boolean;
   canPinTop3: boolean;
   top3AlreadyHasNext: boolean;
+  top3Titles?: string[];
+  top3Ids?: string[];
   signals?: DailySignal[];
   morningBrief?: MorningBriefPayload | null;
   briefLoading?: boolean;
@@ -76,6 +78,8 @@ export function MorningBriefBanner({
   yesterdayShutdownDone,
   canPinTop3,
   top3AlreadyHasNext,
+  top3Titles = [],
+  top3Ids = [],
   signals: serverSignals,
   morningBrief,
   briefLoading = false,
@@ -100,9 +104,15 @@ export function MorningBriefBanner({
   // Merge server signals with live morning brief if fetched lazily after initial Today load
   const effectiveSignals = useMemo<DailySignal[]>(() => {
     const list: DailySignal[] = [...(serverSignals ?? [])];
+    const existingTop3TitleSet = new Set(top3Titles.map((t) => t.trim().toLowerCase()));
+    const existingTop3IdSet = new Set(top3Ids);
 
     // If morningBrief arrived via lazy query and isn't already in serverSignals, inject at priority 20
-    if (morningBrief && !list.some((s) => s.kind === 'morning_brief')) {
+    if (
+      morningBrief &&
+      (dayPeriod !== 'evening' || canPinTop3) &&
+      !list.some((s) => s.kind === 'morning_brief')
+    ) {
       const filtered = list.filter((s) => s.kind !== 'first_move');
       filtered.push({
         id: `morning_brief:${date}`,
@@ -113,7 +123,22 @@ export function MorningBriefBanner({
         detail: morningBrief.advice,
         suggestedTop3: morningBrief.suggestedTop3,
       });
-      return filtered.sort((a, b) => a.priority - b.priority);
+      list.length = 0;
+      list.push(...filtered.sort((a, b) => a.priority - b.priority));
+    }
+
+    // Filter out any suggestedTop3 items that are already pinned in Top 3
+    for (let i = 0; i < list.length; i++) {
+      const sig = list[i]!;
+      if (sig.kind === 'morning_brief' && sig.suggestedTop3?.length) {
+        list[i] = {
+          ...sig,
+          suggestedTop3: sig.suggestedTop3.filter((sug) => {
+            if (sug.taskId && existingTop3IdSet.has(sug.taskId)) return false;
+            return !existingTop3TitleSet.has(sug.title.trim().toLowerCase());
+          }),
+        };
+      }
     }
 
     // Fallback when older cached payload lacks `signals`
@@ -161,6 +186,9 @@ export function MorningBriefBanner({
     yesterdayShutdownDone,
     dayPeriod,
     yesterdayDate,
+    canPinTop3,
+    top3Titles,
+    top3Ids,
   ]);
 
   const visibleSignals = useMemo(

@@ -398,7 +398,8 @@ class DailyOsRepository {
   }
 
   Future<TodayPayload> getToday(String date) async {
-    final json = await _api.getJson('/today?date=${Uri.encodeQueryComponent(date)}');
+    final hour = DateTime.now().hour;
+    final json = await _api.getJson('/today?date=${Uri.encodeQueryComponent(date)}&hour=$hour');
     final payload = TodayPayload.fromJson(json);
     _todayMemoryCache[date] = payload;
     unawaited(_persistTodayJson(date, json));
@@ -682,9 +683,10 @@ class DailyOsRepository {
   }
 
   Future<WeeklyResetPayload> getWeeklyReset({String? date}) async {
+    final hour = DateTime.now().hour;
     final qs = date != null && date.isNotEmpty
-        ? '?date=${Uri.encodeQueryComponent(date)}'
-        : '';
+        ? '?date=${Uri.encodeQueryComponent(date)}&hour=$hour'
+        : '?hour=$hour';
     final json = await _api.getJson('/weekly-reset$qs');
     return WeeklyResetPayload.fromJson(json);
   }

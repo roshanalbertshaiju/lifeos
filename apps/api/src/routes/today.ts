@@ -39,12 +39,18 @@ todayRoutes.get('/today', async (c) => {
 
   const rawDate = c.req.query('date');
   const hasValidDate = Boolean(rawDate && isoDateSchema.safeParse(rawDate).success);
+  const rawHour = c.req.query('hour');
+  const parsedHour = rawHour != null ? Number.parseInt(rawHour, 10) : Number.NaN;
+  const nowDate = new Date();
+  if (!Number.isNaN(parsedHour) && parsedHour >= 0 && parsedHour <= 23) {
+    nowDate.setHours(parsedHour);
+  }
 
   // If caller already supplied a valid date, fetch settings in parallel with everything else
   const settingsPromise = getOrCreateSettings(userId);
   const date = hasValidDate
     ? rawDate!
-    : getLogicalDate(new Date(), (await settingsPromise).dayResetHour);
+    : getLogicalDate(nowDate, (await settingsPromise).dayResetHour);
 
   const tomorrowDate = addDays(date, 1);
   const yesterdayDate = addDays(date, -1);
@@ -53,7 +59,6 @@ todayRoutes.get('/today', async (c) => {
   const streakLookbackStart = addDays(date, -60);
   const bw7dStart = addDays(date, -6);
   const weekday = getIsoWeekday(date);
-  const nowDate = new Date();
   const weeklyWindow = getWeeklyResetTarget(date, nowDate);
 
   const [

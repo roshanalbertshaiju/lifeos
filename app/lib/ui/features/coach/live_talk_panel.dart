@@ -334,6 +334,9 @@ class _LiveTalkPanelState extends State<LiveTalkPanel> {
     );
 
     if (res.mutatedTasks) {
+      if (call.name == 'seal_day_shutdown' && res.ok) {
+        unawaited(widget.controller.signals.markShutdownSealed(widget.controller.currentDate));
+      }
       widget.controller.bumpRevision();
     }
 

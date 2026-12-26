@@ -169,6 +169,8 @@ export function LiveTalkPanel({
     void queryClient.invalidateQueries({ queryKey: ['today'] });
     void queryClient.invalidateQueries({ queryKey: ['tasks'] });
     void queryClient.invalidateQueries({ queryKey: ['projects'] });
+    void queryClient.invalidateQueries({ queryKey: ['targets'] });
+    void queryClient.invalidateQueries({ queryKey: ['weekly-reset'] });
     void queryClient.invalidateQueries({ queryKey: ['calendar'] });
     void queryClient.invalidateQueries({ queryKey: ['insights'] });
   }, [queryClient]);

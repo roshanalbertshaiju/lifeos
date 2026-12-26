@@ -608,6 +608,8 @@ export function TodayView({
           yesterdayShutdownDone={Boolean(data.momentum?.yesterdayShutdownDone)}
           canPinTop3={data.top3.length < 3}
           top3AlreadyHasNext={top3AlreadyHasNext}
+          top3Titles={data.top3.map((t) => t.title)}
+          top3Ids={data.top3.map((t) => t.id)}
           signals={data.signals}
           morningBrief={data.morningBrief ?? briefQuery.data?.brief ?? null}
           briefLoading={briefQuery.isFetching || refreshBriefMutation.isPending}

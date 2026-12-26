@@ -38,12 +38,18 @@ weeklyRoutes.get('/weekly-reset', async (c) => {
   const db = getDb();
   const settings = await getOrCreateSettings(userId);
   const rawDate = c.req.query('date');
+  const rawHour = c.req.query('hour');
+  const parsedHour = rawHour != null ? Number.parseInt(rawHour, 10) : Number.NaN;
+  const nowDate = new Date();
+  if (!Number.isNaN(parsedHour) && parsedHour >= 0 && parsedHour <= 23) {
+    nowDate.setHours(parsedHour);
+  }
   const today =
     rawDate && isoDateSchema.safeParse(rawDate).success
       ? rawDate
-      : getLogicalDate(new Date(), settings.dayResetHour);
+      : getLogicalDate(nowDate, settings.dayResetHour);
 
-  const windowInfo = getWeeklyResetTarget(today, new Date());
+  const windowInfo = getWeeklyResetTarget(today, nowDate);
   const reviewEnd = windowInfo.reviewEndDate;
   const reviewStart = addDays(reviewEnd, -6);
   const dates = buildDateRange(reviewStart, 7);

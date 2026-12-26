@@ -264,6 +264,10 @@ class _TodayScreenState extends State<TodayScreen> {
       if (dateChanged || (!silent && cached == null)) {
         _syncControllers(res);
       }
+      if (dateChanged) {
+        _activeSignalIdx = 0;
+        unawaited(_loadBriefDismissed());
+      }
       unawaited(_maybeSyncNativeScreenTime(res));
     } catch (e) {
       if (!mounted) return;
@@ -453,6 +457,7 @@ class _TodayScreenState extends State<TodayScreen> {
   Future<void> _optimisticTaskUpdate(TaskItem task, Map<String, dynamic> patch) async {
     if (patch['status'] == 'done' && task.isTop3) {
       HapticFeedback.mediumImpact();
+      unawaited(widget.controller.signals.markTodayProgressActive(widget.controller.currentDate));
     } else if (patch['status'] == 'done') {
       HapticFeedback.lightImpact();
     } else {
@@ -2756,9 +2761,15 @@ class _TodayScreenState extends State<TodayScreen> {
         ? data.yesterdayDate
         : DailyOsDate.addDays(data.date, -1);
 
+    final canPinTop3 = data.top3.length < 3;
+    final top3Ids = data.top3.map((t) => t.id).toSet();
+    final top3Titles = data.top3.map((t) => t.title.trim().toLowerCase()).toSet();
+
     final list = <DailySignalItem>[...data.signals];
     final brief = data.morningBrief ?? (_lazyBrief?.date == data.date ? _lazyBrief : null);
-    if (brief != null && !list.any((s) => s.kind == 'morning_brief')) {
+    if (brief != null &&
+        (dayPeriod != 'evening' || canPinTop3) &&
+        !list.any((s) => s.kind == 'morning_brief')) {
       list.removeWhere((s) => s.kind == 'first_move');
       list.add(
         DailySignalItem(
@@ -2820,7 +2831,11 @@ class _TodayScreenState extends State<TodayScreen> {
 
     final idx = _activeSignalIdx % visible.length;
     final signal = visible[idx];
-    final canPinTop3 = data.top3.length < 3;
+    final filteredSuggestions = signal.suggestedTop3
+        .where((sug) =>
+            (sug.taskId == null || !top3Ids.contains(sug.taskId)) &&
+            !top3Titles.contains(sug.title.trim().toLowerCase()))
+        .toList();
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -2879,12 +2894,12 @@ class _TodayScreenState extends State<TodayScreen> {
               ],
             ),
 
-            if (signal.kind == 'morning_brief' && canPinTop3 && signal.suggestedTop3.isNotEmpty) ...[
+            if (signal.kind == 'morning_brief' && canPinTop3 && filteredSuggestions.isNotEmpty) ...[
               const SizedBox(height: 9),
               Wrap(
                 spacing: 6,
                 runSpacing: 6,
-                children: signal.suggestedTop3.take(3).map((sug) {
+                children: filteredSuggestions.take(3).map((sug) {
                   return CarvedWell(
                     padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
                     borderColor: p.borderStrong,

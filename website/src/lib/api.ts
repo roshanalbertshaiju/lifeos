@@ -694,8 +694,12 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  getToday: (date?: string) =>
-    apiFetch<TodayPayloadDto>(date ? `/today?date=${encodeURIComponent(date)}` : '/today'),
+  getToday: (date?: string) => {
+    const params = new URLSearchParams();
+    if (date) params.set('date', date);
+    params.set('hour', String(new Date().getHours()));
+    return apiFetch<TodayPayloadDto>(`/today?${params.toString()}`);
+  },
 
   upsertDailyLog: (date: string, payload: UpsertDailyLogInput) =>
     apiFetch<{ dailyLog: DailyLogDto }>(`/daily-logs/${date}`, {
@@ -1038,11 +1042,14 @@ export const api = {
       timeoutMs: 35_000,
     }),
 
-  getWeeklyReset: (date?: string) =>
-    apiFetch<WeeklyResetPayloadDto>(
-      date ? `/weekly-reset?date=${encodeURIComponent(date)}` : '/weekly-reset',
-      { timeoutMs: 35_000 },
-    ),
+  getWeeklyReset: (date?: string) => {
+    const params = new URLSearchParams();
+    if (date) params.set('date', date);
+    params.set('hour', String(new Date().getHours()));
+    return apiFetch<WeeklyResetPayloadDto>(`/weekly-reset?${params.toString()}`, {
+      timeoutMs: 35_000,
+    });
+  },
 
   commitWeeklyReset: (payload: WeeklyResetCommitInput) =>
     apiFetch<{ ok: boolean; weekKey: string; nextWeekKey: string; sealedAt: string; createdTargets: TargetDto[] }>(

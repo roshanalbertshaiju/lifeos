@@ -405,7 +405,10 @@ class _CoachScreenState extends State<CoachScreen> {
                   CarvedWell(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                     borderColor: p.borderStrong,
-                    onTap: () => setState(() => _liveTalkOpen = false),
+                    onTap: () => setState(() {
+                      _liveTalkOpen = false;
+                      _activeRitualMode = 'freeform';
+                    }),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [

@@ -152,7 +152,13 @@ class FocusTimerController extends ChangeNotifier {
 /// active logical date, isolated Focus Timer, and cross-tab refresh trigger.
 class AppController extends ChangeNotifier {
   AppController({required this.repo, this.supabaseEnabled = false}) {
-    focusTimer = FocusTimerController(repo: repo, onSessionLogged: bumpRevision);
+    focusTimer = FocusTimerController(
+      repo: repo,
+      onSessionLogged: () {
+        unawaited(signals.markTodayProgressActive(_currentDate));
+        bumpRevision();
+      },
+    );
     sleep = SleepSessionController(repo: repo, onDataMutated: bumpRevision);
   }
 
