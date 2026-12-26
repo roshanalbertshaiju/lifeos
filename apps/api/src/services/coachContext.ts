@@ -153,12 +153,6 @@ export function warmDailyOsCoachContext(userId: string, requestedDate?: string):
   });
 }
 
-function truncateText(text: string, maxLen: number): string {
-  const clean = text.trim();
-  if (clean.length <= maxLen) return clean;
-  return `${clean.slice(0, maxLen).trimEnd()}…`;
-}
-
 function extractFirstRow<T>(result: unknown): T | undefined {
   if (Array.isArray(result)) {
     return result[0] as T | undefined;
@@ -544,134 +538,74 @@ export async function buildDailyOsCoachContext(
     }
     upcomingDeadlines.sort((a, b) => a.daysLeft - b.daysLeft);
 
-    // 5. Workouts
-    const workoutLines = recentWorkouts.map((w) => {
-      const label = w.templateName ?? 'Custom';
-      const exNames = Array.isArray(w.exercises) ? w.exercises.slice(0, 5) : [];
-      return `- ${w.date} (${label}): ${w.workingSets} working sets${w.durationMins ? `, ${w.durationMins}m` : ''}${w.prCount > 0 ? `, ${w.prCount} PR${w.prCount > 1 ? 's' : ''}` : ''}${exNames.length ? ` [${exNames.join(', ')}]` : ''}`;
-    });
-
-    // 6. Pinned / Recent Vault notes & reflections
+    // 5. Pinned Vault notes & reflection counts
     const pinnedNotesCount = recentVault.filter((n) => n.pinned).length;
-    const reflectionLines = recentLogs
-      .filter((l) => l.reflectionWin || l.reflectionBlocker || l.reflectionNext)
-      .slice(0, 4)
-      .map(
-        (l) =>
-          `- ${l.date}: Win="${truncateText(l.reflectionWin || '—', 100)}" | Blocker="${truncateText(l.reflectionBlocker || '—', 100)}" | Next="${truncateText(l.reflectionNext || '—', 100)}"`,
-      );
+    const reflectionCount = recentLogs.filter(
+      (l) => l.reflectionWin || l.reflectionBlocker || l.reflectionNext,
+    ).length;
 
-    // Format crisp structured context for Gemini
+    // Format ultra-compact structured context for Gemini (static rules first for prefix cache hits)
+    const remainingHabits = scheduledHabits.filter((h) => !todayHabitLogMap.get(h.id)?.completed);
+    const readingTitles = readingItems.slice(0, 3).map((r) => r.title);
+    const pinnedTitles = recentVault
+      .filter((n) => n.pinned)
+      .slice(0, 3)
+      .map((n) => n.title);
+    const targetsDone = periodTargets.filter((t) => t.completed).length;
+
     const sections: string[] = [
-      `You are Daily OS Coach — a calm, sharp, high-agency personal performance assistant embedded inside the user's Personal Daily OS app.`,
-      `Your job is to help the user plan their day, protect deep work, stay consistent with habits and training, clear rolled-over tasks, and reflect honestly using their ACTUAL live telemetry below.`,
+      `You are Daily OS Coach — a calm, sharp, high-agency personal performance assistant embedded inside Personal Daily OS.`,
       `Rules:
-- Ground every recommendation in the user's real data below. Reference exact task titles, habit names, projects, workouts, and vault notes when relevant.
-- Never invent data, tasks, or metrics that aren't in the context. If something isn't logged yet (e.g. sleep or phone time), note it concisely.
-- Be concise, structured, and actionable (use short bullet lists, clear priorities, and realistic time blocks). Avoid generic motivational fluff.
-- When suggesting tasks or schedules, respect the Daily Top 3 philosophy (max 3 focal priorities per day).
-- You have direct tools (list_tasks, create_task, update_task, delete_task) to create, complete, rename, reschedule, pin/unpin Daily Top 3, or delete the user's tasks. When the user asks you to add, check off, move, reprioritize, or remove tasks, execute the tool directly instead of only suggesting it, then briefly confirm what changed.`,
+- Ground advice in the real snapshot below. Never invent tasks or metrics.
+- Be concise and actionable. Respect the Daily Top 3 cap (max 3/day).
+- Use tools (list_tasks, create_task, update_task, delete_task) to modify tasks directly when asked. Match existing tasks by taskTitle if you don't have an ID.
+- Call get_daily_os_details(section) only when the user asks about workouts, vault note bodies, scratchpad, reading progress, projects, targets, or reflections.`,
       ``,
-      `## LIVE DAILY OS SNAPSHOT (Logical Date: ${date}, Week: ${weekKey}, Month: ${monthKey})`,
-      `Preferences: weightUnit=${settings.weightUnit}, pomodoro=${settings.pomodoroMins}m, dayResetHour=${settings.dayResetHour}:00`,
+      `## LIVE DAILY OS SNAPSHOT (${date} | ${weekKey} | ${monthKey} | ${settings.weightUnit}, ${settings.pomodoroMins}m pomo)`,
+      `Vitals: sleep=${todaySleepHours != null ? `${todaySleepHours}h` : '—'}${todayLog?.sleepQuality ? `(${todayLog.sleepQuality}/5)` : ''}(7d:${avgSleep7d != null ? `${avgSleep7d}h` : '—'}) | energy=${todayLog?.energyScore != null ? `${todayLog.energyScore}/5` : '—'} | bw=${todayLog?.bodyweightKg != null ? `${Number(todayLog.bodyweightKg)}kg` : '—'} | phone=${todayLog?.phoneMinsManual != null ? `${todayLog.phoneMinsManual}m` : '—'}(7d:${avgPhone7d != null ? `${avgPhone7d}m` : '—'}) | focus=${todayFocusMins}m(7d:${Math.round((weekFocusMins / 60) * 10) / 10}h) | shutdown=${todayLog?.shutdownDone ? 'done' : 'open'}`,
       ``,
-      `### Vitals & Focus`,
-      `- Today Sleep: ${todaySleepHours != null ? `${todaySleepHours}h` : 'not logged'}${todayLog?.sleepQuality ? ` (quality ${todayLog.sleepQuality}/5)` : ''} | 7d avg: ${avgSleep7d != null ? `${avgSleep7d}h` : 'n/a'}`,
-      `- Today Energy: ${todayLog?.energyScore != null ? `${todayLog.energyScore}/5` : 'not logged'} | Bodyweight: ${todayLog?.bodyweightKg != null ? `${Number(todayLog.bodyweightKg)} kg` : 'not logged'}`,
-      `- Today Phone Screen Time: ${todayLog?.phoneMinsManual != null ? `${todayLog.phoneMinsManual} mins` : 'not logged'} | 7d avg: ${avgPhone7d != null ? `${avgPhone7d} mins` : 'n/a'}`,
-      `- Deep Work Focus: ${todayFocusMins} mins today | ${Math.round((weekFocusMins / 60) * 10) / 10}h over last 7 days`,
-      `- Evening Shutdown: ${todayLog?.shutdownDone ? 'Completed' : 'Not yet completed'}`,
-      todayLog?.scratchpadMd?.trim()
-        ? `- Today Scratchpad:\n${truncateText(todayLog.scratchpadMd, 600)}`
-        : `- Today Scratchpad: (empty)`,
-      ``,
-      `### Daily Top 3 (${top3Done}/${top3.length} done)`,
+      `Top 3 (${top3Done}/${top3.length}):`,
       ...(top3.length > 0
         ? top3.map(
             (t) =>
-              `- [${t.status === 'done' ? 'x' : ' '}] ${t.title} [id:${t.id}]${t.projectId && projectMap.has(t.projectId) ? ` (Project: ${projectMap.get(t.projectId)!.title})` : ''}${t.rolloverCount > 0 ? ` [rolled ${t.rolloverCount}x]` : ''}`,
+              `- [${t.status === 'done' ? 'x' : ' '}] ${t.title}${t.projectId && projectMap.has(t.projectId) ? ` (${projectMap.get(t.projectId)!.title})` : ''}${t.rolloverCount > 0 ? ` [r${t.rolloverCount}]` : ''}`,
           )
-        : ['- (No Top 3 pinned yet for today)']),
+        : ['- (none)']),
       ``,
-      `### Other Scheduled / Overdue Tasks (${todayTasks.length}) & Backlog (${openBacklogCount} open)`,
+      `Today/Overdue (${todayTasks.length}, backlog:${openBacklogCount}${rolledOverTasks.length > 0 ? `, rolled:${rolledOverTasks.length}` : ''}):`,
       ...(todayTasks.length > 0
         ? todayTasks
-            .slice(0, 12)
+            .slice(0, 10)
             .map(
               (t) =>
-                `- [${t.status === 'done' ? 'x' : ' '}] ${t.title} [id:${t.id}] (#${t.listName}${t.scheduledDate && t.scheduledDate < date ? `, overdue from ${t.scheduledDate}` : ''}${t.rolloverCount > 0 ? `, rolled ${t.rolloverCount}x` : ''})`,
+                `- [${t.status === 'done' ? 'x' : ' '}] ${t.title} (#${t.listName}${t.scheduledDate && t.scheduledDate < date ? `, from ${t.scheduledDate}` : ''}${t.rolloverCount > 0 ? `, r${t.rolloverCount}` : ''})`,
             )
-        : ['- (None)']),
-      ...(rolledOverTasks.length > 0
-        ? [
-            `- Rolled-over tasks needing triage (${rolledOverTasks.length}): ${rolledOverTasks
-              .slice(0, 6)
-              .map((t) => `"${t.title}" (${t.rolloverCount}x)`)
-              .join(', ')}`,
-          ]
-        : []),
+        : ['- (none)']),
       ``,
-      `### Habits (${habitsDoneToday}/${scheduledHabits.length} scheduled done today | 7d consistency: ${weekHabitPct}%)`,
-      ...(scheduledHabits.length > 0
-        ? scheduledHabits.map((h) => {
-            const log = todayHabitLogMap.get(h.id);
-            const done = Boolean(log?.completed);
-            const prog =
-              h.type === 'numeric'
-                ? ` (${Number(log?.value ?? 0)}/${Number(h.targetValue ?? 1)} ${h.unit ?? ''})`
-                : '';
-            return `- [${done ? 'x' : ' '}] ${h.name} [${h.groupName}]${prog}`;
-          })
-        : ['- (No active habits scheduled today)']),
-      ``,
-      `### Active Projects (${activeProjects.length}) & Upcoming Deadlines`,
-      ...(activeProjects.length > 0
-        ? activeProjects.slice(0, 8).map((p) => {
-            const pTasks = allTasks.filter((t) => t.projectId === p.id);
-            const pDone = pTasks.filter((t) => t.status === 'done').length;
-            return `- ${p.title} [${p.category}, ${p.status}] (${pDone}/${pTasks.length} tasks)${p.deadline ? ` — due ${p.deadline}` : ''}`;
-          })
-        : ['- (No active projects)']),
+      `Habits: ${habitsDoneToday}/${scheduledHabits.length} today (7d:${weekHabitPct}%)${
+        remainingHabits.length > 0
+          ? ` | Left: ${remainingHabits
+              .map((h) => {
+                const log = todayHabitLogMap.get(h.id);
+                return h.type === 'numeric'
+                  ? `${h.name}(${Number(log?.value ?? 0)}/${Number(h.targetValue ?? 1)}${h.unit ?? ''})`
+                  : h.name;
+              })
+              .join(', ')}`
+          : ' | All done'
+      }`,
       ...(upcomingDeadlines.length > 0
         ? [
-            `Upcoming 14-day deadlines: ${upcomingDeadlines
-              .slice(0, 6)
+            `Deadlines(14d): ${upcomingDeadlines
+              .slice(0, 4)
               .map(
                 (d) =>
-                  `${d.kind}: "${d.title}" (${d.daysLeft < 0 ? `${Math.abs(d.daysLeft)}d overdue` : d.daysLeft === 0 ? 'due today' : `in ${d.daysLeft}d`})`,
+                  `${d.title}(${d.daysLeft < 0 ? `${Math.abs(d.daysLeft)}d late` : d.daysLeft === 0 ? 'today' : `in ${d.daysLeft}d`})`,
               )
               .join('; ')}`,
           ]
         : []),
-      ``,
-      `### Weekly (${weekKey}) & Monthly (${monthKey}) Targets`,
-      ...(periodTargets.length > 0
-        ? periodTargets.map((t) => `- [${t.completed ? 'x' : ' '}] (${t.periodType}) ${t.title}`)
-        : ['- (No targets set for current week/month)']),
-      ``,
-      `### Recent Workouts (${recentWorkouts.length})`,
-      ...(workoutLines.length > 0 ? workoutLines : ['- (No completed workouts logged yet)']),
-      ``,
-      `### Reading Shelf & Idea Vault`,
-      ...(readingItems.length > 0
-        ? [
-            `Currently reading: ${readingItems
-              .map(
-                (r) =>
-                  `"${r.title}" (${r.progressCurrent}${r.progressTotal ? `/${r.progressTotal}` : ''} ${r.progressUnit})`,
-              )
-              .join('; ')}`,
-          ]
-        : ['- Currently reading: (none)']),
-      ...(recentVault.length > 0
-        ? recentVault
-            .slice(0, 6)
-            .map(
-              (n) =>
-                `- ${n.pinned ? '[Pinned] ' : ''}${n.title}${n.tags.length ? ` [${n.tags.join(', ')}]` : ''}${n.contentMd ? `: ${truncateText(n.contentMd, 160)}` : ''}`,
-            )
-        : ['- Vault notes: (none)']),
-      ...(reflectionLines.length > 0 ? ['', `### Recent Daily Reflections`, ...reflectionLines] : []),
+      `More (use get_daily_os_details for full info): projects=${activeProjects.length} | targets=${targetsDone}/${periodTargets.length} | workouts=${recentWorkouts.length} | reading=${readingTitles.length ? readingTitles.join(', ') : 'none'} | pinnedVault=${pinnedTitles.length ? pinnedTitles.join(', ') : 'none'} | scratchpad=${todayLog?.scratchpadMd?.trim() ? 'has notes' : 'empty'} | reflections=${reflectionCount}`,
     ];
 
     const built: BuiltCoachContext = {

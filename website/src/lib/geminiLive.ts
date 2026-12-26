@@ -32,6 +32,7 @@ export interface GeminiLiveSessionCallbacks {
   onTranscriptTurn?: (turn: LiveTranscriptTurn) => void;
   onToolCall?: (call: LiveToolCallRequest) => Promise<Record<string, unknown>>;
   onAutoHangup?: () => void;
+  onStreamingChange?: (streaming: boolean) => void;
   onNotice?: (message: string) => void;
   onError?: (message: string) => void;
   onClose?: (info: { code: number; reason: string; expected: boolean }) => void;
@@ -47,6 +48,9 @@ export interface GeminiLiveConnectOptions {
 const INPUT_TARGET_SAMPLE_RATE = 16_000;
 const OUTPUT_PCM_SAMPLE_RATE = 24_000;
 const CHUNK_SAMPLES = 1_600; // 100ms at 16kHz
+const VAD_RMS_THRESHOLD = 0.012; // Speech gate threshold (~-38 dBFS)
+const VAD_PREROLL_CHUNKS = 3; // 300ms pre-roll so first syllable is never clipped
+const VAD_HANGOVER_CHUNKS = 12; // 1.2s trailing pause window before audioStreamEnd
 
 // Inline AudioWorklet processor to capture & resample microphone audio to 16kHz 16-bit PCM
 const CAPTURE_WORKLET_SOURCE = `
@@ -189,6 +193,10 @@ export class GeminiLiveVoiceSession {
   private audioPrepared = false;
   private state: LiveSessionState = 'idle';
   private muted = false;
+  private ecoMicGate = true;
+  private gateStreaming = false;
+  private gateHangoverLeft = 0;
+  private gatePreRoll: Uint8Array[] = [];
   private setupReady = false;
   private closingIntentionally = false;
   private hangupPending = false;
@@ -211,6 +219,26 @@ export class GeminiLiveVoiceSession {
 
   isMuted(): boolean {
     return this.muted;
+  }
+
+  setEcoMicGate(enabled: boolean): void {
+    if (this.ecoMicGate === enabled) return;
+    this.ecoMicGate = enabled;
+    if (!enabled) {
+      this.gatePreRoll = [];
+      this.gateHangoverLeft = 0;
+      if (!this.muted && this.setupReady) {
+        this.setGateStreaming(true);
+      }
+    } else if (this.gateStreaming) {
+      this.gateHangoverLeft = 4;
+    }
+  }
+
+  private setGateStreaming(active: boolean): void {
+    if (this.gateStreaming === active) return;
+    this.gateStreaming = active;
+    this.callbacks.onStreamingChange?.(active);
   }
 
   /**
@@ -296,6 +324,9 @@ export class GeminiLiveVoiceSession {
     this.clearHangupTimers();
     this.setupReady = false;
     this.muted = false;
+    this.gateStreaming = false;
+    this.gateHangoverLeft = 0;
+    this.gatePreRoll = [];
     this.userCaption = '';
     this.assistantCaption = '';
     this.setState('connecting');
@@ -408,8 +439,13 @@ export class GeminiLiveVoiceSession {
     }
     if (nextMuted) {
       this.latestInputLevel = 0;
-      if (this.ws?.readyState === WebSocket.OPEN && this.setupReady) {
-        this.ws.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
+      this.gatePreRoll = [];
+      this.gateHangoverLeft = 0;
+      if (this.gateStreaming || !this.ecoMicGate) {
+        this.setGateStreaming(false);
+        if (this.ws?.readyState === WebSocket.OPEN && this.setupReady) {
+          this.ws.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
+        }
       }
       if (this.activeSources.size === 0) {
         this.setState('muted');
@@ -717,7 +753,7 @@ export class GeminiLiveVoiceSession {
         }
         const rms = ev.data.rms ?? 0;
         this.latestInputLevel = Math.min(1, rms * 5.2);
-        this.sendPcmChunk(new Uint8Array(ev.data.pcm));
+        this.handleMicPcmChunk(new Uint8Array(ev.data.pcm), rms);
       };
       this.workletNode = worklet;
       this.micSource.connect(worklet);
@@ -740,9 +776,10 @@ export class GeminiLiveVoiceSession {
       const data = ev.inputBuffer.getChannelData(0);
       let sumSq = 0;
       for (let i = 0; i < data.length; i++) sumSq += data[i]! * data[i]!;
-      this.latestInputLevel = Math.min(1, Math.sqrt(sumSq / data.length) * 5.2);
+      const rms = Math.sqrt(sumSq / data.length);
+      this.latestInputLevel = Math.min(1, rms * 5.2);
       const pcm16 = resampleFloat32ToInt16(data, inputRate, INPUT_TARGET_SAMPLE_RATE);
-      this.sendPcmChunk(new Uint8Array(pcm16.buffer));
+      this.handleMicPcmChunk(new Uint8Array(pcm16.buffer), rms);
     };
     this.scriptNode = processor;
     this.micSource.connect(processor);
@@ -750,6 +787,48 @@ export class GeminiLiveVoiceSession {
     silentGain.gain.value = 0;
     processor.connect(silentGain);
     silentGain.connect(this.captureCtx.destination);
+  }
+
+  private handleMicPcmChunk(bytes: Uint8Array, rms: number): void {
+    if (!this.ecoMicGate) {
+      this.setGateStreaming(true);
+      this.sendPcmChunk(bytes);
+      return;
+    }
+
+    const isSpeech = rms >= VAD_RMS_THRESHOLD;
+    if (isSpeech) {
+      if (!this.gateStreaming) {
+        this.setGateStreaming(true);
+        // Flush 300ms pre-roll so the first syllable is crisp and unclipped
+        for (const buffered of this.gatePreRoll) {
+          this.sendPcmChunk(buffered);
+        }
+        this.gatePreRoll = [];
+      }
+      this.gateHangoverLeft = VAD_HANGOVER_CHUNKS;
+      this.sendPcmChunk(bytes);
+      return;
+    }
+
+    if (this.gateStreaming) {
+      if (this.gateHangoverLeft > 0) {
+        this.gateHangoverLeft -= 1;
+        this.sendPcmChunk(bytes);
+      } else {
+        this.setGateStreaming(false);
+        if (this.ws?.readyState === WebSocket.OPEN && this.setupReady) {
+          this.ws.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
+        }
+      }
+      return;
+    }
+
+    // Standby (silence): hold only the last 300ms locally without burning audio tokens
+    this.gatePreRoll.push(bytes);
+    if (this.gatePreRoll.length > VAD_PREROLL_CHUNKS) {
+      this.gatePreRoll.shift();
+    }
   }
 
   private sendPcmChunk(bytes: Uint8Array): void {
@@ -907,6 +986,9 @@ export class GeminiLiveVoiceSession {
     this.setupReady = false;
     this.audioPrepared = false;
     this.workletLoaded = false;
+    this.gatePreRoll = [];
+    this.gateHangoverLeft = 0;
+    this.setGateStreaming(false);
     this.latestInputLevel = 0;
     this.callbacks.onLevels?.({ input: 0, output: 0 });
     this.setState(finalState);

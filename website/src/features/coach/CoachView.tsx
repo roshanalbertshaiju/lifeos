@@ -281,7 +281,9 @@ export function CoachView({
           role: 'assistant',
           content: res.reply,
           createdAt: new Date().toISOString(),
-          actions: res.actions?.filter((a) => a.tool !== 'list_tasks'),
+          actions: res.actions?.filter(
+            (a) => a.tool !== 'list_tasks' && a.tool !== 'get_daily_os_details',
+          ),
         },
       ]);
       setIsGenerating(false);

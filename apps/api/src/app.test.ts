@@ -663,6 +663,24 @@ describe('Daily OS Milestone 1 API', () => {
       expect(delPayload.ok).toBe(true);
       expect(delPayload.mutatedTasks).toBe(true);
 
+      // On-demand details tool fetches heavy sections (vault, library, workouts) lazily
+      const toolDetails = await app.request('/api/coach/tools/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'get_daily_os_details',
+          date: '2026-12-25',
+          args: { section: 'all' },
+        }),
+      });
+      expect(toolDetails.status).toBe(200);
+      const detailsPayload = await readJson(toolDetails);
+      expect(detailsPayload.ok).toBe(true);
+      expect(detailsPayload.mutatedTasks).toBe(false);
+      expect(Array.isArray(detailsPayload.result.vault)).toBe(true);
+      expect(Array.isArray(detailsPayload.result.reading)).toBe(true);
+      expect(Array.isArray(detailsPayload.result.workouts)).toBe(true);
+
       // Unknown tool rejected with 400
       const badTool = await app.request('/api/coach/tools/execute', {
         method: 'POST',

@@ -1,10 +1,21 @@
 import { Type, type FunctionDeclaration } from '@google/genai';
-import { and, asc, eq, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, lte, ne, sql } from 'drizzle-orm';
 import {
   addDays,
   computeNextRecurrenceDate,
+  dailyLogs,
+  exercises,
+  getIsoWeekKey,
   getLogicalDate,
+  getMonthKey,
+  libraryItems,
+  projects,
+  targets,
   tasks,
+  vaultNotes,
+  workouts,
+  workoutSets,
+  workoutTemplates,
   type CoachTaskToolName,
 } from '@daily-os/shared';
 import { getDb } from '../db/client.js';
@@ -446,6 +457,134 @@ export async function executeCoachTaskTool(params: {
     };
   }
 
+  if (params.name === 'get_daily_os_details') {
+    const rawSection = typeof args.section === 'string' ? args.section.trim().toLowerCase() : 'all';
+    const weekFrom = addDays(today, -6);
+    const weekKey = getIsoWeekKey(today);
+    const monthKey = getMonthKey(today);
+    const want = (s: string) => rawSection === 'all' || rawSection === s;
+
+    const payload: Record<string, unknown> = { date: today, section: rawSection };
+
+    if (want('workouts')) {
+      const recentW = await db
+        .select()
+        .from(workouts)
+        .where(and(eq(workouts.userId, params.userId), eq(workouts.status, 'completed')))
+        .orderBy(desc(workouts.date), desc(workouts.startedAt))
+        .limit(5);
+      const wIds = recentW.map((w) => w.id);
+      const [sets, templates, exs] = await Promise.all([
+        wIds.length > 0
+          ? db
+              .select()
+              .from(workoutSets)
+              .where(and(eq(workoutSets.userId, params.userId), inArray(workoutSets.workoutId, wIds), eq(workoutSets.completed, true)))
+          : Promise.resolve([]),
+        db.select({ id: workoutTemplates.id, name: workoutTemplates.name }).from(workoutTemplates).where(eq(workoutTemplates.userId, params.userId)),
+        db.select({ id: exercises.id, name: exercises.name }).from(exercises).where(eq(exercises.userId, params.userId)),
+      ]);
+      const tplMap = new Map(templates.map((t) => [t.id, t.name]));
+      const exMap = new Map(exs.map((e) => [e.id, e.name]));
+      payload.workouts = recentW.map((w) => {
+        const ws = sets.filter((s) => s.workoutId === w.id && s.tag !== 'warmup');
+        return {
+          date: w.date,
+          template: w.templateId ? (tplMap.get(w.templateId) ?? 'Custom') : 'Custom',
+          durationMins: w.durationMins,
+          workingSets: ws.length,
+          prs: ws.filter((s) => s.isPr).length,
+          exercises: [...new Set(ws.map((s) => exMap.get(s.exerciseId) ?? 'Exercise'))].slice(0, 6),
+        };
+      });
+    }
+
+    if (want('vault')) {
+      const notes = await db
+        .select()
+        .from(vaultNotes)
+        .where(eq(vaultNotes.userId, params.userId))
+        .orderBy(desc(vaultNotes.pinned), desc(vaultNotes.updatedAt))
+        .limit(8);
+      payload.vault = notes.map((n) => ({
+        title: n.title,
+        pinned: n.pinned,
+        tags: n.tags,
+        content: n.contentMd.trim().slice(0, 220),
+      }));
+    }
+
+    if (want('library')) {
+      const items = await db
+        .select()
+        .from(libraryItems)
+        .where(and(eq(libraryItems.userId, params.userId), eq(libraryItems.status, 'reading')))
+        .orderBy(desc(libraryItems.updatedAt))
+        .limit(6);
+      payload.reading = items.map((r) => ({
+        title: r.title,
+        author: r.author,
+        progress: `${r.progressCurrent}${r.progressTotal ? `/${r.progressTotal}` : ''} ${r.progressUnit}`,
+      }));
+    }
+
+    if (want('projects') || want('targets')) {
+      const [projs, tgs] = await Promise.all([
+        db
+          .select()
+          .from(projects)
+          .where(and(eq(projects.userId, params.userId), ne(projects.status, 'done')))
+          .orderBy(asc(projects.deadline))
+          .limit(8),
+        db
+          .select()
+          .from(targets)
+          .where(and(eq(targets.userId, params.userId), inArray(targets.periodKey, [weekKey, monthKey]))),
+      ]);
+      payload.projects = projs.map((p) => ({
+        title: p.title,
+        category: p.category,
+        status: p.status,
+        deadline: p.deadline,
+      }));
+      payload.targets = tgs.map((t) => ({
+        periodType: t.periodType,
+        title: t.title,
+        completed: t.completed,
+      }));
+    }
+
+    if (want('scratchpad') || want('reflections')) {
+      const logs = await db
+        .select()
+        .from(dailyLogs)
+        .where(and(eq(dailyLogs.userId, params.userId), gte(dailyLogs.date, weekFrom), lte(dailyLogs.date, today)))
+        .orderBy(desc(dailyLogs.date));
+      const todayLog = logs.find((l) => l.date === today);
+      if (want('scratchpad')) {
+        payload.scratchpad = todayLog?.scratchpadMd?.trim().slice(0, 800) || '';
+      }
+      if (want('reflections')) {
+        payload.reflections = logs
+          .filter((l) => l.reflectionWin || l.reflectionBlocker || l.reflectionNext)
+          .slice(0, 4)
+          .map((l) => ({
+            date: l.date,
+            win: l.reflectionWin.slice(0, 140),
+            blocker: l.reflectionBlocker.slice(0, 140),
+            next: l.reflectionNext.slice(0, 140),
+          }));
+      }
+    }
+
+    return {
+      ok: true,
+      mutatedTasks: false,
+      summary: `Loaded ${rawSection} details`,
+      result: payload,
+    };
+  }
+
   return {
     ok: false,
     mutatedTasks: false,
@@ -454,189 +593,121 @@ export async function executeCoachTaskTool(params: {
   };
 }
 
-// Gemini Live API FunctionDeclarations (used in liveConnectConstraints.config.tools)
+// Compact Gemini Live API FunctionDeclarations (saves ~300 tokens/session)
 export const LIVE_COACH_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
   {
     name: 'list_tasks',
-    description:
-      'List the user’s Daily OS tasks. Use when you need to look up a task ID, search backlog tasks, or verify current Top 3 tasks.',
+    description: 'List or search Daily OS tasks.',
     parameters: {
       type: Type.OBJECT,
       properties: {
-        status: {
-          type: Type.STRING,
-          description: 'Filter by status: "todo", "done", "dropped", "active" (default, excludes dropped), or "all".',
-        },
-        scheduledDate: {
-          type: Type.STRING,
-          description: 'Optional YYYY-MM-DD date, "today", "tomorrow", or "backlog" for unscheduled tasks.',
-        },
-        listName: {
-          type: Type.STRING,
-          description: 'Optional list name filter (e.g. Inbox, Work, Studies, Personal).',
-        },
-        search: {
-          type: Type.STRING,
-          description: 'Optional case-insensitive substring to search in task titles.',
-        },
+        status: { type: Type.STRING, description: 'todo|done|dropped|active|all' },
+        scheduledDate: { type: Type.STRING, description: 'YYYY-MM-DD|today|tomorrow|backlog' },
+        listName: { type: Type.STRING },
+        search: { type: Type.STRING },
       },
     },
   },
   {
     name: 'create_task',
-    description:
-      'Create a new task in Daily OS on the user’s behalf. Defaults to today unless scheduledDate is specified.',
+    description: 'Create a task in Daily OS (user confirms in popup).',
     parameters: {
       type: Type.OBJECT,
       properties: {
-        title: {
-          type: Type.STRING,
-          description: 'Clear, concise task title.',
-        },
-        listName: {
-          type: Type.STRING,
-          description: 'Task list name (e.g. Inbox, Work, Studies, Personal). Defaults to Inbox.',
-        },
-        scheduledDate: {
-          type: Type.STRING,
-          description: 'YYYY-MM-DD date, "today", "tomorrow", or "backlog" (unscheduled). Defaults to today.',
-        },
-        dueDate: {
-          type: Type.STRING,
-          description: 'Optional hard deadline in YYYY-MM-DD format.',
-        },
-        isTop3: {
-          type: Type.BOOLEAN,
-          description: 'Set true to pin as one of the Daily Top 3 priorities (max 3 per day).',
-        },
-        notesMd: {
-          type: Type.STRING,
-          description: 'Optional markdown notes for the task.',
-        },
+        title: { type: Type.STRING },
+        listName: { type: Type.STRING, description: 'Inbox|Work|Studies|Personal' },
+        scheduledDate: { type: Type.STRING, description: 'YYYY-MM-DD|today|tomorrow|backlog' },
+        dueDate: { type: Type.STRING, description: 'YYYY-MM-DD' },
+        isTop3: { type: Type.BOOLEAN, description: 'Pin as Daily Top 3 (max 3/day)' },
+        notesMd: { type: Type.STRING },
       },
       required: ['title'],
     },
   },
   {
     name: 'update_task',
-    description:
-      'Modify an existing task in Daily OS: mark done/todo/dropped, rename it, reschedule it to another date or backlog, pin/unpin Daily Top 3, change list, or edit notes.',
+    description: 'Modify a task by taskTitle or taskId (user confirms in popup).',
     parameters: {
       type: Type.OBJECT,
       properties: {
-        taskId: {
-          type: Type.STRING,
-          description: 'Exact UUID of the task if known from the snapshot or list_tasks.',
-        },
-        taskTitle: {
-          type: Type.STRING,
-          description: 'Current task title (or partial title) if taskId is not provided.',
-        },
-        newTitle: {
-          type: Type.STRING,
-          description: 'New title if renaming the task.',
-        },
-        status: {
-          type: Type.STRING,
-          description: 'New status: "todo", "done", or "dropped".',
-        },
-        scheduledDate: {
-          type: Type.STRING,
-          description: 'New scheduled date (YYYY-MM-DD, "today", "tomorrow", or "backlog" to unschedule).',
-        },
-        dueDate: {
-          type: Type.STRING,
-          description: 'New due date (YYYY-MM-DD or "none" to clear).',
-        },
-        isTop3: {
-          type: Type.BOOLEAN,
-          description: 'Pin (true) or unpin (false) from Daily Top 3.',
-        },
-        listName: {
-          type: Type.STRING,
-          description: 'Move to another list (e.g. Work, Personal, Studies, Inbox).',
-        },
-        notesMd: {
-          type: Type.STRING,
-          description: 'Replace task notes.',
-        },
+        taskId: { type: Type.STRING },
+        taskTitle: { type: Type.STRING, description: 'Current title or partial match' },
+        newTitle: { type: Type.STRING },
+        status: { type: Type.STRING, description: 'todo|done|dropped' },
+        scheduledDate: { type: Type.STRING, description: 'YYYY-MM-DD|today|tomorrow|backlog' },
+        dueDate: { type: Type.STRING, description: 'YYYY-MM-DD|none' },
+        isTop3: { type: Type.BOOLEAN },
+        listName: { type: Type.STRING },
+        notesMd: { type: Type.STRING },
       },
     },
   },
   {
     name: 'delete_task',
-    description:
-      'Permanently delete a task when the user explicitly asks to delete or remove it.',
+    description: 'Delete a task by taskTitle or taskId (user confirms in popup).',
     parameters: {
       type: Type.OBJECT,
       properties: {
-        taskId: {
-          type: Type.STRING,
-          description: 'Exact UUID of the task if known.',
-        },
-        taskTitle: {
-          type: Type.STRING,
-          description: 'Task title (or partial title) if taskId is not provided.',
-        },
+        taskId: { type: Type.STRING },
+        taskTitle: { type: Type.STRING },
       },
     },
   },
   {
-    name: 'end_call',
-    description:
-      'End and disconnect the live voice call immediately when the user asks to cut the call, hang up, end the call, stop talking, or says goodbye to close the session.',
+    name: 'get_daily_os_details',
+    description: 'Fetch detailed workouts, vault notes, reading progress, projects, targets, scratchpad, or reflections on demand.',
     parameters: {
       type: Type.OBJECT,
       properties: {
-        reason: {
+        section: {
           type: Type.STRING,
-          description: 'Short reason for ending the call (e.g. "User requested to cut the call").',
+          description: 'workouts|vault|library|projects|targets|scratchpad|reflections|all',
         },
+      },
+      required: ['section'],
+    },
+  },
+  {
+    name: 'end_call',
+    description: 'Cut/end the live voice call when the user asks to hang up or disconnect.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        reason: { type: Type.STRING },
       },
     },
   },
 ];
 
-// Interactions API Tool Declarations (used in text Coach chat)
+// Compact Interactions API Tool Declarations (used in text Coach chat)
 export const INTERACTIONS_TASK_TOOLS = [
   {
     type: 'function' as const,
     name: 'list_tasks',
-    description:
-      'List the user’s Daily OS tasks to inspect IDs, backlog items, or current Top 3 priorities.',
+    description: 'List or search Daily OS tasks.',
     parameters: {
       type: 'object',
       properties: {
-        status: {
-          type: 'string',
-          description: '"todo", "done", "dropped", "active" (default), or "all".',
-        },
-        scheduledDate: {
-          type: 'string',
-          description: 'YYYY-MM-DD, "today", "tomorrow", or "backlog".',
-        },
-        listName: { type: 'string', description: 'Optional list name filter.' },
-        search: { type: 'string', description: 'Optional title substring filter.' },
+        status: { type: 'string', description: 'todo|done|dropped|active|all' },
+        scheduledDate: { type: 'string', description: 'YYYY-MM-DD|today|tomorrow|backlog' },
+        listName: { type: 'string' },
+        search: { type: 'string' },
       },
     },
   },
   {
     type: 'function' as const,
     name: 'create_task',
-    description:
-      'Create a new task in Daily OS on the user’s behalf.',
+    description: 'Create a new task in Daily OS.',
     parameters: {
       type: 'object',
       properties: {
-        title: { type: 'string', description: 'Clear task title.' },
-        listName: { type: 'string', description: 'List name (Inbox, Work, Studies, Personal).' },
-        scheduledDate: {
-          type: 'string',
-          description: 'YYYY-MM-DD, "today", "tomorrow", or "backlog". Defaults to today.',
-        },
-        dueDate: { type: 'string', description: 'Optional YYYY-MM-DD due date.' },
-        isTop3: { type: 'boolean', description: 'Pin as a Daily Top 3 priority (max 3/day).' },
-        notesMd: { type: 'string', description: 'Optional markdown notes.' },
+        title: { type: 'string' },
+        listName: { type: 'string', description: 'Inbox|Work|Studies|Personal' },
+        scheduledDate: { type: 'string', description: 'YYYY-MM-DD|today|tomorrow|backlog' },
+        dueDate: { type: 'string', description: 'YYYY-MM-DD' },
+        isTop3: { type: 'boolean' },
+        notesMd: { type: 'string' },
       },
       required: ['title'],
     },
@@ -644,36 +715,47 @@ export const INTERACTIONS_TASK_TOOLS = [
   {
     type: 'function' as const,
     name: 'update_task',
-    description:
-      'Modify an existing task in Daily OS (mark done/todo/dropped, rename, reschedule, pin/unpin Top 3, change list, or update notes).',
+    description: 'Modify a task by taskTitle or taskId.',
     parameters: {
       type: 'object',
       properties: {
-        taskId: { type: 'string', description: 'Task UUID if known.' },
-        taskTitle: { type: 'string', description: 'Task title or substring if taskId not known.' },
-        newTitle: { type: 'string', description: 'New title if renaming.' },
+        taskId: { type: 'string' },
+        taskTitle: { type: 'string' },
+        newTitle: { type: 'string' },
         status: { type: 'string', enum: ['todo', 'done', 'dropped'] },
-        scheduledDate: {
-          type: 'string',
-          description: 'YYYY-MM-DD, "today", "tomorrow", or "backlog".',
-        },
-        dueDate: { type: 'string', description: 'YYYY-MM-DD or "none".' },
-        isTop3: { type: 'boolean', description: 'Pin or unpin Daily Top 3.' },
-        listName: { type: 'string', description: 'New list name.' },
-        notesMd: { type: 'string', description: 'Updated markdown notes.' },
+        scheduledDate: { type: 'string', description: 'YYYY-MM-DD|today|tomorrow|backlog' },
+        dueDate: { type: 'string', description: 'YYYY-MM-DD|none' },
+        isTop3: { type: 'boolean' },
+        listName: { type: 'string' },
+        notesMd: { type: 'string' },
       },
     },
   },
   {
     type: 'function' as const,
     name: 'delete_task',
-    description: 'Permanently delete a task when explicitly requested by the user.',
+    description: 'Delete a task by taskTitle or taskId.',
     parameters: {
       type: 'object',
       properties: {
-        taskId: { type: 'string', description: 'Task UUID if known.' },
-        taskTitle: { type: 'string', description: 'Task title or substring if taskId not known.' },
+        taskId: { type: 'string' },
+        taskTitle: { type: 'string' },
       },
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'get_daily_os_details',
+    description: 'Fetch detailed workouts, vault notes, reading, projects, targets, scratchpad, or reflections on demand.',
+    parameters: {
+      type: 'object',
+      properties: {
+        section: {
+          type: 'string',
+          enum: ['workouts', 'vault', 'library', 'projects', 'targets', 'scratchpad', 'reflections', 'all'],
+        },
+      },
+      required: ['section'],
     },
   },
 ];

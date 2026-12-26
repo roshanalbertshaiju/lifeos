@@ -184,11 +184,11 @@ export class CoachServiceError extends Error {
 
 function buildInputWithFallbackHistory(message: string, history: CoachMessageInput[]): string {
   if (!history.length) return message;
-  const recent = history.slice(-10);
+  const recent = history.slice(-6);
   const transcript = recent
-    .map((m) => `${m.role === 'user' ? 'User' : 'Coach'}: ${m.content}`)
-    .join('\n\n');
-  return `Previous conversation context:\n${transcript}\n\nLatest message from user:\n${message}`;
+    .map((m) => `${m.role === 'user' ? 'User' : 'Coach'}: ${m.content.trim().slice(0, 400)}`)
+    .join('\n');
+  return `Recent context:\n${transcript}\n\nUser:\n${message}`;
 }
 
 async function defaultModelRunner(params: CoachModelCallParams): Promise<CoachModelCallOutput> {
@@ -224,7 +224,7 @@ async function defaultModelRunner(params: CoachModelCallParams): Promise<CoachMo
         tools: INTERACTIONS_TASK_TOOLS,
         generation_config: {
           thinking_level: 'low',
-          max_output_tokens: 1400,
+          max_output_tokens: 800,
         },
       });
 
@@ -431,20 +431,17 @@ function buildLiveVoiceSystemInstruction(
   const voiceRules = [
     '',
     '## LIVE VOICE MODE RULES',
-    '- You are speaking out loud in a real-time, two-way voice conversation inside Daily OS.',
-    '- Keep responses natural, warm, calm, and concise (typically 2 to 4 spoken sentences) unless the user asks you to go deeper.',
-    '- Never read markdown symbols, bullet syntax, task UUIDs, asterisks, code ticks, or emojis aloud. Speak in clean natural prose.',
-    '- Reference the user’s actual Daily Top 3, habits, focus time, sleep, workouts, and vault notes conversationally.',
-    '- If the user interrupts you, pivot smoothly to what they just said without repeating yourself.',
-    '- TASK ACTIONS: You have tools (list_tasks, create_task, update_task, delete_task) to directly add, complete, rename, reschedule, pin/unpin Top 3, or delete tasks. When the user asks you to modify a task, call the tool immediately and confirm concisely once done.',
-    '- ENDING THE CALL: Whenever the user asks you to cut the call, hang up, end the call, disconnect, or says goodbye to wrap up the voice session, immediately call the `end_call` tool, then say a very short friendly goodbye (2 to 4 words) so the app disconnects cleanly.',
+    '- Real-time voice call: speak naturally and concisely (2–3 spoken sentences) unless asked to elaborate. Never read markdown, bullets, UUIDs, or emojis aloud.',
+    '- Task tools (create_task, update_task, delete_task) open a confirmation popup for the user before saving. If the user rejects a popup, acknowledge calmly and ask what they meant; if confirmed, confirm briefly.',
+    '- Call get_daily_os_details(section) only when asked about workouts, vault notes, reading, projects, scratchpad, or reflections.',
+    '- When asked to cut/end the call, hang up, or disconnect, immediately call `end_call` and say a 2–4 word goodbye.',
   ];
 
   if (history.length > 0) {
-    const recent = history.slice(-8);
-    voiceRules.push('', '## RECENT TEXT CHAT CONTEXT (Continue naturally if relevant)');
+    const recent = history.slice(-4);
+    voiceRules.push('', '## RECENT TEXT CHAT');
     for (const m of recent) {
-      const clean = m.content.trim().slice(0, 600);
+      const clean = m.content.trim().slice(0, 220);
       voiceRules.push(`${m.role === 'user' ? 'User' : 'Coach'}: ${clean}`);
     }
   }
@@ -484,7 +481,10 @@ async function defaultLiveTokenRunner(
           outputAudioTranscription: {},
           sessionResumption: {},
           contextWindowCompression: {
-            slidingWindow: {},
+            triggerTokens: '12000',
+            slidingWindow: {
+              targetTokens: '6000',
+            },
           },
         },
       },

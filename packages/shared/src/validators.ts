@@ -268,6 +268,7 @@ export const COACH_TASK_TOOL_NAMES = [
   'create_task',
   'update_task',
   'delete_task',
+  'get_daily_os_details',
 ] as const;
 export type CoachTaskToolName = (typeof COACH_TASK_TOOL_NAMES)[number];
 

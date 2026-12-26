@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   CornerDownLeft,
   Headphones,
+  Leaf,
   Loader2,
   Mic,
   MicOff,
@@ -29,6 +30,11 @@ import {
   type LiveTranscriptTurn,
 } from '@/lib/geminiLive';
 import { ObsidianTile } from '@/components/ObsidianTile';
+import {
+  TaskConfirmModal,
+  type MutatingTaskTool,
+  type PendingTaskConfirmation,
+} from './TaskConfirmModal';
 
 const VOICE_STORAGE_KEY = 'daily_os_live_voice';
 
@@ -71,6 +77,7 @@ export interface LiveTalkPanelProps {
 }
 
 const TASK_TOOL_SET = new Set<string>(COACH_TASK_TOOL_NAMES);
+const MUTATING_TASK_TOOLS = new Set<string>(['create_task', 'update_task', 'delete_task']);
 
 interface LiveActionEvent {
   id: string;
@@ -94,6 +101,9 @@ export function LiveTalkPanel({
   const [state, setState] = useState<LiveSessionState>('idle');
   const [connectStage, setConnectStage] = useState<string>('Connecting to Gemini Live…');
   const [muted, setMuted] = useState(false);
+  const [ecoMicGate, setEcoMicGate] = useState(true);
+  const [micStreaming, setMicStreaming] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState<PendingTaskConfirmation | null>(null);
   const [levels, setLevels] = useState({ input: 0, output: 0 });
   const [captions, setCaptions] = useState<LiveCaptionState>({ user: '', assistant: '' });
   const [turns, setTurns] = useState<LiveTranscriptTurn[]>([]);
@@ -112,8 +122,14 @@ export function LiveTalkPanel({
   const attemptIdRef = useRef(0);
   const voiceRef = useRef(voice);
   voiceRef.current = voice;
+  const ecoMicGateRef = useRef(ecoMicGate);
+  ecoMicGateRef.current = ecoMicGate;
   const chatHistoryRef = useRef(chatHistory);
   chatHistoryRef.current = chatHistory;
+  const confirmResolverRef = useRef<
+    ((decision: { confirmed: boolean; args?: Record<string, unknown> }) => void) | null
+  >(null);
+  const mutedBeforeConfirmRef = useRef(false);
 
   const isActive = state === 'listening' || state === 'speaking' || state === 'muted';
   const isConnecting = state === 'connecting';
@@ -132,6 +148,50 @@ export function LiveTalkPanel({
     void queryClient.invalidateQueries({ queryKey: ['calendar'] });
     void queryClient.invalidateQueries({ queryKey: ['insights'] });
   }, [queryClient]);
+
+  const requestUserConfirmation = useCallback(
+    (tool: MutatingTaskTool, callId: string, args: Record<string, unknown>) => {
+      // Resolve any stale confirmation first
+      if (confirmResolverRef.current) {
+        confirmResolverRef.current({ confirmed: false });
+        confirmResolverRef.current = null;
+      }
+
+      // Pause mic while confirmation modal is open so room noise doesn't interrupt
+      const currentMuted = sessionRef.current?.isMuted() ?? false;
+      mutedBeforeConfirmRef.current = currentMuted;
+      if (!currentMuted) {
+        sessionRef.current?.setMuted(true);
+      }
+
+      return new Promise<{ confirmed: boolean; args?: Record<string, unknown> }>((resolve) => {
+        confirmResolverRef.current = (decision) => {
+          confirmResolverRef.current = null;
+          if (mountedRef.current) {
+            setPendingConfirm(null);
+            if (!mutedBeforeConfirmRef.current) {
+              sessionRef.current?.setMuted(false);
+            }
+          }
+          resolve(decision);
+        };
+        if (mountedRef.current) {
+          setPendingConfirm({ id: callId, tool, args });
+        } else {
+          confirmResolverRef.current({ confirmed: false });
+        }
+      });
+    },
+    [],
+  );
+
+  const handleConfirmModalApprove = useCallback((editedArgs: Record<string, unknown>) => {
+    confirmResolverRef.current?.({ confirmed: true, args: editedArgs });
+  }, []);
+
+  const handleConfirmModalReject = useCallback(() => {
+    confirmResolverRef.current?.({ confirmed: false });
+  }, []);
 
   const handleLiveToolCall = useCallback(
     async (call: LiveToolCallRequest): Promise<Record<string, unknown>> => {
@@ -155,9 +215,32 @@ export function LiveTalkPanel({
         return { ok: false, error: `Unsupported tool "${call.name}"` };
       }
 
+      let effectiveArgs = call.args;
+      if (MUTATING_TASK_TOOLS.has(call.name)) {
+        const decision = await requestUserConfirmation(
+          call.name as MutatingTaskTool,
+          call.id,
+          call.args,
+        );
+        if (!decision.confirmed) {
+          if (mountedRef.current) {
+            setActionLog((prev) => [
+              ...prev.slice(-7),
+              { id: call.id, ok: false, summary: 'Cancelled task change' },
+            ]);
+          }
+          return {
+            ok: false,
+            cancelledByUser: true,
+            message: 'User rejected this task change in the confirmation window. Ask what they meant.',
+          };
+        }
+        effectiveArgs = decision.args ?? call.args;
+      }
+
       const res = await api.executeCoachTool({
         name: call.name as CoachTaskToolName,
-        args: call.args,
+        args: effectiveArgs,
         date: currentDate,
       });
 
@@ -174,7 +257,7 @@ export function LiveTalkPanel({
 
       return res.result;
     },
-    [currentDate, invalidateTaskCaches],
+    [currentDate, invalidateTaskCaches, requestUserConfirmation],
   );
 
   const startSession = useCallback(
@@ -216,6 +299,11 @@ export function LiveTalkPanel({
           setTurns(turnsRef.current);
         },
         onToolCall: handleLiveToolCall,
+        onStreamingChange: (streaming) => {
+          if (mountedRef.current && attemptIdRef.current === attemptId) {
+            setMicStreaming(streaming);
+          }
+        },
         onAutoHangup: () => {
           commitNewTurns();
           if (mountedRef.current) onClose();
@@ -231,6 +319,7 @@ export function LiveTalkPanel({
         },
       });
       sessionRef.current = session;
+      session.setEcoMicGate(ecoMicGateRef.current);
 
       try {
         // Overlap mic/worklet initialization with backend ephemeral token creation
@@ -290,6 +379,8 @@ export function LiveTalkPanel({
       if (startTimer !== null) window.clearTimeout(startTimer);
       mountedRef.current = false;
       attemptIdRef.current += 1;
+      confirmResolverRef.current?.({ confirmed: false });
+      confirmResolverRef.current = null;
       tokenAbortRef.current?.abort();
       tokenAbortRef.current = null;
       sessionRef.current?.disconnect();
@@ -342,8 +433,16 @@ export function LiveTalkPanel({
     sessionRef.current?.interruptPlayback();
   };
 
+  const handleToggleEcoMic = () => {
+    const next = !ecoMicGate;
+    setEcoMicGate(next);
+    sessionRef.current?.setEcoMicGate(next);
+  };
+
   const handleEndAndClose = () => {
     attemptIdRef.current += 1;
+    confirmResolverRef.current?.({ confirmed: false });
+    confirmResolverRef.current = null;
     tokenAbortRef.current?.abort();
     tokenAbortRef.current = null;
     sessionRef.current?.disconnect();
@@ -379,11 +478,14 @@ export function LiveTalkPanel({
   }, [levels.input, levels.output, state]);
 
   const statusLabel = useMemo(() => {
+    if (pendingConfirm) return 'Waiting for task confirmation…';
     switch (state) {
       case 'connecting':
         return connectStage;
       case 'listening':
-        return 'Listening — speak naturally';
+        return ecoMicGate && !micStreaming
+          ? 'Eco Standby — speak to stream'
+          : 'Listening — speak naturally';
       case 'speaking':
         return 'Coach Speaking — interrupt anytime';
       case 'muted':
@@ -395,7 +497,7 @@ export function LiveTalkPanel({
       default:
         return 'Ready for Live Talk';
     }
-  }, [connectStage, state]);
+  }, [connectStage, ecoMicGate, micStreaming, pendingConfirm, state]);
 
   return (
     <ObsidianTile variant="raised" className="p-4 sm:p-5 space-y-4 live-shine-edge">
@@ -550,6 +652,20 @@ export function LiveTalkPanel({
               >
                 {muted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
                 <span>{muted ? 'Unmute Mic' : 'Mute Mic'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleToggleEcoMic}
+                className="os-snap px-3 py-2 text-xs well well-interactive cursor-pointer flex items-center gap-1.5"
+                style={{
+                  color: ecoMicGate ? 'var(--os-ink)' : 'var(--os-ink-muted)',
+                  borderColor: ecoMicGate ? 'var(--os-border-strong)' : undefined,
+                }}
+                title="Eco Mic only streams audio while you are speaking, saving 50–75% Live tokens"
+              >
+                <Leaf className="w-3.5 h-3.5" />
+                <span>{ecoMicGate ? 'Eco Mic' : 'Always On'}</span>
               </button>
 
               {state === 'speaking' && (
@@ -716,6 +832,14 @@ export function LiveTalkPanel({
           </button>
         </form>
       )}
+
+      {/* Confirmation Popup before applying voice-requested task mutations */}
+      <TaskConfirmModal
+        pending={pendingConfirm}
+        currentDate={currentDate}
+        onConfirm={handleConfirmModalApprove}
+        onReject={handleConfirmModalReject}
+      />
     </ObsidianTile>
   );
 }
