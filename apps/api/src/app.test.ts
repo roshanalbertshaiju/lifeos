@@ -1,4 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { PGlite } from '@electric-sql/pglite';
 import JSZip from 'jszip';
 
 process.env.PGLITE_DATA_DIR = 'memory';
@@ -1144,5 +1148,50 @@ describe('Daily OS Milestone 1 API', () => {
     expect(vaultFiles.length).toBeGreaterThanOrEqual(2);
     const snapshot = JSON.parse(await zip.file('data.json')!.async('string'));
     expect(Array.isArray(snapshot.tables.weekly_resets)).toBe(true);
+  });
+
+  it('applies all drizzle SQL migrations including Supabase RLS policies cleanly', async () => {
+    const db = new PGlite();
+    try {
+      await db.exec(`
+        CREATE ROLE authenticated;
+        CREATE SCHEMA IF NOT EXISTS auth;
+        CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
+          SELECT '00000000-0000-0000-0000-000000000000'::uuid;
+        $$;
+      `);
+
+      const testDir = path.dirname(fileURLToPath(import.meta.url));
+      const drizzleDir = path.resolve(testDir, '../../../drizzle');
+      const sqlFiles = fs
+        .readdirSync(drizzleDir)
+        .filter((f) => /^\d+_.*\.sql$/.test(f))
+        .sort();
+
+      expect(sqlFiles.length).toBeGreaterThanOrEqual(7);
+
+      for (const file of sqlFiles) {
+        const content = fs.readFileSync(path.join(drizzleDir, file), 'utf8');
+        const statements = content
+          .split('--> statement-breakpoint')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        for (const stmt of statements) {
+          await db.exec(stmt);
+        }
+      }
+
+      const policies = await db.query<{ policyname: string }>(
+        `SELECT policyname FROM pg_policies WHERE schemaname = 'public' AND tablename = 'ai_usage_daily' ORDER BY policyname;`,
+      );
+      expect(policies.rows.map((r) => r.policyname)).toEqual([
+        'ai_usage_daily_delete_own',
+        'ai_usage_daily_insert_own',
+        'ai_usage_daily_select_own',
+        'ai_usage_daily_update_own',
+      ]);
+    } finally {
+      await db.close();
+    }
   });
 });
