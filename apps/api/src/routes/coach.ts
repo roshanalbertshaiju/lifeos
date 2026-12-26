@@ -1,9 +1,12 @@
 import { Hono } from 'hono';
+import { z } from 'zod';
 import {
   coachChatRequestSchema,
   coachLiveTokenRequestSchema,
   coachToolExecuteRequestSchema,
+  isoDateSchema,
 } from '@daily-os/shared';
+import { parseJsonBody } from '../lib/http.js';
 import type { AuthVariables } from '../middleware/auth.js';
 import {
   CoachServiceError,
@@ -14,35 +17,37 @@ import {
 } from '../services/geminiCoach.js';
 import { warmDailyOsCoachContext } from '../services/coachContext.js';
 import { executeCoachTaskTool } from '../services/coachTools.js';
+import { getCoachDailyUsage } from '../services/aiUsage.js';
 
 export const coachRoutes = new Hono<{ Variables: AuthVariables }>();
 
-coachRoutes.get('/coach/status', (c) => {
+const briefRefreshSchema = z.object({
+  date: isoDateSchema.optional(),
+});
+
+coachRoutes.get('/coach/status', async (c) => {
   const status = getCoachStatus();
   const warm = c.req.query('warm');
   const date = c.req.query('date');
-  if (status.configured && warm === '1') {
-    const userId = c.get('userId');
-    if (userId) {
-      warmDailyOsCoachContext(userId, date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined);
-    }
+  if (date !== undefined && !isoDateSchema.safeParse(date).success) {
+    return c.json({ error: 'Invalid date' }, 400);
   }
-  return c.json(status);
+  const userId = c.get('userId');
+  if (status.configured && warm === '1' && userId) {
+    warmDailyOsCoachContext(userId, date);
+  }
+  const usage = userId
+    ? await getCoachDailyUsage(userId, date).catch(() => undefined)
+    : undefined;
+  return c.json({ ...status, usage });
 });
 
 coachRoutes.post('/coach/chat', async (c) => {
   const userId = c.get('userId');
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return c.json({ error: 'Invalid JSON request body' }, 400);
-  }
-
-  const parsed = coachChatRequestSchema.safeParse(body);
-  if (!parsed.success) {
-    return c.json({ error: 'Invalid coach chat request', issues: parsed.error.issues }, 400);
-  }
+  const parsed = await parseJsonBody(c, coachChatRequestSchema, {
+    invalidMessage: 'Invalid coach chat request',
+  });
+  if (!parsed.ok) return parsed.response;
 
   try {
     const result = await runCoachChat({
@@ -64,28 +69,26 @@ coachRoutes.post('/coach/chat', async (c) => {
 coachRoutes.get('/coach/brief', async (c) => {
   const userId = c.get('userId');
   const rawDate = c.req.query('date');
-  const date = rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : undefined;
+  if (rawDate !== undefined && !isoDateSchema.safeParse(rawDate).success) {
+    return c.json({ error: 'Invalid date' }, 400);
+  }
   const forceRefresh = c.req.query('refresh') === '1';
 
-  const brief = await generateDailyMorningBrief({ userId, date, forceRefresh });
+  const brief = await generateDailyMorningBrief({ userId, date: rawDate, forceRefresh });
   return c.json({ brief });
 });
 
 coachRoutes.post('/coach/brief/refresh', async (c) => {
   const userId = c.get('userId');
-  let rawDate: string | undefined;
-  try {
-    const body = (await c.req.json()) as { date?: string };
-    if (body?.date && /^\d{4}-\d{2}-\d{2}$/.test(body.date)) {
-      rawDate = body.date;
-    }
-  } catch {
-    // Optional body
-  }
+  const parsed = await parseJsonBody(c, briefRefreshSchema, {
+    allowEmpty: true,
+    invalidMessage: 'Invalid brief refresh payload',
+  });
+  if (!parsed.ok) return parsed.response;
 
   const brief = await generateDailyMorningBrief({
     userId,
-    date: rawDate,
+    date: parsed.data.date,
     forceRefresh: true,
   });
   return c.json({ brief });
@@ -93,20 +96,11 @@ coachRoutes.post('/coach/brief/refresh', async (c) => {
 
 coachRoutes.post('/coach/live/token', async (c) => {
   const userId = c.get('userId');
-  let body: unknown = {};
-  const rawText = await c.req.text();
-  if (rawText.trim().length > 0) {
-    try {
-      body = JSON.parse(rawText);
-    } catch {
-      return c.json({ error: 'Invalid JSON request body' }, 400);
-    }
-  }
-
-  const parsed = coachLiveTokenRequestSchema.safeParse(body);
-  if (!parsed.success) {
-    return c.json({ error: 'Invalid live session request', issues: parsed.error.issues }, 400);
-  }
+  const parsed = await parseJsonBody(c, coachLiveTokenRequestSchema, {
+    allowEmpty: true,
+    invalidMessage: 'Invalid live session request',
+  });
+  if (!parsed.ok) return parsed.response;
 
   try {
     const result = await createCoachLiveSessionToken({
@@ -127,17 +121,10 @@ coachRoutes.post('/coach/live/token', async (c) => {
 
 coachRoutes.post('/coach/tools/execute', async (c) => {
   const userId = c.get('userId');
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return c.json({ error: 'Invalid JSON request body' }, 400);
-  }
-
-  const parsed = coachToolExecuteRequestSchema.safeParse(body);
-  if (!parsed.success) {
-    return c.json({ error: 'Invalid coach tool request', issues: parsed.error.issues }, 400);
-  }
+  const parsed = await parseJsonBody(c, coachToolExecuteRequestSchema, {
+    invalidMessage: 'Invalid coach tool request',
+  });
+  if (!parsed.ok) return parsed.response;
 
   const result = await executeCoachTaskTool({
     userId,

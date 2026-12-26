@@ -79,7 +79,13 @@ export async function checkDbConnectivity(
   }
 
   // Local PGlite mode
-  return { ok: true };
+  try {
+    await ensureDbReady();
+    return { ok: true };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Local database initialization failed';
+    return { ok: false, error: msg };
+  }
 }
 
 export async function closeDb(): Promise<void> {
@@ -154,7 +160,20 @@ export async function ensureDbReady(): Promise<void> {
            "updated_at" timestamp with time zone DEFAULT now() NOT NULL,
            CONSTRAINT "weekly_resets_user_id_week_key_pk" PRIMARY KEY("user_id","week_key")
          );
-         CREATE INDEX IF NOT EXISTS "idx_weekly_resets_user_sealed" ON "weekly_resets" USING btree ("user_id","sealed_at");`,
+         CREATE INDEX IF NOT EXISTS "idx_weekly_resets_user_sealed" ON "weekly_resets" USING btree ("user_id","sealed_at");
+         CREATE TABLE IF NOT EXISTS "ai_usage_daily" (
+           "user_id" uuid NOT NULL,
+           "date" date NOT NULL,
+           "requests_used" integer DEFAULT 0 NOT NULL,
+           "input_tokens" integer DEFAULT 0 NOT NULL,
+           "output_tokens" integer DEFAULT 0 NOT NULL,
+           "total_tokens" integer DEFAULT 0 NOT NULL,
+           "last_rate_limited_at" timestamp with time zone,
+           "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+           "updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+           CONSTRAINT "ai_usage_daily_user_id_date_pk" PRIMARY KEY("user_id","date")
+         );
+         CREATE INDEX IF NOT EXISTS "idx_ai_usage_daily_user_date" ON "ai_usage_daily" USING btree ("user_id","date");`,
       );
       return;
     }
@@ -176,7 +195,10 @@ export async function ensureDbReady(): Promise<void> {
         await pgliteClient.exec(stmt);
       }
     }
-  })();
+  })().catch((err) => {
+    initPromise = null;
+    throw err;
+  });
 
   return initPromise;
 }

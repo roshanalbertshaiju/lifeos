@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { and, asc, desc, eq, gte, lte } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, lt, lte } from 'drizzle-orm';
 import {
   addDays,
   calculateEpley1RM,
@@ -12,6 +12,8 @@ import {
   getIsoWeekday,
   getIsoWeekKey,
   getLogicalDate,
+  getLogicalDateFromUtcTimestamp,
+  getLogicalDayUtcBounds,
   habitLogs,
   habits,
   tasks,
@@ -49,10 +51,15 @@ insightsRoutes.get('/insights', async (c) => {
   const settings = await getOrCreateSettings(userId);
   const today = getLogicalDate(new Date(), settings.dayResetHour);
 
-  const rangeParam = (c.req.query('range') || '30d').toLowerCase();
+  const rawRange = (c.req.query('range') || '30d').toLowerCase();
+  const rangeParam = rawRange === '7d' || rawRange === '90d' ? rawRange : '30d';
   const rangeDays = rangeParam === '7d' ? 7 : rangeParam === '90d' ? 90 : 30;
   const fromDate = addDays(today, -(rangeDays - 1));
   const dates = buildDateRange(fromDate, rangeDays);
+  const thirtyDaysAgo = addDays(today, -29);
+  const habitLogsFrom = fromDate < thirtyDaysAgo ? fromDate : thirtyDaysAgo;
+  const { start: focusStart } = getLogicalDayUtcBounds(fromDate, settings.dayResetHour);
+  const { end: focusEnd } = getLogicalDayUtcBounds(today, settings.dayResetHour);
 
   // Week window for Automated Weekly Review (last 7 days ending today)
   const weekFrom = addDays(today, -6);
@@ -93,7 +100,8 @@ insightsRoutes.get('/insights', async (c) => {
       .where(
         and(
           eq(focusSessions.userId, userId),
-          gte(focusSessions.startedAt, new Date(`${fromDate}T00:00:00.000Z`)),
+          gte(focusSessions.startedAt, focusStart),
+          lt(focusSessions.startedAt, focusEnd),
         ),
       ),
     db
@@ -113,7 +121,7 @@ insightsRoutes.get('/insights', async (c) => {
         completed: habitLogs.completed,
       })
       .from(habitLogs)
-      .where(and(eq(habitLogs.userId, userId), gte(habitLogs.date, fromDate), lte(habitLogs.date, today))),
+      .where(and(eq(habitLogs.userId, userId), gte(habitLogs.date, habitLogsFrom), lte(habitLogs.date, today))),
     db
       .select({
         id: exercises.id,
@@ -172,7 +180,7 @@ insightsRoutes.get('/insights', async (c) => {
   // Aggregate focus minutes by logical date
   const focusMinsByDate = new Map<string, number>();
   for (const f of focusRows) {
-    const d = getLogicalDate(f.startedAt, settings.dayResetHour);
+    const d = getLogicalDateFromUtcTimestamp(f.startedAt, settings.dayResetHour);
     focusMinsByDate.set(d, (focusMinsByDate.get(d) ?? 0) + f.durationMins);
   }
 
@@ -268,8 +276,13 @@ insightsRoutes.get('/insights', async (c) => {
       : null;
   const waterGoalHitDays = loggedWater.filter((v) => v >= waterTargetMl).length;
 
-  // Pick requested exercise or first exercise that actually has logged sets
-  const exerciseIdsWithSets = new Set(setRows.filter((s) => s.tag !== 'warmup').map((s) => s.exerciseId));
+  // Pick requested exercise or first non-timed exercise that actually has logged sets
+  const nonTimedExerciseIds = new Set(exerciseRows.filter((e) => e.type !== 'timed').map((e) => e.id));
+  const exerciseIdsWithSets = new Set(
+    setRows
+      .filter((s) => s.tag !== 'warmup' && nonTimedExerciseIds.has(s.exerciseId))
+      .map((s) => s.exerciseId),
+  );
   const requestedExerciseId = c.req.query('exerciseId');
   const selectedExercise =
     exerciseRows.find((e) => e.id === requestedExerciseId) ??

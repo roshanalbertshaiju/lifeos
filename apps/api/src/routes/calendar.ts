@@ -1,20 +1,24 @@
 import { Hono } from 'hono';
-import { and, asc, desc, eq, gte, inArray, isNotNull, lte, ne } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNotNull, lt, lte, ne } from 'drizzle-orm';
 import {
   addDays,
   calculateSleepMinutes,
   computeDailyScore,
   computeDayTier,
+  computeEffectiveLoadKg,
   computeMomentumStats,
   dailyLogs,
   exercises,
   focusSessions,
   getIsoWeekday,
   getLogicalDate,
+  getLogicalDateFromUtcTimestamp,
+  getLogicalDayUtcBounds,
   getMonthKey,
   habitLogs,
   habits,
   isoDateSchema,
+  isoMonthSchema,
   projects,
   tasks,
   workouts,
@@ -27,8 +31,6 @@ import type { AuthVariables } from '../middleware/auth.js';
 import { getOrCreateSettings } from './settings.js';
 
 export const calendarRoutes = new Hono<{ Variables: AuthVariables }>();
-
-const MONTH_KEY_RE = /^\d{4}-\d{2}$/;
 
 function buildMonthDates(monthKey: string): string[] {
   const [y, m] = monthKey.split('-').map(Number);
@@ -78,11 +80,13 @@ export async function computeRangeDaySummaries(
   fromDate: string,
   toDate: string,
   waterTargetMl: number,
+  dayResetHour = 4,
 ): Promise<Map<string, ComputedDaySummary>> {
   const db = getDb();
-  const toExclusive = addDays(toDate, 1);
+  const { start: focusStart } = getLogicalDayUtcBounds(fromDate, dayResetHour);
+  const { end: focusEnd } = getLogicalDayUtcBounds(toDate, dayResetHour);
 
-  const [logRows, activeHabits, habitLogRows, top3Rows, focusRows, workoutRows, prSetRows] =
+  const [logRows, activeHabits, habitLogRows, top3Rows, focusRows, workoutRows] =
     await Promise.all([
       db
         .select({
@@ -143,8 +147,8 @@ export async function computeRangeDaySummaries(
         .where(
           and(
             eq(focusSessions.userId, userId),
-            gte(focusSessions.startedAt, new Date(`${fromDate}T00:00:00.000Z`)),
-            lte(focusSessions.startedAt, new Date(`${toExclusive}T04:00:00.000Z`)),
+            gte(focusSessions.startedAt, focusStart),
+            lt(focusSessions.startedAt, focusEnd),
           ),
         ),
       db
@@ -161,20 +165,23 @@ export async function computeRangeDaySummaries(
             lte(workouts.date, toDate),
           ),
         ),
-      db
-        .select({
-          workoutId: workoutSets.workoutId,
-          isPr: workoutSets.isPr,
-        })
-        .from(workoutSets)
-        .where(
-          and(
-            eq(workoutSets.userId, userId),
-            eq(workoutSets.completed, true),
-            eq(workoutSets.isPr, true),
-          ),
-        ),
     ]);
+
+  const workoutIds = workoutRows.map((w) => w.id);
+  const prSetRows =
+    workoutIds.length > 0
+      ? await db
+          .select({ workoutId: workoutSets.workoutId })
+          .from(workoutSets)
+          .where(
+            and(
+              eq(workoutSets.userId, userId),
+              inArray(workoutSets.workoutId, workoutIds),
+              eq(workoutSets.completed, true),
+              eq(workoutSets.isPr, true),
+            ),
+          )
+      : [];
 
   const logByDate = new Map(logRows.map((r) => [r.date, r]));
 
@@ -200,7 +207,7 @@ export async function computeRangeDaySummaries(
 
   const focusByDate = new Map<string, number>();
   for (const f of focusRows) {
-    const d = f.startedAt.toISOString().slice(0, 10);
+    const d = getLogicalDateFromUtcTimestamp(f.startedAt, dayResetHour);
     focusByDate.set(d, (focusByDate.get(d) ?? 0) + f.durationMins);
   }
 
@@ -291,18 +298,41 @@ calendarRoutes.get('/calendar', async (c) => {
   const waterTargetMl = settings.waterTargetMl ?? 2500;
 
   const rawMonth = c.req.query('month');
-  const month =
-    rawMonth && MONTH_KEY_RE.test(rawMonth) ? rawMonth : getMonthKey(logicalToday);
+  if (rawMonth !== undefined && !isoMonthSchema.safeParse(rawMonth).success) {
+    return c.json({ error: 'Invalid month format, expected YYYY-MM' }, 400);
+  }
+  const month = rawMonth || getMonthKey(logicalToday);
 
   const monthDates = buildMonthDates(month);
   const monthStart = monthDates[0]!;
   const monthEnd = monthDates[monthDates.length - 1]!;
   const streakLookbackStart = addDays(logicalToday, -60);
 
-  const queryFrom = monthStart < streakLookbackStart ? monthStart : streakLookbackStart;
-  const queryTo = monthEnd > logicalToday ? monthEnd : logicalToday;
-
-  const summaryMap = await computeRangeDaySummaries(userId, queryFrom, queryTo, waterTargetMl);
+  // Fetch month and streak lookback separately when far apart so >400d never truncates streaks
+  const disjoint = monthEnd < streakLookbackStart || monthStart > logicalToday;
+  const [summaryMap, momentumMap] = disjoint
+    ? await Promise.all([
+        computeRangeDaySummaries(userId, monthStart, monthEnd, waterTargetMl, settings.dayResetHour),
+        computeRangeDaySummaries(
+          userId,
+          streakLookbackStart,
+          logicalToday,
+          waterTargetMl,
+          settings.dayResetHour,
+        ),
+      ])
+    : await (async () => {
+        const queryFrom = monthStart < streakLookbackStart ? monthStart : streakLookbackStart;
+        const queryTo = monthEnd > logicalToday ? monthEnd : logicalToday;
+        const combined = await computeRangeDaySummaries(
+          userId,
+          queryFrom,
+          queryTo,
+          waterTargetMl,
+          settings.dayResetHour,
+        );
+        return [combined, combined] as const;
+      })();
 
   const days = monthDates.map((date) => {
     const isFuture = date > logicalToday;
@@ -342,7 +372,7 @@ calendarRoutes.get('/calendar', async (c) => {
   // Momentum & streak always anchored to logicalToday
   const momentumDays = buildDateList(streakLookbackStart, logicalToday).map((d) => ({
     date: d,
-    tier: summaryMap.get(d)?.tier ?? ('empty' as DayTier),
+    tier: momentumMap.get(d)?.tier ?? ('empty' as DayTier),
   }));
   const momentum = computeMomentumStats(momentumDays, logicalToday);
 
@@ -391,7 +421,10 @@ calendarRoutes.get('/day/:date', async (c) => {
   }
 
   const yesterday = addDays(logicalToday, -1);
-  const nextDate = addDays(dateParam, 1);
+  const { start: focusStart, end: focusEnd } = getLogicalDayUtcBounds(
+    dateParam,
+    settings.dayResetHour,
+  );
   const weekday = getIsoWeekday(dateParam);
   const waterTargetMl = settings.waterTargetMl ?? 2500;
   const db = getDb();
@@ -448,8 +481,8 @@ calendarRoutes.get('/day/:date', async (c) => {
       .where(
         and(
           eq(focusSessions.userId, userId),
-          gte(focusSessions.startedAt, new Date(`${dateParam}T00:00:00.000Z`)),
-          lte(focusSessions.startedAt, new Date(`${nextDate}T04:00:00.000Z`)),
+          gte(focusSessions.startedAt, focusStart),
+          lt(focusSessions.startedAt, focusEnd),
         ),
       )
       .orderBy(asc(focusSessions.startedAt)),
@@ -469,7 +502,7 @@ calendarRoutes.get('/day/:date', async (c) => {
       .from(workoutTemplates)
       .where(eq(workoutTemplates.userId, userId)),
     db
-      .select({ id: exercises.id, name: exercises.name })
+      .select({ id: exercises.id, name: exercises.name, type: exercises.type })
       .from(exercises)
       .where(eq(exercises.userId, userId)),
     db
@@ -502,22 +535,28 @@ calendarRoutes.get('/day/:date', async (c) => {
       : [];
 
   const templateMap = new Map(allTemplates.map((t) => [t.id, t.name]));
-  const exerciseMap = new Map(allExercises.map((e) => [e.id, e.name]));
+  const exerciseMap = new Map(allExercises.map((e) => [e.id, e]));
 
   const workoutsDossier = dayWorkouts.map((w) => {
     const sets = dayWorkoutSets.filter((s) => s.workoutId === w.id);
+    const bw = w.bodyweightKg != null ? Number(w.bodyweightKg) : 0;
     const totalVolumeKg = Math.round(
       sets.reduce((acc, s) => {
-        const wt = s.weightKg != null ? Number(s.weightKg) : 0;
-        const reps = s.reps ?? 0;
-        return acc + (s.tag === 'warmup' ? 0 : wt * reps);
+        if (s.tag === 'warmup') return acc;
+        const ex = exerciseMap.get(s.exerciseId);
+        const eff = computeEffectiveLoadKg(
+          ex?.type ?? 'weighted',
+          s.weightKg != null ? Number(s.weightKg) : 0,
+          bw,
+        );
+        return acc + eff * (s.reps ?? 0);
       }, 0),
     );
     const prs = sets
       .filter((s) => s.isPr)
       .map((s) => ({
         setId: s.id,
-        exerciseName: exerciseMap.get(s.exerciseId) ?? 'Exercise',
+        exerciseName: exerciseMap.get(s.exerciseId)?.name ?? 'Exercise',
         weightKg: s.weightKg != null ? Number(s.weightKg) : null,
         reps: s.reps ?? null,
         durationSec: s.durationSec ?? null,

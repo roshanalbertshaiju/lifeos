@@ -98,11 +98,13 @@ export function CommandPalette({
     setBusy(true);
     try {
       const [titlePart, ...bodyParts] = clean.split('|');
+      const resolvedTitle = (titlePart ?? '').trim() || clean.slice(0, 120);
       await api.createVaultNote({
-        title: (titlePart ?? clean).trim(),
+        title: resolvedTitle,
         contentMd: bodyParts.join('|').trim(),
         tags: ['quick-capture'],
       });
+      await queryClient.invalidateQueries({ queryKey: ['vault'] });
       onClose();
     } catch (err) {
       setStatusMsg(err instanceof Error ? err.message : 'Failed to save note');

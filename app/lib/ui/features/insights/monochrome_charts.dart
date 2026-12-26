@@ -4,6 +4,7 @@ import '../../../data/models/daily_os_models.dart';
 import '../../core/theme.dart';
 
 String formatWrappedClock(double wrappedHour) {
+  if (!wrappedHour.isFinite) return '--:--';
   final normalized = ((wrappedHour % 24) + 24) % 24;
   var h = normalized.floor();
   var m = ((normalized - h) * 60).round();
@@ -50,7 +51,7 @@ class _SleepWindowPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (series.isEmpty) return;
+    if (series.isEmpty || size.isEmpty || size.width <= 0 || size.height <= 0) return;
     const leftPad = 38.0;
     const rightPad = 8.0;
     const topPad = 10.0;
@@ -59,7 +60,9 @@ class _SleepWindowPainter extends CustomPainter {
     final plotH = (size.height - topPad - bottomPad).clamp(1.0, double.infinity);
 
     final windows = series.map((s) {
-      if (s.bedtimeHour == null || s.hours == null) return null;
+      if (s.bedtimeHour == null || s.hours == null || !s.bedtimeHour!.isFinite || !s.hours!.isFinite) {
+        return null;
+      }
       return (start: s.bedtimeHour!, end: s.bedtimeHour! + s.hours!, quality: s.quality);
     }).toList();
 
@@ -112,7 +115,9 @@ class _SleepWindowPainter extends CustomPainter {
     final labelStep = math.max(1, (series.length / 4).ceil());
     for (var i = 0; i < series.length; i += labelStep) {
       final cx = leftPad + step * (i + 0.5);
-      _drawLabel(canvas, series[i].date.substring(5), Offset(cx - 14, size.height - 14), palette.inkDim);
+      final d = series[i].date;
+      final label = d.length >= 5 ? d.substring(5) : d;
+      _drawLabel(canvas, label, Offset(cx - 14, size.height - 14), palette.inkDim);
     }
   }
 
@@ -170,7 +175,7 @@ class _SleepAreaPainter extends CustomPainter {
     final step = series.length > 1 ? plotW / (series.length - 1) : plotW;
     for (var i = 0; i < series.length; i++) {
       final h = series[i].hours;
-      if (h == null) continue;
+      if (h == null || !h.isFinite) continue;
       points.add(Offset(leftPad + step * i, yFor(h)));
     }
     if (points.length < 2) return;
@@ -347,10 +352,10 @@ class _TrendPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final all = <double>[
-      ...primary.whereType<double>(),
-      if (secondary != null) ...secondary!.whereType<double>(),
+      ...primary.whereType<double>().where((v) => v.isFinite),
+      if (secondary != null) ...secondary!.whereType<double>().where((v) => v.isFinite),
     ];
-    if (all.isEmpty) return;
+    if (all.isEmpty || size.isEmpty || size.width <= 0 || size.height <= 0) return;
 
     const leftPad = 36.0;
     const rightPad = 10.0;
@@ -413,10 +418,15 @@ class _TrendPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _TrendPainter old) =>
-      old.primary != primary || old.secondary != secondary || old.palette != palette;
+      old.primary != primary ||
+      old.secondary != secondary ||
+      old.highlights != highlights ||
+      old.unit != unit ||
+      old.palette != palette;
 }
 
 void _drawDashedH(Canvas canvas, double x1, double x2, double y, Color color) {
+  if (!x1.isFinite || !x2.isFinite || !y.isFinite || x2 <= x1) return;
   final paint = Paint()..color = color..strokeWidth = 1;
   var x = x1;
   while (x < x2) {

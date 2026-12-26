@@ -517,6 +517,18 @@ export interface InsightsPayloadDto {
   };
 }
 
+export interface CoachUsageDto {
+  date: string;
+  requestsUsed: number;
+  requestLimit: number;
+  totalTokens: number;
+  tokenLimit: number;
+  usedPercent: number;
+  remainingPercent: number;
+  status: 'ok' | 'warning' | 'critical' | 'exhausted';
+  rateLimited: boolean;
+}
+
 export interface CoachStatusDto {
   configured: boolean;
   model: string;
@@ -524,6 +536,7 @@ export interface CoachStatusDto {
   liveVoices: CoachLiveVoice[];
   mode: 'interactions' | 'unconfigured';
   suggestedPrompts: string[];
+  usage?: CoachUsageDto;
 }
 
 export interface CoachContextSummaryDto {
@@ -553,6 +566,7 @@ export interface CoachChatResponseDto {
   suggestedFollowUps: string[];
   actions?: CoachActionDto[];
   mutatedTasks?: boolean;
+  usage?: CoachUsageDto;
 }
 
 export interface CoachToolExecuteResponseDto {
@@ -570,6 +584,7 @@ export interface CoachLiveTokenResponseDto {
   expiresAt: string;
   contextDate: string;
   contextSummary: CoachContextSummaryDto;
+  usage?: CoachUsageDto;
 }
 
 async function fetchWithTimeout(
@@ -605,6 +620,21 @@ async function apiFetch<T>(
   path: string,
   init?: RequestInit & { offlineFallback?: () => T; timeoutMs?: number },
 ): Promise<T> {
+  const method = (init?.method || 'GET').toUpperCase();
+  const canQueueOffline =
+    Boolean(init?.offlineFallback) &&
+    (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE');
+
+  // Short-circuit offline BEFORE calling getAccessToken() so expired JWTs don't stall offline queueing
+  if (canQueueOffline && typeof navigator !== 'undefined' && !navigator.onLine) {
+    await enqueueOfflineMutation({
+      method: method as 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+      path,
+      body: typeof init?.body === 'string' ? init.body : undefined,
+    });
+    return init!.offlineFallback!();
+  }
+
   const token = await getAccessToken();
   const buildHeaders = (bearer: string | null) => {
     const h = new Headers(init?.headers);
@@ -616,20 +646,6 @@ async function apiFetch<T>(
     }
     return h;
   };
-
-  const method = (init?.method || 'GET').toUpperCase();
-  const canQueueOffline =
-    Boolean(init?.offlineFallback) &&
-    (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE');
-
-  if (canQueueOffline && typeof navigator !== 'undefined' && !navigator.onLine) {
-    await enqueueOfflineMutation({
-      method: method as 'POST' | 'PUT' | 'PATCH' | 'DELETE',
-      path,
-      body: typeof init?.body === 'string' ? init.body : undefined,
-    });
-    return init!.offlineFallback!();
-  }
 
   const timeoutMs = init?.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
 
@@ -656,7 +672,14 @@ async function apiFetch<T>(
       }
       throw new Error(message);
     }
-    return (await res.json()) as T;
+    if (res.status === 204) {
+      return {} as T;
+    }
+    const text = await res.text();
+    if (!text.trim()) {
+      return {} as T;
+    }
+    return JSON.parse(text) as T;
   } catch (err) {
     // Queue on genuine network failure or timeout when offlineFallback is supplied
     const isNetworkErr =
@@ -702,10 +725,11 @@ export const api = {
   },
 
   upsertDailyLog: (date: string, payload: UpsertDailyLogInput) =>
-    apiFetch<{ dailyLog: DailyLogDto }>(`/daily-logs/${date}`, {
+    apiFetch<{ dailyLog: DailyLogDto; offlineQueued?: boolean }>(`/daily-logs/${date}`, {
       method: 'PUT',
       body: JSON.stringify(payload),
       offlineFallback: () => ({
+        offlineQueued: true,
         dailyLog: {
           date,
           sleepStart: payload.sleepStart ?? null,
@@ -1083,7 +1107,16 @@ export const api = {
         res = await doFetch(token);
       }
     }
-    if (!res.ok) throw new Error(`Export failed (${res.status})`);
+    if (!res.ok) {
+      let message = `Export failed (${res.status})`;
+      try {
+        const err = (await res.json()) as { error?: string };
+        if (err.error) message = err.error;
+      } catch {
+        // ignore parse failure
+      }
+      throw new Error(message);
+    }
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -1094,6 +1127,6 @@ export const api = {
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    globalThis.setTimeout(() => URL.revokeObjectURL(url), 1000);
   },
 };

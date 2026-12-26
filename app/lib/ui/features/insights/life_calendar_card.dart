@@ -227,9 +227,9 @@ class _LifeCalendarCardState extends State<LifeCalendarCard> {
               physics: const NeverScrollableScrollPhysics(),
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: 7,
-                crossAxisSpacing: 5,
-                mainAxisSpacing: 5,
-                childAspectRatio: 0.88,
+                crossAxisSpacing: 4,
+                mainAxisSpacing: 4,
+                childAspectRatio: 0.72,
               ),
               itemCount: leadingBlanks + data.days.length,
               itemBuilder: (context, idx) {

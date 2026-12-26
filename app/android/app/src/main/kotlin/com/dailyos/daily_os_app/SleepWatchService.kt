@@ -109,11 +109,7 @@ class SleepWatchService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         ensureChannels(this)
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        if (!prefs.getBoolean(KEY_ACTIVE, false)) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
-
+        val isActive = prefs.getBoolean(KEY_ACTIVE, false)
         val bedtimeLabel = prefs.getString(KEY_BEDTIME_LABEL, null) ?: "bedtime"
         val notification = buildOngoingNotification(bedtimeLabel)
         try {
@@ -131,8 +127,13 @@ class SleepWatchService : Service() {
             // so the in-app morning check-in triggers automatically when Daily OS opens.
         }
 
+        if (!isActive) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
         registerUnlockReceiver()
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
@@ -289,6 +290,10 @@ class SleepWatchService : Service() {
             builder.setPriority(Notification.PRIORITY_HIGH)
         }
 
-        nm.notify(NOTIF_WAKE_ID, builder.build())
+        try {
+            nm.notify(NOTIF_WAKE_ID, builder.build())
+        } catch (_: SecurityException) {
+            // POST_NOTIFICATIONS denied or revoked
+        }
     }
 }

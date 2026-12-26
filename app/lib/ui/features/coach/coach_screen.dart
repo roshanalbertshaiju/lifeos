@@ -42,6 +42,7 @@ class _CoachScreenState extends State<CoachScreen> {
 
   CoachStatus? _status;
   CoachContextSummary? _contextSummary;
+  CoachUsage? _usage;
   List<String> _followUps = const [];
   String? _interactionId;
   String? _editingMsgId;
@@ -119,6 +120,9 @@ class _CoachScreenState extends State<CoachScreen> {
       if (!mounted) return;
       setState(() {
         _status = status;
+        if (status.usage != null) {
+          _usage = status.usage;
+        }
         _loadingStatus = false;
       });
     } catch (e) {
@@ -150,6 +154,7 @@ class _CoachScreenState extends State<CoachScreen> {
 
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       if (_scrollCtrl.hasClients) {
         _scrollCtrl.animateTo(
           _scrollCtrl.position.maxScrollExtent,
@@ -205,6 +210,9 @@ class _CoachScreenState extends State<CoachScreen> {
       setState(() {
         _interactionId = res.interactionId;
         _contextSummary = res.contextSummary;
+        if (res.usage != null) {
+          _usage = res.usage;
+        }
         _followUps = res.suggestedFollowUps;
         _messages.add(
           _CoachMessage(
@@ -223,6 +231,7 @@ class _CoachScreenState extends State<CoachScreen> {
         _sending = false;
         _error = e.toString().replaceFirst('Exception: ', '');
       });
+      unawaited(_loadStatus());
     }
   }
 
@@ -461,7 +470,19 @@ class _CoachScreenState extends State<CoachScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const SectionMonoLabel('Live Context Synced'),
+                    SizedBox(
+                      width: double.infinity,
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          const SectionMonoLabel('Live Context Synced'),
+                          if (_usage != null) _buildUsagePill(context, p, _usage!),
+                        ],
+                      ),
+                    ),
                     const SizedBox(height: 8),
                     Wrap(
                       spacing: 6,
@@ -520,6 +541,7 @@ class _CoachScreenState extends State<CoachScreen> {
                         _liveTalkOpen = false;
                         _activeRitualMode = 'freeform';
                       });
+                      unawaited(_loadStatus());
                     }
                   },
                 ),
@@ -921,6 +943,76 @@ class _CoachScreenState extends State<CoachScreen> {
                 ],
               ),
             ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildUsagePill(BuildContext context, OsPalette p, CoachUsage usage) {
+    final isDanger = usage.status == 'exhausted' || usage.status == 'critical';
+    final isWarning = usage.status == 'warning';
+    final accent = isDanger
+        ? const Color(0xFFEF4444)
+        : isWarning
+            ? const Color(0xFFF59E0B)
+            : p.signal;
+    final textColor = isDanger || isWarning ? accent : p.inkSecondary;
+    final fillFrac = usage.usedPercent == 0
+        ? 0.0
+        : (usage.usedPercent / 100.0).clamp(0.06, 1.0);
+    final tokK = usage.totalTokens >= 1000
+        ? '${(usage.totalTokens / 1000).toStringAsFixed(usage.totalTokens >= 10000 ? 0 : 1)}k'
+        : '${usage.totalTokens}';
+    final limK = usage.tokenLimit >= 1000
+        ? '${(usage.tokenLimit / 1000).round()}k'
+        : '${usage.tokenLimit}';
+    final tooltipMsg = usage.rateLimited
+        ? 'Gemini rate limit reached (${usage.requestsUsed}/${usage.requestLimit} reqs · $tokK/$limK tokens today)'
+        : 'Daily Gemini usage: ${usage.usedPercent}% used (${usage.remainingPercent}% left) · ${usage.requestsUsed}/${usage.requestLimit} reqs · $tokK/$limK tokens';
+
+    return Tooltip(
+      message: tooltipMsg,
+      child: CarvedWell(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        radius: 8,
+        borderColor: isDanger
+            ? const Color(0x73EF4444)
+            : isWarning
+                ? const Color(0x66F59E0B)
+                : null,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '${usage.rateLimited ? 'AI Limit' : 'AI Usage'} ${usage.usedPercent}%',
+              style: OsTheme.mono(context, size: 10, color: textColor),
+            ),
+            const SizedBox(width: 6),
+            Container(
+              width: 36,
+              height: 5,
+              decoration: BoxDecoration(
+                color: p.borderStrong,
+                borderRadius: BorderRadius.circular(99),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: FractionallySizedBox(
+                alignment: Alignment.centerLeft,
+                widthFactor: fillFrac,
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: accent,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              '${usage.requestsUsed}/${usage.requestLimit}',
+              style: OsTheme.mono(context, size: 9.5, color: p.inkDim),
+            ),
           ],
         ),
       ),

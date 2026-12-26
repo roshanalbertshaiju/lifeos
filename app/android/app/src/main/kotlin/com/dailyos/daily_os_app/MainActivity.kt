@@ -46,8 +46,13 @@ class MainActivity : FlutterActivity() {
     private var signalsChannel: MethodChannel? = null
     private var liveAudioChannel: MethodChannel? = null
     private var liveAudioEvents: EventChannel? = null
-    private val liveAudioEngine by lazy { LiveAudioEngine(applicationContext) }
+    private var liveAudioEngineInstance: LiveAudioEngine? = null
+    private val liveAudioEngine: LiveAudioEngine
+        get() = liveAudioEngineInstance ?: LiveAudioEngine(applicationContext).also {
+            liveAudioEngineInstance = it
+        }
     private var pendingAudioPermResult: MethodChannel.Result? = null
+    private var notifPermissionPrompted = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -274,6 +279,14 @@ class MainActivity : FlutterActivity() {
                             dueTaskCount = (call.argument<Number>("dueTaskCount"))?.toInt() ?: 0,
                             workoutLogged = call.argument<Boolean>("workoutLogged") ?: false,
                         )
+                        result.success(true)
+                    }
+
+                    "markWorkoutLoggedToday" -> {
+                        val isoDate = call.argument<String>("isoDate") ?: ""
+                        if (isoDate.isNotEmpty()) {
+                            DailyNudgesManager.markWorkoutLoggedToday(this@MainActivity, isoDate)
+                        }
                         result.success(true)
                     }
 
@@ -675,9 +688,11 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun requestNotifPermissionIfNeeded() {
+        if (notifPermissionPrompted) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
+            notifPermissionPrompted = true
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_POST_NOTIFICATIONS)
         }
     }
@@ -751,7 +766,10 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         liveSignalsChannel = null
-        liveAudioEngine.stop()
+        liveAudioEngineInstance?.stop()
+        liveAudioEngineInstance = null
+        pendingAudioPermResult?.error("CANCELLED", "Activity destroyed during permission request.", null)
+        pendingAudioPermResult = null
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         super.onDestroy()
     }

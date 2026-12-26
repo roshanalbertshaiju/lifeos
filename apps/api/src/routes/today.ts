@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { and, asc, desc, eq, gte, isNotNull, isNull, lte, ne } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, isNotNull, isNull, lt, lte, ne } from 'drizzle-orm';
 import {
   addDays,
   calculateSleepMinutes,
@@ -15,6 +15,7 @@ import {
   getDayPeriod,
   getIsoWeekday,
   getLogicalDate,
+  getLogicalDayUtcBounds,
   getWeeklyResetTarget,
   habitLogs,
   habits,
@@ -27,6 +28,7 @@ import {
   type DayTier,
 } from '@daily-os/shared';
 import { getDb } from '../db/client.js';
+import { parseJsonBody } from '../lib/http.js';
 import type { AuthVariables } from '../middleware/auth.js';
 import { getOrCreateSettings } from './settings.js';
 import { computeRangeDaySummaries } from './calendar.js';
@@ -38,7 +40,10 @@ todayRoutes.get('/today', async (c) => {
   const db = getDb();
 
   const rawDate = c.req.query('date');
-  const hasValidDate = Boolean(rawDate && isoDateSchema.safeParse(rawDate).success);
+  if (rawDate !== undefined && !isoDateSchema.safeParse(rawDate).success) {
+    return c.json({ error: 'Invalid date' }, 400);
+  }
+  const hasValidDate = Boolean(rawDate);
   const rawHour = c.req.query('hour');
   const parsedHour = rawHour != null ? Number.parseInt(rawHour, 10) : Number.NaN;
   const nowDate = new Date();
@@ -46,11 +51,14 @@ todayRoutes.get('/today', async (c) => {
     nowDate.setHours(parsedHour);
   }
 
-  // If caller already supplied a valid date, fetch settings in parallel with everything else
-  const settingsPromise = getOrCreateSettings(userId);
+  const settings = await getOrCreateSettings(userId);
   const date = hasValidDate
     ? rawDate!
-    : getLogicalDate(nowDate, (await settingsPromise).dayResetHour);
+    : getLogicalDate(nowDate, settings.dayResetHour);
+  const { start: focusDayStart, end: focusDayEnd } = getLogicalDayUtcBounds(
+    date,
+    settings.dayResetHour,
+  );
 
   const tomorrowDate = addDays(date, 1);
   const yesterdayDate = addDays(date, -1);
@@ -62,7 +70,6 @@ todayRoutes.get('/today', async (c) => {
   const weeklyWindow = getWeeklyResetTarget(date, nowDate);
 
   const [
-    settings,
     dailyLogRows,
     recentLogRows,
     weeklyResetRows,
@@ -76,7 +83,6 @@ todayRoutes.get('/today', async (c) => {
     dayFocusRows,
     todayWorkoutRows,
   ] = await Promise.all([
-    settingsPromise,
     db
       .select()
       .from(dailyLogs)
@@ -183,8 +189,8 @@ todayRoutes.get('/today', async (c) => {
       .where(
         and(
           eq(focusSessions.userId, userId),
-          gte(focusSessions.startedAt, new Date(`${date}T00:00:00.000Z`)),
-          lte(focusSessions.startedAt, new Date(`${tomorrowDate}T04:00:00.000Z`)),
+          gte(focusSessions.startedAt, focusDayStart),
+          lt(focusSessions.startedAt, focusDayEnd),
         ),
       ),
     db
@@ -373,6 +379,7 @@ todayRoutes.get('/today', async (c) => {
     streakLookbackStart,
     date,
     settings.waterTargetMl ?? 2500,
+    settings.dayResetHour,
   );
   const momentumDays: Array<{ date: string; tier: DayTier }> = [];
   for (let i = 60; i >= 0; i--) {
@@ -471,11 +478,10 @@ todayRoutes.put('/daily-logs/:date', async (c) => {
     return c.json({ error: 'Invalid date format, expected YYYY-MM-DD' }, 400);
   }
 
-  const body = await c.req.json();
-  const parsed = upsertDailyLogSchema.safeParse(body);
-  if (!parsed.success) {
-    return c.json({ error: 'Invalid daily log payload', issues: parsed.error.issues }, 400);
-  }
+  const parsed = await parseJsonBody(c, upsertDailyLogSchema, {
+    invalidMessage: 'Invalid daily log payload',
+  });
+  if (!parsed.ok) return parsed.response;
 
   const data = parsed.data;
   const db = getDb();

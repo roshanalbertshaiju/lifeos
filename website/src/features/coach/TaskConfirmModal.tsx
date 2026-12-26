@@ -110,7 +110,12 @@ export function TaskConfirmModal({
       nextArgs.scheduledDate = scheduledDate.trim() || 'today';
       nextArgs.isTop3 = isTop3 === 'true';
     } else if (pending.tool === 'update_task') {
-      if (taskTitle.trim()) nextArgs.taskTitle = taskTitle.trim();
+      if (taskTitle.trim()) {
+        if (taskTitle.trim() !== String(pending.args.taskTitle ?? '').trim()) {
+          delete nextArgs.taskId;
+        }
+        nextArgs.taskTitle = taskTitle.trim();
+      }
       if (newTitle.trim()) nextArgs.newTitle = newTitle.trim();
       else delete nextArgs.newTitle;
 
@@ -127,7 +132,12 @@ export function TaskConfirmModal({
       else if (isTop3 === 'false') nextArgs.isTop3 = false;
       else delete nextArgs.isTop3;
     } else if (pending.tool === 'delete_task') {
-      if (taskTitle.trim()) nextArgs.taskTitle = taskTitle.trim();
+      if (taskTitle.trim()) {
+        if (taskTitle.trim() !== String(pending.args.taskTitle ?? '').trim()) {
+          delete nextArgs.taskId;
+        }
+        nextArgs.taskTitle = taskTitle.trim();
+      }
     } else if (pending.tool === 'create_habit') {
       const cleanName = habitName.trim();
       if (!cleanName) return;
@@ -141,11 +151,18 @@ export function TaskConfirmModal({
     } else if (pending.tool === 'log_habit') {
       const cleanName = habitName.trim();
       if (!cleanName) return;
+      if (cleanName !== String(pending.args.habitName ?? '').trim()) {
+        delete nextArgs.habitId;
+      }
       nextArgs.habitName = cleanName;
       nextArgs.completed = habitCompleted;
+      if (!habitCompleted) delete nextArgs.value;
     } else if (pending.tool === 'delete_habit') {
       const cleanName = habitName.trim();
       if (!cleanName) return;
+      if (cleanName !== String(pending.args.habitName ?? '').trim()) {
+        delete nextArgs.habitId;
+      }
       nextArgs.habitName = cleanName;
     } else if (pending.tool === 'create_target') {
       const cleanTitle = title.trim();

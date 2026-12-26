@@ -162,15 +162,19 @@ export function FocusTimerProvider({ children }: { children: ReactNode }) {
     setState((prev) => ({ ...prev, mode }));
   }, []);
 
+  const loggingRef = useRef(false);
+
   const completeAndLog = useCallback(
     async (opts?: { markTaskDone?: boolean }) => {
+      if (loggingRef.current) return;
+      loggingRef.current = true;
       const cur = stateRef.current;
       const totalElapsed =
         cur.accumulatedSec +
         (cur.running && cur.startedAtEpoch
           ? Math.max(0, Math.floor((Date.now() - cur.startedAtEpoch) / 1000))
           : 0);
-      const mins = Math.max(1, Math.round(totalElapsed / 60));
+      const mins = Math.min(600, Math.max(1, Math.round(totalElapsed / 60)));
       setIsLogging(true);
       try {
         await api.createFocusSession({
@@ -180,17 +184,19 @@ export function FocusTimerProvider({ children }: { children: ReactNode }) {
           mode: cur.mode,
           note: cur.label,
         });
-        if (opts?.markTaskDone && cur.taskId) {
-          await api.updateTask(cur.taskId, { status: 'done' });
-        }
+        // Clear timer immediately after session creation succeeds so partial task-update failure never double-logs
         setState(DEFAULT_STATE);
         setZenOpen(false);
+        if (opts?.markTaskDone && cur.taskId) {
+          await api.updateTask(cur.taskId, { status: 'done' }).catch(() => undefined);
+        }
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: ['today'] }),
           queryClient.invalidateQueries({ queryKey: ['tasks'] }),
           queryClient.invalidateQueries({ queryKey: ['calendar'] }),
         ]);
       } finally {
+        loggingRef.current = false;
         setIsLogging(false);
       }
     },

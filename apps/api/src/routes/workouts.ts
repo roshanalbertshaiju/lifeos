@@ -20,6 +20,7 @@ import {
   workoutTemplates,
 } from '@daily-os/shared';
 import { getDb } from '../db/client.js';
+import { isPgErrorCode, parseJsonBody, parseUuidParam } from '../lib/http.js';
 import type { AuthVariables } from '../middleware/auth.js';
 import { getOrCreateSettings } from './settings.js';
 
@@ -128,33 +129,40 @@ workoutRoutes.get('/workouts/overview', async (c) => {
   const userId = c.get('userId');
   const db = getDb();
 
-  const [exerciseRows, templateRows, workoutRows, latestBwRows] = await Promise.all([
-    db
-      .select()
-      .from(exercises)
-      .where(and(eq(exercises.userId, userId), eq(exercises.archived, false)))
-      .orderBy(asc(exercises.muscleGroup), asc(exercises.name)),
-    db
-      .select()
-      .from(workoutTemplates)
-      .where(eq(workoutTemplates.userId, userId))
-      .orderBy(asc(workoutTemplates.position), asc(workoutTemplates.createdAt)),
-    db
-      .select()
-      .from(workouts)
-      .where(eq(workouts.userId, userId))
-      .orderBy(desc(workouts.date), desc(workouts.startedAt))
-      .limit(40),
-    db
-      .select({ bodyweightKg: dailyLogs.bodyweightKg })
-      .from(dailyLogs)
-      .where(and(eq(dailyLogs.userId, userId), isNotNull(dailyLogs.bodyweightKg)))
-      .orderBy(desc(dailyLogs.date))
-      .limit(1),
-  ]);
+  const [allExerciseRows, templateRows, activeWorkoutRows, completedRows, latestBwRows] =
+    await Promise.all([
+      db
+        .select()
+        .from(exercises)
+        .where(eq(exercises.userId, userId))
+        .orderBy(asc(exercises.muscleGroup), asc(exercises.name)),
+      db
+        .select()
+        .from(workoutTemplates)
+        .where(eq(workoutTemplates.userId, userId))
+        .orderBy(asc(workoutTemplates.position), asc(workoutTemplates.createdAt)),
+      db
+        .select()
+        .from(workouts)
+        .where(and(eq(workouts.userId, userId), eq(workouts.status, 'in_progress')))
+        .orderBy(desc(workouts.startedAt))
+        .limit(1),
+      db
+        .select()
+        .from(workouts)
+        .where(and(eq(workouts.userId, userId), eq(workouts.status, 'completed')))
+        .orderBy(desc(workouts.date), desc(workouts.startedAt))
+        .limit(40),
+      db
+        .select({ bodyweightKg: dailyLogs.bodyweightKg })
+        .from(dailyLogs)
+        .where(and(eq(dailyLogs.userId, userId), isNotNull(dailyLogs.bodyweightKg)))
+        .orderBy(desc(dailyLogs.date))
+        .limit(1),
+    ]);
 
-  const activeRow = workoutRows.find((w) => w.status === 'in_progress') ?? null;
-  const completedRows = workoutRows.filter((w) => w.status === 'completed');
+  const exerciseRows = allExerciseRows.filter((e) => !e.archived);
+  const activeRow = activeWorkoutRows[0] ?? null;
   const completedIds = completedRows.map((w) => w.id);
 
   // Fetch active workout sets and completed workout sets in a single parallel round-trip
@@ -192,7 +200,7 @@ workoutRoutes.get('/workouts/overview', async (c) => {
   }
 
   const templateMap = new Map(templateRows.map((t) => [t.id, t.name]));
-  const exerciseMap = new Map(exerciseRows.map((e) => [e.id, e]));
+  const exerciseMap = new Map(allExerciseRows.map((e) => [e.id, e]));
 
   const recentSessions = completedRows.slice(0, 10).map((w) => {
     const wSets = setsByWorkout.get(w.id) ?? [];
@@ -240,27 +248,44 @@ workoutRoutes.get('/workouts/overview', async (c) => {
 
 workoutRoutes.post('/exercises', async (c) => {
   const userId = c.get('userId');
-  const body = await c.req.json();
-  const parsed = createExerciseSchema.safeParse(body);
-  if (!parsed.success) {
-    return c.json({ error: 'Invalid exercise payload', issues: parsed.error.issues }, 400);
-  }
+  const parsed = await parseJsonBody(c, createExerciseSchema, {
+    invalidMessage: 'Invalid exercise payload',
+  });
+  if (!parsed.ok) return parsed.response;
   const db = getDb();
-  const [created] = await db
-    .insert(exercises)
-    .values({ ...parsed.data, userId })
-    .returning();
-  return c.json({ exercise: created }, 201);
+  try {
+    const [created] = await db
+      .insert(exercises)
+      .values({ ...parsed.data, userId })
+      .returning();
+    return c.json({ exercise: created }, 201);
+  } catch (err) {
+    if (isPgErrorCode(err, '23505')) {
+      return c.json({ error: 'Resource with this id already exists' }, 409);
+    }
+    throw err;
+  }
 });
 
 workoutRoutes.post('/workout-templates', async (c) => {
   const userId = c.get('userId');
-  const body = await c.req.json();
-  const parsed = createWorkoutTemplateSchema.safeParse(body);
-  if (!parsed.success) {
-    return c.json({ error: 'Invalid template payload', issues: parsed.error.issues }, 400);
-  }
+  const parsed = await parseJsonBody(c, createWorkoutTemplateSchema, {
+    invalidMessage: 'Invalid template payload',
+  });
+  if (!parsed.ok) return parsed.response;
   const db = getDb();
+
+  const uniqueExIds = Array.from(new Set(parsed.data.exercisesJson.map((e) => e.exercise_id)));
+  if (uniqueExIds.length > 0) {
+    const ownedExercises = await db
+      .select({ id: exercises.id })
+      .from(exercises)
+      .where(and(eq(exercises.userId, userId), inArray(exercises.id, uniqueExIds)));
+    if (ownedExercises.length !== uniqueExIds.length) {
+      return c.json({ error: 'Template references an invalid exercise_id' }, 400);
+    }
+  }
+
   let position = parsed.data.position;
   if (position === undefined) {
     const [row] = await db
@@ -270,20 +295,29 @@ workoutRoutes.post('/workout-templates', async (c) => {
     position = Number(row?.maxPos ?? 0) + 1000;
   }
 
-  const [created] = await db
-    .insert(workoutTemplates)
-    .values({
-      ...parsed.data,
-      userId,
-      position,
-    })
-    .returning();
-  return c.json({ template: created }, 201);
+  try {
+    const [created] = await db
+      .insert(workoutTemplates)
+      .values({
+        ...parsed.data,
+        userId,
+        position,
+      })
+      .returning();
+    return c.json({ template: created }, 201);
+  } catch (err) {
+    if (isPgErrorCode(err, '23505')) {
+      return c.json({ error: 'Resource with this id already exists' }, 409);
+    }
+    throw err;
+  }
 });
 
 workoutRoutes.delete('/workout-templates/:id', async (c) => {
   const userId = c.get('userId');
-  const id = c.req.param('id');
+  const idRes = parseUuidParam(c, 'id');
+  if (!idRes.ok) return idRes.response;
+  const id = idRes.id;
   const db = getDb();
   const [deleted] = await db
     .delete(workoutTemplates)
@@ -295,87 +329,114 @@ workoutRoutes.delete('/workout-templates/:id', async (c) => {
 
 workoutRoutes.post('/workouts/start', async (c) => {
   const userId = c.get('userId');
-  const body = await c.req.json();
-  const parsed = startWorkoutSchema.safeParse(body);
-  if (!parsed.success) {
-    return c.json({ error: 'Invalid start workout payload', issues: parsed.error.issues }, 400);
-  }
+  const parsed = await parseJsonBody(c, startWorkoutSchema, {
+    invalidMessage: 'Invalid start workout payload',
+  });
+  if (!parsed.ok) return parsed.response;
 
   const db = getDb();
   const settings = await getOrCreateSettings(userId);
   const date = parsed.data.date || getLogicalDate(new Date(), settings.dayResetHour);
 
-  // Auto-prefill bodyweight from latest daily_logs if omitted
-  let bw = parsed.data.bodyweightKg ?? null;
-  if (bw === null) {
-    const recentLogs = await db
-      .select({ bodyweightKg: dailyLogs.bodyweightKg })
-      .from(dailyLogs)
-      .where(eq(dailyLogs.userId, userId))
-      .orderBy(desc(dailyLogs.date))
-      .limit(10);
-    const latest = recentLogs.find((r) => r.bodyweightKg !== null)?.bodyweightKg;
-    if (latest != null) bw = Number(latest);
-  }
-
-  const [created] = await db
-    .insert(workouts)
-    .values({
-      id: parsed.data.id,
-      userId,
-      date,
-      templateId: parsed.data.templateId ?? null,
-      status: 'in_progress',
-      startedAt: new Date(),
-      bodyweightKg: bw != null ? bw.toFixed(2) : null,
-      notes: parsed.data.notes,
-    })
-    .returning();
-
-  // Pre-seed placeholder sets from template if templateId provided
+  // Verify template ownership & exercise references before creating workout
+  let templateRow: typeof workoutTemplates.$inferSelect | null = null;
   if (parsed.data.templateId) {
     const [tpl] = await db
       .select()
       .from(workoutTemplates)
-      .where(and(eq(workoutTemplates.id, parsed.data.templateId), eq(workoutTemplates.userId, userId)));
-
-    if (tpl && tpl.exercisesJson.length > 0) {
-      const toInsert: Array<typeof workoutSets.$inferInsert> = [];
-      tpl.exercisesJson.forEach((entry, exIdx) => {
-        for (let sNo = 1; sNo <= entry.default_sets; sNo++) {
-          toInsert.push({
-            userId,
-            workoutId: created!.id,
-            exerciseId: entry.exercise_id,
-            exerciseOrder: exIdx,
-            setNo: sNo,
-            supersetGroup: entry.superset_group ?? null,
-            tag: 'working',
-            completed: false,
-          });
-        }
-      });
-      if (toInsert.length > 0) {
-        await db.insert(workoutSets).values(toInsert);
+      .where(
+        and(eq(workoutTemplates.id, parsed.data.templateId), eq(workoutTemplates.userId, userId)),
+      );
+    if (!tpl) {
+      return c.json({ error: 'Invalid templateId' }, 400);
+    }
+    const uniqueExIds = Array.from(new Set(tpl.exercisesJson.map((e) => e.exercise_id)));
+    if (uniqueExIds.length > 0) {
+      const owned = await db
+        .select({ id: exercises.id })
+        .from(exercises)
+        .where(and(eq(exercises.userId, userId), inArray(exercises.id, uniqueExIds)));
+      if (owned.length !== uniqueExIds.length) {
+        return c.json({ error: 'Template references unavailable exercise' }, 400);
       }
     }
+    templateRow = tpl;
+  }
+
+  // Auto-prefill bodyweight from latest non-null daily_logs if omitted
+  let bw = parsed.data.bodyweightKg ?? null;
+  if (bw === null) {
+    const [latestBw] = await db
+      .select({ bodyweightKg: dailyLogs.bodyweightKg })
+      .from(dailyLogs)
+      .where(and(eq(dailyLogs.userId, userId), isNotNull(dailyLogs.bodyweightKg)))
+      .orderBy(desc(dailyLogs.date))
+      .limit(1);
+    if (latestBw?.bodyweightKg != null) bw = Number(latestBw.bodyweightKg);
+  }
+
+  let created: typeof workouts.$inferSelect;
+  try {
+    created = await db.transaction(async (tx) => {
+      const [wk] = await tx
+        .insert(workouts)
+        .values({
+          id: parsed.data.id,
+          userId,
+          date,
+          templateId: templateRow?.id ?? null,
+          status: 'in_progress',
+          startedAt: new Date(),
+          bodyweightKg: bw != null ? bw.toFixed(2) : null,
+          notes: parsed.data.notes,
+        })
+        .returning();
+
+      if (templateRow && templateRow.exercisesJson.length > 0) {
+        const toInsert: Array<typeof workoutSets.$inferInsert> = [];
+        templateRow.exercisesJson.forEach((entry, exIdx) => {
+          for (let sNo = 1; sNo <= entry.default_sets; sNo++) {
+            toInsert.push({
+              userId,
+              workoutId: wk!.id,
+              exerciseId: entry.exercise_id,
+              exerciseOrder: exIdx,
+              setNo: sNo,
+              supersetGroup: entry.superset_group ?? null,
+              tag: 'working',
+              completed: false,
+            });
+          }
+        });
+        if (toInsert.length > 0) {
+          await tx.insert(workoutSets).values(toInsert);
+        }
+      }
+      return wk!;
+    });
+  } catch (err) {
+    if (isPgErrorCode(err, '23505')) {
+      return c.json({ error: 'Resource with this id already exists' }, 409);
+    }
+    throw err;
   }
 
   const [formatted, ghosts] = await Promise.all([
-    formatWorkoutWithSets(userId, created!),
-    buildExerciseGhosts(userId, created!.id),
+    formatWorkoutWithSets(userId, created),
+    buildExerciseGhosts(userId, created.id),
   ]);
   return c.json({ workout: formatted, ghosts }, 201);
 });
 
 workoutRoutes.patch('/workouts/:id', async (c) => {
   const userId = c.get('userId');
-  const id = c.req.param('id');
-  const body = await c.req.json();
-  const parsed = updateWorkoutSchema.safeParse(body);
-  if (!parsed.success) {
-    return c.json({ error: 'Invalid workout update payload', issues: parsed.error.issues }, 400);
-  }
+  const idRes = parseUuidParam(c, 'id');
+  if (!idRes.ok) return idRes.response;
+  const id = idRes.id;
+  const parsed = await parseJsonBody(c, updateWorkoutSchema, {
+    invalidMessage: 'Invalid workout update payload',
+  });
+  if (!parsed.ok) return parsed.response;
 
   const db = getDb();
   const patch: Record<string, unknown> = { updatedAt: new Date() };
@@ -401,21 +462,29 @@ workoutRoutes.patch('/workouts/:id', async (c) => {
 
 workoutRoutes.put('/workouts/:id/sets', async (c) => {
   const userId = c.get('userId');
-  const workoutId = c.req.param('id');
-  const body = await c.req.json();
-  const parsed = upsertWorkoutSetSchema.safeParse(body);
-  if (!parsed.success) {
-    return c.json({ error: 'Invalid workout set payload', issues: parsed.error.issues }, 400);
-  }
+  const idRes = parseUuidParam(c, 'id');
+  if (!idRes.ok) return idRes.response;
+  const workoutId = idRes.id;
+  const parsed = await parseJsonBody(c, upsertWorkoutSetSchema, {
+    invalidMessage: 'Invalid workout set payload',
+  });
+  if (!parsed.ok) return parsed.response;
 
   const db = getDb();
-  const [wk] = await db
-    .select({ id: workouts.id })
-    .from(workouts)
-    .where(and(eq(workouts.id, workoutId), eq(workouts.userId, userId)));
-  if (!wk) return c.json({ error: 'Workout not found' }, 404);
-
   const d = parsed.data;
+  const [wkRows, exRows] = await Promise.all([
+    db
+      .select({ id: workouts.id })
+      .from(workouts)
+      .where(and(eq(workouts.id, workoutId), eq(workouts.userId, userId))),
+    db
+      .select({ id: exercises.id })
+      .from(exercises)
+      .where(and(eq(exercises.id, d.exerciseId), eq(exercises.userId, userId))),
+  ]);
+  if (!wkRows[0]) return c.json({ error: 'Workout not found' }, 404);
+  if (!exRows[0]) return c.json({ error: 'Invalid exerciseId' }, 400);
+
   const payload = {
     exerciseId: d.exerciseId,
     exerciseOrder: d.exerciseOrder,
@@ -437,8 +506,12 @@ workoutRoutes.put('/workouts/:id/sets', async (c) => {
       .onConflictDoUpdate({
         target: workoutSets.id,
         set: payload,
+        setWhere: and(eq(workoutSets.userId, userId), eq(workoutSets.workoutId, workoutId)),
       })
       .returning();
+    if (!saved) {
+      return c.json({ error: 'Workout set not found' }, 404);
+    }
   } else {
     [saved] = await db
       .insert(workoutSets)
@@ -453,8 +526,12 @@ workoutRoutes.put('/workouts/:id/sets', async (c) => {
 
 workoutRoutes.delete('/workouts/:id/sets/:setId', async (c) => {
   const userId = c.get('userId');
-  const workoutId = c.req.param('id');
-  const setId = c.req.param('setId');
+  const workoutRes = parseUuidParam(c, 'id');
+  if (!workoutRes.ok) return workoutRes.response;
+  const setRes = parseUuidParam(c, 'setId');
+  if (!setRes.ok) return setRes.response;
+  const workoutId = workoutRes.id;
+  const setId = setRes.id;
   const db = getDb();
 
   await db
@@ -471,12 +548,14 @@ workoutRoutes.delete('/workouts/:id/sets/:setId', async (c) => {
 
 workoutRoutes.post('/workouts/:id/finish', async (c) => {
   const userId = c.get('userId');
-  const id = c.req.param('id');
-  const body = await c.req.json().catch(() => ({}));
-  const parsed = finishWorkoutSchema.safeParse(body);
-  if (!parsed.success) {
-    return c.json({ error: 'Invalid finish payload', issues: parsed.error.issues }, 400);
-  }
+  const idRes = parseUuidParam(c, 'id');
+  if (!idRes.ok) return idRes.response;
+  const id = idRes.id;
+  const parsed = await parseJsonBody(c, finishWorkoutSchema, {
+    allowEmpty: true,
+    invalidMessage: 'Invalid finish payload',
+  });
+  if (!parsed.ok) return parsed.response;
 
   const db = getDb();
   const [wk] = await db
@@ -495,140 +574,143 @@ workoutRoutes.post('/workouts/:id/finish', async (c) => {
         ? Number(wk.bodyweightKg)
         : null;
 
-  // Delete uncompleted placeholder sets before finalizing
-  await db
-    .delete(workoutSets)
-    .where(
-      and(
-        eq(workoutSets.workoutId, id),
-        eq(workoutSets.userId, userId),
-        eq(workoutSets.completed, false),
-      ),
+  const summary = await db.transaction(async (tx) => {
+    // Delete uncompleted placeholder sets before finalizing
+    await tx
+      .delete(workoutSets)
+      .where(
+        and(
+          eq(workoutSets.workoutId, id),
+          eq(workoutSets.userId, userId),
+          eq(workoutSets.completed, false),
+        ),
+      );
+
+    // Clear stale PR flags if re-finishing an already completed workout
+    if (wk.status === 'completed') {
+      await tx
+        .update(workoutSets)
+        .set({ isPr: false, prTypes: null, updatedAt: now })
+        .where(and(eq(workoutSets.workoutId, id), eq(workoutSets.userId, userId)));
+    }
+
+    const [currentSets, allPriorWorkouts, exerciseRows] = await Promise.all([
+      tx
+        .select()
+        .from(workoutSets)
+        .where(and(eq(workoutSets.workoutId, id), eq(workoutSets.userId, userId)))
+        .orderBy(asc(workoutSets.exerciseOrder), asc(workoutSets.setNo)),
+      tx
+        .select({ id: workouts.id, bodyweightKg: workouts.bodyweightKg })
+        .from(workouts)
+        .where(
+          and(eq(workouts.userId, userId), eq(workouts.status, 'completed'), ne(workouts.id, id)),
+        ),
+      tx.select().from(exercises).where(eq(exercises.userId, userId)),
+    ]);
+
+    const exerciseMap = new Map(exerciseRows.map((e) => [e.id, e]));
+    const priorWorkoutBw = new Map(
+      allPriorWorkouts.map((w) => [w.id, w.bodyweightKg != null ? Number(w.bodyweightKg) : null]),
     );
 
-  // Load completed sets of this workout + historical completed sets for PR evaluation
-  const [currentSets, allPriorWorkouts, exerciseRows] = await Promise.all([
-    db
-      .select()
-      .from(workoutSets)
-      .where(and(eq(workoutSets.workoutId, id), eq(workoutSets.userId, userId)))
-      .orderBy(asc(workoutSets.exerciseOrder), asc(workoutSets.setNo)),
-    db
-      .select({ id: workouts.id, bodyweightKg: workouts.bodyweightKg })
-      .from(workouts)
-      .where(
-        and(eq(workouts.userId, userId), eq(workouts.status, 'completed'), ne(workouts.id, id)),
-      ),
-    db.select().from(exercises).where(eq(exercises.userId, userId)),
-  ]);
+    const priorSetsRaw =
+      allPriorWorkouts.length > 0
+        ? await tx
+            .select()
+            .from(workoutSets)
+            .where(
+              and(
+                eq(workoutSets.userId, userId),
+                eq(workoutSets.completed, true),
+                ne(workoutSets.workoutId, id),
+              ),
+            )
+        : [];
 
-  const exerciseMap = new Map(exerciseRows.map((e) => [e.id, e]));
-  const priorWorkoutBw = new Map(
-    allPriorWorkouts.map((w) => [w.id, w.bodyweightKg != null ? Number(w.bodyweightKg) : null]),
-  );
+    const historyByEx = new Map<
+      string,
+      Array<{
+        weightKg: number | null;
+        reps: number | null;
+        durationSec: number | null;
+        tag: 'warmup' | 'working' | 'failure';
+        bodyweightKg: number | null;
+      }>
+    >();
 
-  const priorSetsRaw =
-    allPriorWorkouts.length > 0
-      ? await db
-          .select()
-          .from(workoutSets)
-          .where(
-            and(
-              eq(workoutSets.userId, userId),
-              eq(workoutSets.completed, true),
-              ne(workoutSets.workoutId, id),
-            ),
-          )
-      : [];
+    for (const s of priorSetsRaw) {
+      if (!priorWorkoutBw.has(s.workoutId)) continue;
+      const arr = historyByEx.get(s.exerciseId) ?? [];
+      arr.push({
+        weightKg: s.weightKg != null ? Number(s.weightKg) : null,
+        reps: s.reps,
+        durationSec: s.durationSec,
+        tag: s.tag,
+        bodyweightKg: priorWorkoutBw.get(s.workoutId) ?? null,
+      });
+      historyByEx.set(s.exerciseId, arr);
+    }
 
-  const historyByEx = new Map<
-    string,
-    Array<{
+    const prsHit: Array<{
+      setId: string;
+      exerciseName: string;
       weightKg: number | null;
       reps: number | null;
       durationSec: number | null;
-      tag: 'warmup' | 'working' | 'failure';
-      bodyweightKg: number | null;
-    }>
-  >();
+      prTypes: string[];
+    }> = [];
 
-  for (const s of priorSetsRaw) {
-    if (!priorWorkoutBw.has(s.workoutId)) continue;
-    const arr = historyByEx.get(s.exerciseId) ?? [];
-    arr.push({
-      weightKg: s.weightKg != null ? Number(s.weightKg) : null,
-      reps: s.reps,
-      durationSec: s.durationSec,
-      tag: s.tag,
-      bodyweightKg: priorWorkoutBw.get(s.workoutId) ?? null,
-    });
-    historyByEx.set(s.exerciseId, arr);
-  }
+    let totalVolumeKg = 0;
 
-  const prsHit: Array<{
-    setId: string;
-    exerciseName: string;
-    weightKg: number | null;
-    reps: number | null;
-    durationSec: number | null;
-    prTypes: string[];
-  }> = [];
+    for (const s of currentSets) {
+      const ex = exerciseMap.get(s.exerciseId);
+      const exType = ex?.type ?? 'weighted';
+      const wNum = s.weightKg != null ? Number(s.weightKg) : null;
+      const hist = historyByEx.get(s.exerciseId) ?? [];
 
-  let totalVolumeKg = 0;
-  const prUpdates: Array<Promise<unknown>> = [];
+      const prTypes = evaluateSetPRs(
+        {
+          weightKg: wNum,
+          reps: s.reps,
+          durationSec: s.durationSec,
+          tag: s.tag,
+          bodyweightKg: bw,
+        },
+        hist,
+        exType,
+      );
 
-  for (const s of currentSets) {
-    const ex = exerciseMap.get(s.exerciseId);
-    const exType = ex?.type ?? 'weighted';
-    const wNum = s.weightKg != null ? Number(s.weightKg) : null;
-    const hist = historyByEx.get(s.exerciseId) ?? [];
+      if (s.tag !== 'warmup') {
+        const eff = computeEffectiveLoadKg(exType, wNum, bw);
+        totalVolumeKg += eff * (s.reps ?? 0);
+        hist.push({
+          weightKg: wNum,
+          reps: s.reps,
+          durationSec: s.durationSec,
+          tag: s.tag,
+          bodyweightKg: bw,
+        });
+        historyByEx.set(s.exerciseId, hist);
+      }
 
-    const prTypes = evaluateSetPRs(
-      {
-        weightKg: wNum,
-        reps: s.reps,
-        durationSec: s.durationSec,
-        tag: s.tag,
-        bodyweightKg: bw,
-      },
-      hist,
-      exType,
-    );
-
-    // Append current set to rolling history so only strictly better subsequent sets in same session also flag PR
-    if (s.tag !== 'warmup') {
-      const eff = computeEffectiveLoadKg(exType, wNum, bw);
-      totalVolumeKg += eff * (s.reps ?? 0);
-      hist.push({
-        weightKg: wNum,
-        reps: s.reps,
-        durationSec: s.durationSec,
-        tag: s.tag,
-        bodyweightKg: bw,
-      });
-      historyByEx.set(s.exerciseId, hist);
-    }
-
-    if (prTypes.length > 0) {
-      prUpdates.push(
-        db
+      if (prTypes.length > 0) {
+        await tx
           .update(workoutSets)
           .set({ isPr: true, prTypes, updatedAt: now })
-          .where(eq(workoutSets.id, s.id)),
-      );
-      prsHit.push({
-        setId: s.id,
-        exerciseName: ex?.name ?? 'Exercise',
-        weightKg: wNum,
-        reps: s.reps,
-        durationSec: s.durationSec,
-        prTypes,
-      });
+          .where(and(eq(workoutSets.id, s.id), eq(workoutSets.userId, userId)));
+        prsHit.push({
+          setId: s.id,
+          exerciseName: ex?.name ?? 'Exercise',
+          weightKg: wNum,
+          reps: s.reps,
+          durationSec: s.durationSec,
+          prTypes,
+        });
+      }
     }
-  }
 
-  const [[finished], workoutHabits] = await Promise.all([
-    db
+    const [finished] = await tx
       .update(workouts)
       .set({
         status: 'completed',
@@ -639,59 +721,58 @@ workoutRoutes.post('/workouts/:id/finish', async (c) => {
         updatedAt: now,
       })
       .where(and(eq(workouts.id, id), eq(workouts.userId, userId)))
-      .returning(),
-    db
+      .returning();
+
+    const workoutHabits = await tx
       .select()
       .from(habits)
       .where(
         and(eq(habits.userId, userId), eq(habits.active, true), eq(habits.autoSource, 'workout')),
-      ),
-    ...prUpdates,
-  ]);
+      );
 
-  if (workoutHabits.length > 0) {
-    await Promise.all(
-      workoutHabits.map((h) => {
-        const target = Number(h.targetValue ?? 1);
-        return db
-          .insert(habitLogs)
-          .values({
-            userId,
-            habitId: h.id,
-            date: wk.date,
-            value: target.toFixed(2),
+    for (const h of workoutHabits) {
+      const target = Number(h.targetValue ?? 1);
+      await tx
+        .insert(habitLogs)
+        .values({
+          userId,
+          habitId: h.id,
+          date: wk.date,
+          value: target.toFixed(2),
+          targetSnapshot: target.toFixed(2),
+          completed: true,
+          updatedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: [habitLogs.habitId, habitLogs.date],
+          set: {
+            value: sql`GREATEST(${habitLogs.value}, ${target.toFixed(2)}::numeric)`,
             targetSnapshot: target.toFixed(2),
             completed: true,
             updatedAt: now,
-          })
-          .onConflictDoUpdate({
-            target: [habitLogs.habitId, habitLogs.date],
-            set: {
-              value: sql`GREATEST(${habitLogs.value}, ${target.toFixed(2)}::numeric)`,
-              targetSnapshot: target.toFixed(2),
-              completed: true,
-              updatedAt: now,
-            },
-          });
-      }),
-    );
-  }
+          },
+          setWhere: eq(habitLogs.userId, userId),
+        });
+    }
 
-  return c.json({
-    summary: {
+    return {
       workoutId: finished!.id,
       date: finished!.date,
       durationMins,
       totalSets: currentSets.length,
       totalVolumeKg: Math.round(totalVolumeKg),
       prsHit,
-    },
+    };
   });
+
+  return c.json({ summary });
 });
 
 workoutRoutes.delete('/workouts/:id', async (c) => {
   const userId = c.get('userId');
-  const id = c.req.param('id');
+  const idRes = parseUuidParam(c, 'id');
+  if (!idRes.ok) return idRes.response;
+  const id = idRes.id;
   const db = getDb();
   const [deleted] = await db
     .delete(workouts)

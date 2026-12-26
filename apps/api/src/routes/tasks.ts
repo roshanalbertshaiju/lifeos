@@ -4,12 +4,15 @@ import {
   computeNextRecurrenceDate,
   createTaskSchema,
   getLogicalDate,
+  isoDateSchema,
   projects,
   reorderTasksSchema,
   tasks,
   updateTaskSchema,
+  uuidSchema,
 } from '@daily-os/shared';
 import { getDb } from '../db/client.js';
+import { isPgErrorCode, parseJsonBody, parseUuidParam } from '../lib/http.js';
 import type { AuthVariables } from '../middleware/auth.js';
 import { getOrCreateSettings } from './settings.js';
 
@@ -33,9 +36,15 @@ taskRoutes.get('/tasks', async (c) => {
     conditions.push(eq(tasks.listName, listName));
   }
   if (scheduledDate) {
+    if (!isoDateSchema.safeParse(scheduledDate).success) {
+      return c.json({ error: 'Invalid scheduledDate' }, 400);
+    }
     conditions.push(eq(tasks.scheduledDate, scheduledDate));
   }
   if (projectId) {
+    if (!uuidSchema.safeParse(projectId).success) {
+      return c.json({ error: 'Invalid projectId' }, 400);
+    }
     conditions.push(eq(tasks.projectId, projectId));
   }
 
@@ -63,14 +72,29 @@ taskRoutes.get('/tasks', async (c) => {
 
 taskRoutes.post('/tasks', async (c) => {
   const userId = c.get('userId');
-  const body = await c.req.json();
-  const parsed = createTaskSchema.safeParse(body);
-  if (!parsed.success) {
-    return c.json({ error: 'Invalid task payload', issues: parsed.error.issues }, 400);
-  }
+  const parsed = await parseJsonBody(c, createTaskSchema, {
+    invalidMessage: 'Invalid task payload',
+  });
+  if (!parsed.ok) return parsed.response;
 
   const db = getDb();
   const d = parsed.data;
+
+  // Verify foreign key ownership before insert (prevents cross-user linking & 23503/500)
+  if (d.projectId) {
+    const [proj] = await db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(and(eq(projects.id, d.projectId), eq(projects.userId, userId)));
+    if (!proj) return c.json({ error: 'Invalid projectId' }, 400);
+  }
+  if (d.parentId) {
+    const [parent] = await db
+      .select({ id: tasks.id })
+      .from(tasks)
+      .where(and(eq(tasks.id, d.parentId), eq(tasks.userId, userId)));
+    if (!parent) return c.json({ error: 'Invalid parentId' }, 400);
+  }
 
   // Run Top-3 cap check and max-position aggregate in parallel
   const [existingTop3, maxPosRows] = await Promise.all([
@@ -83,6 +107,7 @@ taskRoutes.post('/tasks', async (c) => {
               eq(tasks.userId, userId),
               eq(tasks.scheduledDate, d.scheduledDate),
               eq(tasks.isTop3, true),
+              ne(tasks.status, 'dropped'),
             ),
           )
       : Promise.resolve([]),
@@ -100,57 +125,67 @@ taskRoutes.post('/tasks', async (c) => {
 
   const maxPos = Number(maxPosRows[0]?.maxPos ?? 0);
 
-  const [created] = await db
-    .insert(tasks)
-    .values({
-      id: d.id,
-      userId,
-      title: d.title,
-      listName: d.listName,
-      projectId: d.projectId ?? null,
-      parentId: d.parentId ?? null,
-      scheduledDate: d.scheduledDate ?? null,
-      dueDate: d.dueDate ?? null,
-      isTop3: d.isTop3,
-      recurrenceRule: d.recurrenceRule ?? null,
-      notesMd: d.notesMd,
-      position: d.position ?? maxPos + 1000,
-    })
-    .returning();
+  try {
+    const [created] = await db
+      .insert(tasks)
+      .values({
+        id: d.id,
+        userId,
+        title: d.title,
+        listName: d.listName,
+        projectId: d.projectId ?? null,
+        parentId: d.parentId ?? null,
+        scheduledDate: d.scheduledDate ?? null,
+        dueDate: d.dueDate ?? null,
+        isTop3: d.isTop3,
+        recurrenceRule: d.recurrenceRule ?? null,
+        notesMd: d.notesMd,
+        position: d.position ?? maxPos + 1000,
+      })
+      .returning();
 
-  return c.json({ task: created }, 201);
+    return c.json({ task: created }, 201);
+  } catch (err) {
+    if (isPgErrorCode(err, '23505')) {
+      return c.json({ error: 'Resource with this id already exists' }, 409);
+    }
+    throw err;
+  }
 });
 
 taskRoutes.post('/tasks/reorder', async (c) => {
   const userId = c.get('userId');
-  const body = await c.req.json();
-  const parsed = reorderTasksSchema.safeParse(body);
-  if (!parsed.success) {
-    return c.json({ error: 'Invalid reorder payload', issues: parsed.error.issues }, 400);
-  }
+  const parsed = await parseJsonBody(c, reorderTasksSchema, {
+    invalidMessage: 'Invalid reorder payload',
+  });
+  if (!parsed.ok) return parsed.response;
 
   const db = getDb();
   const now = new Date();
-  await Promise.all(
-    parsed.data.items.map((item) =>
-      db
+  let updatedCount = 0;
+  await db.transaction(async (tx) => {
+    for (const item of parsed.data.items) {
+      const updated = await tx
         .update(tasks)
         .set({ position: item.position, updatedAt: now })
-        .where(and(eq(tasks.id, item.id), eq(tasks.userId, userId))),
-    ),
-  );
+        .where(and(eq(tasks.id, item.id), eq(tasks.userId, userId)))
+        .returning();
+      updatedCount += updated.length;
+    }
+  });
 
-  return c.json({ ok: true, updated: parsed.data.items.length });
+  return c.json({ ok: true, updated: updatedCount });
 });
 
 taskRoutes.patch('/tasks/:id', async (c) => {
   const userId = c.get('userId');
-  const id = c.req.param('id');
-  const body = await c.req.json();
-  const parsed = updateTaskSchema.safeParse(body);
-  if (!parsed.success) {
-    return c.json({ error: 'Invalid task update payload', issues: parsed.error.issues }, 400);
-  }
+  const idRes = parseUuidParam(c, 'id');
+  if (!idRes.ok) return idRes.response;
+  const id = idRes.id;
+  const parsed = await parseJsonBody(c, updateTaskSchema, {
+    invalidMessage: 'Invalid task update payload',
+  });
+  if (!parsed.ok) return parsed.response;
 
   const db = getDb();
   const [current] = await db
@@ -160,10 +195,34 @@ taskRoutes.patch('/tasks/:id', async (c) => {
   if (!current) return c.json({ error: 'Task not found' }, 404);
 
   const d = parsed.data;
+  if (d.projectId) {
+    const [proj] = await db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(and(eq(projects.id, d.projectId), eq(projects.userId, userId)));
+    if (!proj) return c.json({ error: 'Invalid projectId' }, 400);
+  }
+  if (d.parentId) {
+    if (d.parentId === id) {
+      return c.json({ error: 'A task cannot be its own parent' }, 400);
+    }
+    const [parent] = await db
+      .select({ id: tasks.id })
+      .from(tasks)
+      .where(and(eq(tasks.id, d.parentId), eq(tasks.userId, userId)));
+    if (!parent) return c.json({ error: 'Invalid parentId' }, 400);
+  }
+
   const nextScheduled = d.scheduledDate !== undefined ? d.scheduledDate : current.scheduledDate;
   const nextTop3 = d.isTop3 !== undefined ? d.isTop3 : current.isTop3;
+  const nextStatus = d.status !== undefined ? d.status : current.status;
+  const needsTop3Check =
+    nextTop3 &&
+    nextStatus !== 'dropped' &&
+    Boolean(nextScheduled) &&
+    (!current.isTop3 || current.scheduledDate !== nextScheduled || current.status === 'dropped');
 
-  if (nextTop3 && !current.isTop3 && nextScheduled) {
+  if (needsTop3Check && nextScheduled) {
     const existingTop3 = await db
       .select({ id: tasks.id })
       .from(tasks)
@@ -172,6 +231,8 @@ taskRoutes.patch('/tasks/:id', async (c) => {
           eq(tasks.userId, userId),
           eq(tasks.scheduledDate, nextScheduled),
           eq(tasks.isTop3, true),
+          ne(tasks.status, 'dropped'),
+          ne(tasks.id, id),
         ),
       );
     if (existingTop3.length >= 3) {
@@ -187,47 +248,51 @@ taskRoutes.patch('/tasks/:id', async (c) => {
     patch.completedAt = null;
   }
 
-  const [updated] = await db
-    .update(tasks)
-    .set(patch)
-    .where(and(eq(tasks.id, id), eq(tasks.userId, userId)))
-    .returning();
+  const settings = completingNow ? await getOrCreateSettings(userId) : null;
+  const { updated, spawnedTask } = await db.transaction(async (tx) => {
+    const [savedTask] = await tx
+      .update(tasks)
+      .set(patch)
+      .where(and(eq(tasks.id, id), eq(tasks.userId, userId)))
+      .returning();
 
-  // Spawn next occurrence when completing a recurring task
-  let spawnedTask = null;
-  const activeRule = updated!.recurrenceRule;
-  if (completingNow && activeRule) {
-    const settings = await getOrCreateSettings(userId);
-    const today = getLogicalDate(new Date(), settings.dayResetHour);
-    const baseDate = updated!.scheduledDate || today;
-    const nextDate = computeNextRecurrenceDate(activeRule, baseDate, today);
-    if (nextDate) {
-      const [createdNext] = await db
-        .insert(tasks)
-        .values({
-          userId,
-          title: updated!.title,
-          listName: updated!.listName,
-          projectId: updated!.projectId,
-          parentId: updated!.parentId,
-          scheduledDate: nextDate,
-          dueDate: null,
-          isTop3: false,
-          recurrenceRule: activeRule,
-          notesMd: updated!.notesMd,
-          position: updated!.position + 50,
-        })
-        .returning();
-      spawnedTask = createdNext;
+    let nextSpawn = null;
+    const activeRule = savedTask!.recurrenceRule;
+    if (completingNow && activeRule && settings) {
+      const today = getLogicalDate(new Date(), settings.dayResetHour);
+      const baseDate = savedTask!.scheduledDate || today;
+      const nextDate = computeNextRecurrenceDate(activeRule, baseDate, today);
+      if (nextDate) {
+        const [createdNext] = await tx
+          .insert(tasks)
+          .values({
+            userId,
+            title: savedTask!.title,
+            listName: savedTask!.listName,
+            projectId: savedTask!.projectId,
+            parentId: savedTask!.parentId,
+            scheduledDate: nextDate,
+            dueDate: null,
+            isTop3: false,
+            recurrenceRule: activeRule,
+            notesMd: savedTask!.notesMd,
+            position: savedTask!.position + 50,
+          })
+          .returning();
+        nextSpawn = createdNext ?? null;
+      }
     }
-  }
+    return { updated: savedTask, spawnedTask: nextSpawn };
+  });
 
   return c.json({ task: updated, spawnedTask });
 });
 
 taskRoutes.delete('/tasks/:id', async (c) => {
   const userId = c.get('userId');
-  const id = c.req.param('id');
+  const idRes = parseUuidParam(c, 'id');
+  if (!idRes.ok) return idRes.response;
+  const id = idRes.id;
   const db = getDb();
 
   const [deleted] = await db

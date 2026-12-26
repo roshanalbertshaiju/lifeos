@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Context, Next } from 'hono';
 import { createClient } from '@supabase/supabase-js';
+import { uuidSchema } from '@daily-os/shared';
 
 export const DEV_USER_ID = '00000000-0000-4000-8000-000000000001';
 
@@ -38,17 +39,26 @@ function getJwtExpMs(token: string): number | null {
 }
 
 let supabaseClient: ReturnType<typeof createClient> | null = null;
+let supabaseClientConfigKey = '';
 
 function getSupabaseClient() {
   const url = process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_ANON_KEY;
   if (!url || !key) return null;
-  if (!supabaseClient) {
+  const configKey = `${url}|${key}`;
+  if (!supabaseClient || supabaseClientConfigKey !== configKey) {
     supabaseClient = createClient(url, key, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
+    supabaseClientConfigKey = configKey;
   }
   return supabaseClient;
+}
+
+function getDevUserId(): string {
+  const raw = process.env.DEV_USER_ID?.trim();
+  if (raw && uuidSchema.safeParse(raw).success) return raw;
+  return DEV_USER_ID;
 }
 
 export function isDevBypassEnabled(): boolean {
@@ -62,7 +72,7 @@ export async function authMiddleware(c: Context<{ Variables: AuthVariables }>, n
 
   if (!supabase) {
     if (isDevBypassEnabled()) {
-      c.set('userId', process.env.DEV_USER_ID || DEV_USER_ID);
+      c.set('userId', getDevUserId());
       c.set('userEmail', 'local@daily-os.dev');
       c.set('authMode', 'dev-bypass');
       return next();
@@ -71,9 +81,10 @@ export async function authMiddleware(c: Context<{ Variables: AuthVariables }>, n
   }
 
   const header = c.req.header('Authorization');
-  if (!header?.startsWith('Bearer ')) {
+  const bearerMatch = header ? /^bearer\s+(.*)$/i.exec(header.trim()) : null;
+  if (!bearerMatch) {
     if (isDevBypassEnabled()) {
-      c.set('userId', process.env.DEV_USER_ID || DEV_USER_ID);
+      c.set('userId', getDevUserId());
       c.set('userEmail', 'local@daily-os.dev');
       c.set('authMode', 'dev-bypass');
       return next();
@@ -81,7 +92,10 @@ export async function authMiddleware(c: Context<{ Variables: AuthVariables }>, n
     return c.json({ error: 'Unauthorized' }, 401);
   }
 
-  const token = header.slice('Bearer '.length).trim();
+  const token = bearerMatch[1]?.trim() ?? '';
+  if (!token) {
+    return c.json({ error: 'Unauthorized' }, 401);
+  }
   const cacheKey = hashToken(token);
   const now = Date.now();
   const cached = tokenCache.get(cacheKey);
@@ -94,7 +108,15 @@ export async function authMiddleware(c: Context<{ Variables: AuthVariables }>, n
     userEmail = cached.userEmail;
   } else {
     if (cached) tokenCache.delete(cacheKey);
-    const { data, error } = await supabase.auth.getUser(token);
+    let data: { user: { id: string; email?: string | null } | null };
+    let error: unknown;
+    try {
+      const res = await supabase.auth.getUser(token);
+      data = res.data;
+      error = res.error;
+    } catch {
+      return c.json({ error: 'Authentication service temporarily unavailable' }, 503);
+    }
     if (error || !data.user) {
       return c.json({ error: 'Invalid or expired session token' }, 401);
     }
@@ -107,8 +129,13 @@ export async function authMiddleware(c: Context<{ Variables: AuthVariables }>, n
     const expiresAtMs = jwtExpMs ? Math.min(ttlExp, jwtExpMs - 2_000) : ttlExp;
     if (expiresAtMs > now) {
       if (tokenCache.size >= TOKEN_CACHE_MAX_SIZE) {
-        const oldestKey = tokenCache.keys().next().value;
-        if (oldestKey) tokenCache.delete(oldestKey);
+        for (const [k, v] of tokenCache) {
+          if (v.expiresAtMs <= now) tokenCache.delete(k);
+        }
+        if (tokenCache.size >= TOKEN_CACHE_MAX_SIZE) {
+          const oldestKey = tokenCache.keys().next().value;
+          if (oldestKey) tokenCache.delete(oldestKey);
+        }
       }
       tokenCache.set(cacheKey, { userId, userEmail, expiresAtMs });
     }

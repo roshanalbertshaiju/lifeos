@@ -8,6 +8,7 @@ import {
   upsertHabitLogSchema,
 } from '@daily-os/shared';
 import { getDb } from '../db/client.js';
+import { isPgErrorCode, parseJsonBody, parseUuidParam } from '../lib/http.js';
 import type { AuthVariables } from '../middleware/auth.js';
 
 export const habitRoutes = new Hono<{ Variables: AuthVariables }>();
@@ -34,11 +35,10 @@ habitRoutes.get('/habits', async (c) => {
 
 habitRoutes.post('/habits', async (c) => {
   const userId = c.get('userId');
-  const body = await c.req.json();
-  const parsed = createHabitSchema.safeParse(body);
-  if (!parsed.success) {
-    return c.json({ error: 'Invalid habit payload', issues: parsed.error.issues }, 400);
-  }
+  const parsed = await parseJsonBody(c, createHabitSchema, {
+    invalidMessage: 'Invalid habit payload',
+  });
+  if (!parsed.ok) return parsed.response;
 
   const db = getDb();
   const d = parsed.data;
@@ -51,34 +51,42 @@ habitRoutes.post('/habits', async (c) => {
     position = Number(row?.maxPos ?? 0) + 1000;
   }
 
-  const [created] = await db
-    .insert(habits)
-    .values({
-      id: d.id,
-      userId,
-      name: d.name,
-      groupName: d.groupName,
-      type: d.type,
-      targetValue: d.targetValue.toFixed(2),
-      unit: d.unit,
-      scheduleDays: d.scheduleDays,
-      targetPerWeek: d.targetPerWeek ?? null,
-      autoSource: d.autoSource,
-      position,
-    })
-    .returning();
+  try {
+    const [created] = await db
+      .insert(habits)
+      .values({
+        id: d.id,
+        userId,
+        name: d.name,
+        groupName: d.groupName,
+        type: d.type,
+        targetValue: d.targetValue.toFixed(2),
+        unit: d.unit,
+        scheduleDays: d.scheduleDays,
+        targetPerWeek: d.targetPerWeek ?? null,
+        autoSource: d.autoSource,
+        position,
+      })
+      .returning();
 
-  return c.json({ habit: { ...created!, targetValue: Number(created!.targetValue ?? 1) } }, 201);
+    return c.json({ habit: { ...created!, targetValue: Number(created!.targetValue ?? 1) } }, 201);
+  } catch (err) {
+    if (isPgErrorCode(err, '23505')) {
+      return c.json({ error: 'Resource with this id already exists' }, 409);
+    }
+    throw err;
+  }
 });
 
 habitRoutes.patch('/habits/:id', async (c) => {
   const userId = c.get('userId');
-  const id = c.req.param('id');
-  const body = await c.req.json();
-  const parsed = updateHabitSchema.safeParse(body);
-  if (!parsed.success) {
-    return c.json({ error: 'Invalid habit update payload', issues: parsed.error.issues }, 400);
-  }
+  const idRes = parseUuidParam(c, 'id');
+  if (!idRes.ok) return idRes.response;
+  const id = idRes.id;
+  const parsed = await parseJsonBody(c, updateHabitSchema, {
+    invalidMessage: 'Invalid habit update payload',
+  });
+  if (!parsed.ok) return parsed.response;
 
   const db = getDb();
   const d = parsed.data;
@@ -106,7 +114,9 @@ habitRoutes.patch('/habits/:id', async (c) => {
 
 habitRoutes.delete('/habits/:id', async (c) => {
   const userId = c.get('userId');
-  const id = c.req.param('id');
+  const idRes = parseUuidParam(c, 'id');
+  if (!idRes.ok) return idRes.response;
+  const id = idRes.id;
   const db = getDb();
 
   // Soft-archive to preserve historical heatmaps
@@ -122,12 +132,13 @@ habitRoutes.delete('/habits/:id', async (c) => {
 
 habitRoutes.put('/habits/:id/log', async (c) => {
   const userId = c.get('userId');
-  const habitId = c.req.param('id');
-  const body = await c.req.json();
-  const parsed = upsertHabitLogSchema.safeParse(body);
-  if (!parsed.success) {
-    return c.json({ error: 'Invalid habit log payload', issues: parsed.error.issues }, 400);
-  }
+  const idRes = parseUuidParam(c, 'id');
+  if (!idRes.ok) return idRes.response;
+  const habitId = idRes.id;
+  const parsed = await parseJsonBody(c, upsertHabitLogSchema, {
+    invalidMessage: 'Invalid habit log payload',
+  });
+  if (!parsed.ok) return parsed.response;
 
   const db = getDb();
   const [habit] = await db

@@ -1,14 +1,17 @@
 import { Hono } from 'hono';
-import { and, desc, eq, gte, lte } from 'drizzle-orm';
+import { and, desc, eq, gte, lt, sql } from 'drizzle-orm';
 import {
-  addDays,
   createFocusSessionSchema,
   focusSessions,
   getLogicalDate,
+  getLogicalDayUtcBounds,
   habitLogs,
   habits,
+  projects,
+  tasks,
 } from '@daily-os/shared';
 import { getDb } from '../db/client.js';
+import { isPgErrorCode, parseJsonBody } from '../lib/http.js';
 import type { AuthVariables } from '../middleware/auth.js';
 import { getOrCreateSettings } from './settings.js';
 
@@ -29,34 +32,58 @@ focusRoutes.get('/focus-sessions', async (c) => {
 
 focusRoutes.post('/focus-sessions', async (c) => {
   const userId = c.get('userId');
-  const body = await c.req.json();
-  const parsed = createFocusSessionSchema.safeParse(body);
-  if (!parsed.success) {
-    return c.json({ error: 'Invalid focus session payload', issues: parsed.error.issues }, 400);
-  }
+  const parsed = await parseJsonBody(c, createFocusSessionSchema, {
+    invalidMessage: 'Invalid focus session payload',
+  });
+  if (!parsed.ok) return parsed.response;
 
   const db = getDb();
   const d = parsed.data;
-  const startedAt = d.startedAt ? new Date(d.startedAt) : new Date();
+  if (d.taskId) {
+    const [t] = await db
+      .select({ id: tasks.id })
+      .from(tasks)
+      .where(and(eq(tasks.id, d.taskId), eq(tasks.userId, userId)));
+    if (!t) return c.json({ error: 'Invalid taskId' }, 400);
+  }
+  if (d.projectId) {
+    const [p] = await db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(and(eq(projects.id, d.projectId), eq(projects.userId, userId)));
+    if (!p) return c.json({ error: 'Invalid projectId' }, 400);
+  }
 
-  const [created] = await db
-    .insert(focusSessions)
-    .values({
-      id: d.id,
-      userId,
-      taskId: d.taskId ?? null,
-      projectId: d.projectId ?? null,
-      startedAt,
-      durationMins: d.durationMins,
-      mode: d.mode,
-      note: d.note,
-    })
-    .returning();
+  const startedAt = d.startedAt ? new Date(d.startedAt) : new Date();
+  let created;
+  try {
+    [created] = await db
+      .insert(focusSessions)
+      .values({
+        id: d.id,
+        userId,
+        taskId: d.taskId ?? null,
+        projectId: d.projectId ?? null,
+        startedAt,
+        durationMins: d.durationMins,
+        mode: d.mode,
+        note: d.note,
+      })
+      .returning();
+  } catch (err) {
+    if (isPgErrorCode(err, '23505')) {
+      return c.json({ error: 'Resource with this id already exists' }, 409);
+    }
+    throw err;
+  }
 
   // Auto-sync any active habit with autoSource === 'focus_mins'
   const settings = await getOrCreateSettings(userId);
   const logicalDate = getLogicalDate(startedAt, settings.dayResetHour);
-  const tomorrowDate = addDays(logicalDate, 1);
+  const { start: dayStart, end: dayEnd } = getLogicalDayUtcBounds(
+    logicalDate,
+    settings.dayResetHour,
+  );
 
   const focusHabits = await db
     .select()
@@ -76,40 +103,36 @@ focusRoutes.post('/focus-sessions', async (c) => {
       .where(
         and(
           eq(focusSessions.userId, userId),
-          gte(focusSessions.startedAt, new Date(`${logicalDate}T00:00:00.000Z`)),
-          lte(focusSessions.startedAt, new Date(`${tomorrowDate}T04:00:00.000Z`)),
+          gte(focusSessions.startedAt, dayStart),
+          lt(focusSessions.startedAt, dayEnd),
         ),
       );
     const totalMins = dayRows.reduce((acc, r) => acc + r.durationMins, 0);
+    const now = new Date();
 
     for (const h of focusHabits) {
       const target = Number(h.targetValue ?? 60);
-      const [existingLog] = await db
-        .select()
-        .from(habitLogs)
-        .where(and(eq(habitLogs.habitId, h.id), eq(habitLogs.date, logicalDate)));
-
-      if (existingLog) {
-        const nextVal = Math.max(Number(existingLog.value), totalMins);
-        await db
-          .update(habitLogs)
-          .set({
-            value: nextVal.toFixed(2),
-            targetSnapshot: target.toFixed(2),
-            completed: nextVal >= target,
-            updatedAt: new Date(),
-          })
-          .where(eq(habitLogs.id, existingLog.id));
-      } else {
-        await db.insert(habitLogs).values({
+      await db
+        .insert(habitLogs)
+        .values({
           userId,
           habitId: h.id,
           date: logicalDate,
           value: totalMins.toFixed(2),
           targetSnapshot: target.toFixed(2),
           completed: totalMins >= target,
+          updatedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: [habitLogs.habitId, habitLogs.date],
+          set: {
+            value: sql`GREATEST(${habitLogs.value}, ${totalMins.toFixed(2)}::numeric)`,
+            targetSnapshot: target.toFixed(2),
+            completed: sql`GREATEST(${habitLogs.value}, ${totalMins.toFixed(2)}::numeric) >= ${target.toFixed(2)}::numeric`,
+            updatedAt: now,
+          },
+          setWhere: eq(habitLogs.userId, userId),
         });
-      }
     }
   }
 

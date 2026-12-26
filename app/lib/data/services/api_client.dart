@@ -76,7 +76,9 @@ class ApiClient {
 
   static String defaultBaseUrl() {
     const fromEnv = String.fromEnvironment('API_BASE_URL');
-    if (fromEnv.isNotEmpty) return fromEnv;
+    if (fromEnv.isNotEmpty) {
+      return validateAndNormalizeBaseUrl(fromEnv).url ?? SupabaseConfig.productionApiBaseUrl;
+    }
     return SupabaseConfig.productionApiBaseUrl;
   }
 
@@ -121,7 +123,12 @@ class ApiClient {
 
     // Single silent JWT refresh + retry when token expired while app slept in background
     if (res.statusCode == 401 && path != '/health' && tokenRefresher != null) {
-      final refreshed = await tokenRefresher!.call();
+      String? refreshed;
+      try {
+        refreshed = await tokenRefresher!.call();
+      } catch (_) {
+        refreshed = null;
+      }
       if (refreshed != null && refreshed.isNotEmpty && refreshed != token) {
         res = await send(_buildHeaders(token: refreshed, jsonBody: jsonBody))
             .timeout(effectiveTimeout);
@@ -198,15 +205,23 @@ class ApiClient {
   }
 
   Map<String, dynamic> _decode(http.Response res) {
+    final text = utf8.decode(res.bodyBytes, allowMalformed: true);
     if (res.statusCode >= 200 && res.statusCode < 300) {
-      if (res.body.isEmpty) return <String, dynamic>{};
-      final decoded = jsonDecode(res.body);
-      if (decoded is Map<String, dynamic>) return decoded;
-      return <String, dynamic>{'data': decoded};
+      if (res.statusCode == 204 || text.trim().isEmpty) return <String, dynamic>{};
+      try {
+        final decoded = jsonDecode(text);
+        if (decoded is Map<String, dynamic>) return decoded;
+        return <String, dynamic>{'data': decoded};
+      } catch (_) {
+        throw ApiException(
+          statusCode: res.statusCode,
+          message: 'Invalid JSON response from server.',
+        );
+      }
     }
     var message = 'Request failed (${res.statusCode})';
     try {
-      final err = jsonDecode(res.body);
+      final err = jsonDecode(text);
       if (err is Map<String, dynamic> && err['error'] != null) {
         message = err['error'].toString();
       }

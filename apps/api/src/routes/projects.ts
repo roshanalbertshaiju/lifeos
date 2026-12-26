@@ -7,6 +7,7 @@ import {
   updateProjectSchema,
 } from '@daily-os/shared';
 import { getDb } from '../db/client.js';
+import { isPgErrorCode, parseJsonBody, parseUuidParam } from '../lib/http.js';
 import type { AuthVariables } from '../middleware/auth.js';
 
 export const projectRoutes = new Hono<{ Variables: AuthVariables }>();
@@ -52,38 +53,45 @@ projectRoutes.get('/projects', async (c) => {
 
 projectRoutes.post('/projects', async (c) => {
   const userId = c.get('userId');
-  const body = await c.req.json();
-  const parsed = createProjectSchema.safeParse(body);
-  if (!parsed.success) {
-    return c.json({ error: 'Invalid project payload', issues: parsed.error.issues }, 400);
-  }
+  const parsed = await parseJsonBody(c, createProjectSchema, {
+    invalidMessage: 'Invalid project payload',
+  });
+  if (!parsed.ok) return parsed.response;
 
   const db = getDb();
   const d = parsed.data;
-  const [created] = await db
-    .insert(projects)
-    .values({
-      id: d.id,
-      userId,
-      title: d.title,
-      category: d.category,
-      status: d.status,
-      deadline: d.deadline ?? null,
-      notesMd: d.notesMd,
-    })
-    .returning();
+  try {
+    const [created] = await db
+      .insert(projects)
+      .values({
+        id: d.id,
+        userId,
+        title: d.title,
+        category: d.category,
+        status: d.status,
+        deadline: d.deadline ?? null,
+        notesMd: d.notesMd,
+      })
+      .returning();
 
-  return c.json({ project: { ...created!, totalTasks: 0, doneTasks: 0, tasks: [] } }, 201);
+    return c.json({ project: { ...created!, totalTasks: 0, doneTasks: 0, tasks: [] } }, 201);
+  } catch (err) {
+    if (isPgErrorCode(err, '23505')) {
+      return c.json({ error: 'Resource with this id already exists' }, 409);
+    }
+    throw err;
+  }
 });
 
 projectRoutes.patch('/projects/:id', async (c) => {
   const userId = c.get('userId');
-  const id = c.req.param('id');
-  const body = await c.req.json();
-  const parsed = updateProjectSchema.safeParse(body);
-  if (!parsed.success) {
-    return c.json({ error: 'Invalid project update payload', issues: parsed.error.issues }, 400);
-  }
+  const idRes = parseUuidParam(c, 'id');
+  if (!idRes.ok) return idRes.response;
+  const id = idRes.id;
+  const parsed = await parseJsonBody(c, updateProjectSchema, {
+    invalidMessage: 'Invalid project update payload',
+  });
+  if (!parsed.ok) return parsed.response;
 
   const db = getDb();
   const [updated] = await db
@@ -98,7 +106,9 @@ projectRoutes.patch('/projects/:id', async (c) => {
 
 projectRoutes.delete('/projects/:id', async (c) => {
   const userId = c.get('userId');
-  const id = c.req.param('id');
+  const idRes = parseUuidParam(c, 'id');
+  if (!idRes.ok) return idRes.response;
+  const id = idRes.id;
   const db = getDb();
 
   const [deleted] = await db

@@ -2,16 +2,45 @@
 
 double? _asDouble(Object? v) {
   if (v == null) return null;
-  if (v is num) return v.toDouble();
-  return double.tryParse(v.toString());
+  if (v is num) return v.isFinite ? v.toDouble() : null;
+  final parsed = double.tryParse(v.toString());
+  return parsed != null && parsed.isFinite ? parsed : null;
 }
 
 int? _asInt(Object? v) {
   if (v == null) return null;
   if (v is int) return v;
-  if (v is num) return v.toInt();
+  if (v is num) return v.isFinite ? v.toInt() : null;
   return int.tryParse(v.toString());
 }
+
+String _asString(Object? v, [String fallback = '']) {
+  if (v == null) return fallback;
+  return v.toString();
+}
+
+String? _asNullableString(Object? v) {
+  if (v == null) return null;
+  return v.toString();
+}
+
+bool _asBool(Object? v, [bool fallback = false]) {
+  if (v is bool) return v;
+  if (v is String) {
+    final lower = v.toLowerCase();
+    if (lower == 'true') return true;
+    if (lower == 'false') return false;
+  }
+  return fallback;
+}
+
+Map<String, dynamic> _asMap(Object? v) {
+  if (v is Map<String, dynamic>) return v;
+  if (v is Map) return Map<String, dynamic>.from(v);
+  return const <String, dynamic>{};
+}
+
+List<dynamic> _asList(Object? v) => v is List<dynamic> ? v : const <dynamic>[];
 
 class UserSettings {
   const UserSettings({
@@ -57,14 +86,14 @@ class UserSettings {
 
   factory UserSettings.fromJson(Map<String, dynamic> json) {
     return UserSettings(
-      userId: (json['userId'] ?? '') as String,
+      userId: _asString(json['userId']),
       dayResetHour: _asInt(json['dayResetHour']) ?? 4,
-      weightUnit: (json['weightUnit'] ?? 'kg') as String,
+      weightUnit: _asString(json['weightUnit'], 'kg'),
       defaultRestSec: _asInt(json['defaultRestSec']) ?? 90,
       pomodoroMins: _asInt(json['pomodoroMins']) ?? 25,
       waterTargetMl: _asInt(json['waterTargetMl']) ?? 2500,
-      theme: (json['theme'] ?? 'dark') as String,
-      preferTelemetryOverManual: (json['preferTelemetryOverManual'] ?? false) as bool,
+      theme: _asString(json['theme'], 'dark'),
+      preferTelemetryOverManual: _asBool(json['preferTelemetryOverManual'], true),
     );
   }
 }
@@ -140,19 +169,19 @@ class DailyLog {
 
   factory DailyLog.fromJson(Map<String, dynamic> json) {
     return DailyLog(
-      date: (json['date'] ?? '') as String,
-      sleepStart: json['sleepStart'] as String?,
-      sleepEnd: json['sleepEnd'] as String?,
+      date: _asString(json['date']),
+      sleepStart: _asNullableString(json['sleepStart']),
+      sleepEnd: _asNullableString(json['sleepEnd']),
       sleepQuality: _asInt(json['sleepQuality']),
       phoneMinsManual: _asInt(json['phoneMinsManual']),
       energyScore: _asInt(json['energyScore']),
       waterMl: _asInt(json['waterMl']),
       bodyweightKg: _asDouble(json['bodyweightKg']),
-      scratchpadMd: (json['scratchpadMd'] ?? '') as String,
-      reflectionWin: (json['reflectionWin'] ?? '') as String,
-      reflectionBlocker: (json['reflectionBlocker'] ?? '') as String,
-      reflectionNext: (json['reflectionNext'] ?? '') as String,
-      shutdownDone: (json['shutdownDone'] ?? false) as bool,
+      scratchpadMd: _asString(json['scratchpadMd']),
+      reflectionWin: _asString(json['reflectionWin']),
+      reflectionBlocker: _asString(json['reflectionBlocker']),
+      reflectionNext: _asString(json['reflectionNext']),
+      shutdownDone: _asBool(json['shutdownDone']),
     );
   }
 }
@@ -302,19 +331,19 @@ class TaskItem {
 
   factory TaskItem.fromJson(Map<String, dynamic> json) {
     return TaskItem(
-      id: (json['id'] ?? '') as String,
-      title: (json['title'] ?? '') as String,
-      listName: (json['listName'] ?? 'Inbox') as String,
-      projectId: json['projectId'] as String?,
-      projectTitle: json['projectTitle'] as String?,
-      parentId: json['parentId'] as String?,
-      scheduledDate: json['scheduledDate'] as String?,
-      dueDate: json['dueDate'] as String?,
-      isTop3: (json['isTop3'] ?? false) as bool,
+      id: _asString(json['id']),
+      title: _asString(json['title']),
+      listName: _asString(json['listName'], 'Inbox'),
+      projectId: _asNullableString(json['projectId']),
+      projectTitle: _asNullableString(json['projectTitle']),
+      parentId: _asNullableString(json['parentId']),
+      scheduledDate: _asNullableString(json['scheduledDate']),
+      dueDate: _asNullableString(json['dueDate']),
+      isTop3: _asBool(json['isTop3']),
       rolloverCount: _asInt(json['rolloverCount']) ?? 0,
-      recurrenceRule: json['recurrenceRule'] as String?,
-      status: (json['status'] ?? 'todo') as String,
-      notesMd: (json['notesMd'] ?? '') as String,
+      recurrenceRule: _asNullableString(json['recurrenceRule']),
+      status: _asString(json['status'], 'todo'),
+      notesMd: _asString(json['notesMd']),
       position: _asInt(json['position']) ?? 0,
     );
   }
@@ -1370,26 +1399,30 @@ class WorkoutsOverview {
   final List<RecentWorkout> recentSessions;
 
   factory WorkoutsOverview.fromJson(Map<String, dynamic> json) {
-    final ghostsRaw = (json['ghosts'] as Map<String, dynamic>?) ?? const {};
+    final ghostsRaw = _asMap(json['ghosts']);
     final ghosts = <String, List<GhostSet>>{};
     for (final entry in ghostsRaw.entries) {
-      ghosts[entry.key] = (entry.value as List<dynamic>)
-          .map((e) => GhostSet.fromJson(e as Map<String, dynamic>))
+      ghosts[entry.key] = _asList(entry.value)
+          .whereType<Map<dynamic, dynamic>>()
+          .map((e) => GhostSet.fromJson(_asMap(e)))
           .toList();
     }
     return WorkoutsOverview(
-      activeWorkout: json['activeWorkout'] is Map<String, dynamic>
-          ? ActiveWorkout.fromJson(json['activeWorkout'] as Map<String, dynamic>)
+      activeWorkout: json['activeWorkout'] is Map
+          ? ActiveWorkout.fromJson(_asMap(json['activeWorkout']))
           : null,
       ghosts: ghosts,
-      exercises: ((json['exercises'] as List<dynamic>?) ?? const [])
-          .map((e) => ExerciseItem.fromJson(e as Map<String, dynamic>))
+      exercises: _asList(json['exercises'])
+          .whereType<Map<dynamic, dynamic>>()
+          .map((e) => ExerciseItem.fromJson(_asMap(e)))
           .toList(),
-      templates: ((json['templates'] as List<dynamic>?) ?? const [])
-          .map((e) => WorkoutTemplateItem.fromJson(e as Map<String, dynamic>))
+      templates: _asList(json['templates'])
+          .whereType<Map<dynamic, dynamic>>()
+          .map((e) => WorkoutTemplateItem.fromJson(_asMap(e)))
           .toList(),
-      recentSessions: ((json['recentSessions'] as List<dynamic>?) ?? const [])
-          .map((e) => RecentWorkout.fromJson(e as Map<String, dynamic>))
+      recentSessions: _asList(json['recentSessions'])
+          .whereType<Map<dynamic, dynamic>>()
+          .map((e) => RecentWorkout.fromJson(_asMap(e)))
           .toList(),
     );
   }
@@ -1889,6 +1922,45 @@ class InsightsPayload {
   }
 }
 
+class CoachUsage {
+  const CoachUsage({
+    required this.date,
+    required this.requestsUsed,
+    required this.requestLimit,
+    required this.totalTokens,
+    required this.tokenLimit,
+    required this.usedPercent,
+    required this.remainingPercent,
+    required this.status,
+    required this.rateLimited,
+  });
+
+  final String date;
+  final int requestsUsed;
+  final int requestLimit;
+  final int totalTokens;
+  final int tokenLimit;
+  final int usedPercent;
+  final int remainingPercent;
+  final String status; // 'ok' | 'warning' | 'critical' | 'exhausted'
+  final bool rateLimited;
+
+  factory CoachUsage.fromJson(Map<String, dynamic> json) {
+    final usedPct = (_asInt(json['usedPercent']) ?? 0).clamp(0, 100);
+    return CoachUsage(
+      date: (json['date'] ?? '').toString(),
+      requestsUsed: _asInt(json['requestsUsed']) ?? 0,
+      requestLimit: _asInt(json['requestLimit']) ?? 50,
+      totalTokens: _asInt(json['totalTokens']) ?? 0,
+      tokenLimit: _asInt(json['tokenLimit']) ?? 250000,
+      usedPercent: usedPct,
+      remainingPercent: (_asInt(json['remainingPercent']) ?? (100 - usedPct)).clamp(0, 100),
+      status: (json['status'] ?? 'ok').toString(),
+      rateLimited: _asBool(json['rateLimited']),
+    );
+  }
+}
+
 class CoachStatus {
   const CoachStatus({
     required this.configured,
@@ -1897,6 +1969,7 @@ class CoachStatus {
     required this.liveVoices,
     required this.mode,
     required this.suggestedPrompts,
+    this.usage,
   });
 
   final bool configured;
@@ -1905,6 +1978,7 @@ class CoachStatus {
   final List<String> liveVoices;
   final String mode;
   final List<String> suggestedPrompts;
+  final CoachUsage? usage;
 
   static const defaultVoices = ['Kore', 'Puck', 'Charon', 'Fenrir', 'Aoede', 'Zephyr'];
 
@@ -1922,6 +1996,9 @@ class CoachStatus {
       suggestedPrompts: ((json['suggestedPrompts'] as List<dynamic>?) ?? const [])
           .map((e) => e.toString())
           .toList(),
+      usage: json['usage'] is Map
+          ? CoachUsage.fromJson(_asMap(json['usage']))
+          : null,
     );
   }
 }
@@ -1955,6 +2032,7 @@ class CoachLiveToken {
     required this.expiresAt,
     required this.contextDate,
     required this.contextSummary,
+    this.usage,
   });
 
   final String token;
@@ -1964,6 +2042,7 @@ class CoachLiveToken {
   final String expiresAt;
   final String contextDate;
   final CoachContextSummary contextSummary;
+  final CoachUsage? usage;
 
   factory CoachLiveToken.fromJson(Map<String, dynamic> json) {
     return CoachLiveToken(
@@ -1976,6 +2055,9 @@ class CoachLiveToken {
       contextSummary: CoachContextSummary.fromJson(
         (json['contextSummary'] as Map<String, dynamic>?) ?? const {},
       ),
+      usage: json['usage'] is Map
+          ? CoachUsage.fromJson(_asMap(json['usage']))
+          : null,
     );
   }
 }
@@ -2049,6 +2131,7 @@ class CoachChatReply {
     required this.suggestedFollowUps,
     this.actions = const [],
     this.mutatedTasks = false,
+    this.usage,
   });
 
   final String reply;
@@ -2060,6 +2143,7 @@ class CoachChatReply {
   final List<String> suggestedFollowUps;
   final List<CoachActionItem> actions;
   final bool mutatedTasks;
+  final CoachUsage? usage;
 
   factory CoachChatReply.fromJson(Map<String, dynamic> json) {
     return CoachChatReply(
@@ -2079,6 +2163,9 @@ class CoachChatReply {
           .map(CoachActionItem.fromJson)
           .toList(),
       mutatedTasks: (json['mutatedTasks'] ?? false) as bool,
+      usage: json['usage'] is Map
+          ? CoachUsage.fromJson(_asMap(json['usage']))
+          : null,
     );
   }
 }

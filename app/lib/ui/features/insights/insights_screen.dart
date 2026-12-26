@@ -332,41 +332,53 @@ class _InsightsScreenState extends State<InsightsScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const SectionMonoLabel('Strength · Est. 1RM'),
-                        const SizedBox(height: 4),
-                        Text(
-                          data.strengthSeries.isNotEmpty ? '${data.strengthSeries.last.est1RmKg} kg' : 'No sets',
-                          style: OsTheme.mono(context, size: 18, weight: FontWeight.w600),
-                        ),
-                      ],
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const SectionMonoLabel('Strength · Est. 1RM'),
+                          const SizedBox(height: 4),
+                          Text(
+                            data.strengthSeries.isNotEmpty ? '${data.strengthSeries.last.est1RmKg} kg' : 'No sets',
+                            style: OsTheme.mono(context, size: 18, weight: FontWeight.w600),
+                          ),
+                        ],
+                      ),
                     ),
-                    if (data.strengthExercises.isNotEmpty)
-                      SizedBox(
-                        width: 170,
-                        child: CarvedWell(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-                          child: DropdownButton<String>(
-                            value: _exerciseId ?? data.selectedExerciseId ?? data.strengthExercises.first.id,
-                            isExpanded: true,
-                            underline: const SizedBox.shrink(),
-                            style: OsTheme.mono(context, size: 11),
-                            dropdownColor: p.tileRaisedBottom,
-                            items: data.strengthExercises
-                                .map((e) => DropdownMenuItem(
-                                      value: e.id,
-                                      child: Text('${e.name}${e.hasData ? ' ●' : ''}', overflow: TextOverflow.ellipsis),
-                                    ))
-                                .toList(),
-                            onChanged: (v) {
-                              setState(() => _exerciseId = v);
-                              unawaited(_load(silent: true));
-                            },
+                    if (data.strengthExercises.isNotEmpty) ...[
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 170),
+                          child: CarvedWell(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                            child: DropdownButton<String>(
+                              value: (() {
+                                final preferred = _exerciseId ?? data.selectedExerciseId;
+                                final validIds = data.strengthExercises.map((e) => e.id).toSet();
+                                return (preferred != null && validIds.contains(preferred))
+                                    ? preferred
+                                    : data.strengthExercises.first.id;
+                              })(),
+                              isExpanded: true,
+                              underline: const SizedBox.shrink(),
+                              style: OsTheme.mono(context, size: 11),
+                              dropdownColor: p.tileRaisedBottom,
+                              items: data.strengthExercises
+                                  .map((e) => DropdownMenuItem(
+                                        value: e.id,
+                                        child: Text('${e.name}${e.hasData ? ' ●' : ''}', overflow: TextOverflow.ellipsis),
+                                      ))
+                                  .toList(),
+                              onChanged: (v) {
+                                setState(() => _exerciseId = v);
+                                unawaited(_load(silent: true));
+                              },
+                            ),
                           ),
                         ),
                       ),
+                    ],
                   ],
                 ),
                 const SizedBox(height: 10),

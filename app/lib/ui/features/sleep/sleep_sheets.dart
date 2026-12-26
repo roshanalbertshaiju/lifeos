@@ -856,28 +856,32 @@ class _ManualSleepEditorSheetState extends State<_ManualSleepEditorSheet> {
         variant: ObsidianSurfaceVariant.raised,
         padding: const EdgeInsets.all(20),
         radius: 20,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SectionMonoLabel('Edit Sleep · ${DailyOsDate.readable(widget.date)}', color: p.inkMuted),
-                    const SizedBox(height: 4),
-                    Text(DailyOsDate.formatHm(mins), style: OsTheme.mono(context, size: 24, weight: FontWeight.w600)),
-                  ],
-                ),
-                CarvedWell(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  onTap: () => Navigator.of(context).pop(),
-                  child: Text('Close', style: OsTheme.mono(context, size: 11, color: p.inkMuted)),
-                ),
-              ],
-            ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SectionMonoLabel('Edit Sleep · ${DailyOsDate.readable(widget.date)}', color: p.inkMuted),
+                        const SizedBox(height: 4),
+                        Text(DailyOsDate.formatHm(mins), style: OsTheme.mono(context, size: 24, weight: FontWeight.w600)),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  CarvedWell(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    onTap: () => Navigator.of(context).pop(),
+                    child: Text('Close', style: OsTheme.mono(context, size: 11, color: p.inkMuted)),
+                  ),
+                ],
+              ),
             const SizedBox(height: 16),
             Row(
               children: [
@@ -937,13 +941,29 @@ class _ManualSleepEditorSheetState extends State<_ManualSleepEditorSheet> {
                             color: _quality == _sleepQualityLabels[i].$1 ? p.borderStrong : p.border,
                           ),
                         ),
-                        child: Text(
-                          '${_sleepQualityLabels[i].$1} · ${_sleepQualityLabels[i].$2}',
-                          style: OsTheme.mono(
-                            context,
-                            size: 10.5,
-                            color: _quality == _sleepQualityLabels[i].$1 ? p.ink : p.inkMuted,
-                          ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '${_sleepQualityLabels[i].$1}',
+                              style: OsTheme.mono(
+                                context,
+                                size: 12,
+                                weight: FontWeight.w600,
+                                color: _quality == _sleepQualityLabels[i].$1 ? p.ink : p.inkMuted,
+                              ),
+                            ),
+                            Text(
+                              _sleepQualityLabels[i].$2,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: OsTheme.mono(
+                                context,
+                                size: 9,
+                                color: _quality == _sleepQualityLabels[i].$1 ? p.inkSecondary : p.inkDim,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -959,6 +979,7 @@ class _ManualSleepEditorSheetState extends State<_ManualSleepEditorSheet> {
               onPressed: _commit,
             ),
           ],
+        ),
         ),
       ),
     );

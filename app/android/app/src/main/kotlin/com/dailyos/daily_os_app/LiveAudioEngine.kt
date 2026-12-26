@@ -38,19 +38,26 @@ class LiveAudioEngine(private val context: Context) {
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val running = AtomicBoolean(false)
     private val muted = AtomicBoolean(false)
-    private val playbackQueue = LinkedBlockingQueue<ByteArray>()
+    private val playbackQueue = LinkedBlockingQueue<ByteArray>(200)
+    private val playbackLock = Any()
 
     @Volatile
     private var eventSink: EventChannel.EventSink? = null
 
+    @Volatile
     private var audioRecord: AudioRecord? = null
+    @Volatile
     private var audioTrack: AudioTrack? = null
+    @Volatile
     private var aec: AcousticEchoCanceler? = null
+    @Volatile
     private var noiseSuppressor: NoiseSuppressor? = null
     private var audioFocusRequest: AudioFocusRequest? = null
     private var prevAudioMode: Int = AudioManager.MODE_NORMAL
     private var prevSpeakerphoneOn: Boolean = false
+    @Volatile
     private var captureThread: Thread? = null
+    @Volatile
     private var playbackThread: Thread? = null
 
     fun attachEventSink(sink: EventChannel.EventSink?) {
@@ -223,20 +230,25 @@ class LiveAudioEngine(private val context: Context) {
 
     fun writePlaybackPcm(pcmBytes: ByteArray) {
         if (!running.get() || pcmBytes.isEmpty()) return
-        playbackQueue.offer(pcmBytes)
+        if (!playbackQueue.offer(pcmBytes)) {
+            playbackQueue.poll()
+            playbackQueue.offer(pcmBytes)
+        }
     }
 
     fun clearPlayback() {
         playbackQueue.clear()
-        val track = audioTrack ?: return
-        try {
-            track.pause()
-            track.flush()
-            if (running.get()) {
-                track.play()
+        synchronized(playbackLock) {
+            val track = audioTrack ?: return
+            try {
+                track.pause()
+                track.flush()
+                if (running.get()) {
+                    track.play()
+                }
+            } catch (_: Exception) {
+                // Ignore AudioTrack state race during teardown
             }
-        } catch (_: Exception) {
-            // Ignore AudioTrack state race during teardown
         }
         emitEvent(mapOf("type" to "outputLevel", "level" to 0.0, "playing" to false))
     }
@@ -254,15 +266,29 @@ class LiveAudioEngine(private val context: Context) {
             audioRecord?.stop()
         } catch (_: Exception) {
         }
-        try {
-            audioTrack?.pause()
-            audioTrack?.flush()
-            audioTrack?.stop()
-        } catch (_: Exception) {
+        synchronized(playbackLock) {
+            try {
+                audioTrack?.pause()
+                audioTrack?.flush()
+                audioTrack?.stop()
+            } catch (_: Exception) {
+            }
         }
 
-        captureThread?.interrupt()
-        playbackThread?.interrupt()
+        val cThread = captureThread
+        val pThread = playbackThread
+        cThread?.interrupt()
+        pThread?.interrupt()
+        try {
+            cThread?.join(500)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+        try {
+            pThread?.join(500)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
         captureThread = null
         playbackThread = null
 
@@ -298,13 +324,31 @@ class LiveAudioEngine(private val context: Context) {
 
     private fun captureLoop(record: AudioRecord) {
         val buffer = ByteArray(CHUNK_BYTES)
+        var consecutiveErrors = 0
         while (running.get() && !Thread.currentThread().isInterrupted) {
             var filled = 0
+            var readFailed = false
             while (filled < CHUNK_BYTES && running.get()) {
                 val read = record.read(buffer, filled, CHUNK_BYTES - filled)
-                if (read <= 0) break
+                if (read <= 0) {
+                    readFailed = true
+                    break
+                }
                 filled += read
             }
+            if (readFailed) {
+                consecutiveErrors++
+                if (consecutiveErrors >= 10) {
+                    break
+                }
+                try {
+                    Thread.sleep(25)
+                } catch (_: InterruptedException) {
+                    break
+                }
+                continue
+            }
+            consecutiveErrors = 0
             if (filled <= 0 || !running.get()) continue
             if (muted.get()) continue
 

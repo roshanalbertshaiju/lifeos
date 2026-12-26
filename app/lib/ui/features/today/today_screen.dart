@@ -56,6 +56,8 @@ class _TodayScreenState extends State<TodayScreen> {
   bool _reflectionOpen = false;
   String _saveState = 'Saved';
   Timer? _debounce;
+  Map<String, dynamic> _pendingTextPatch = {};
+  String _pendingTextDate = '';
   String _loadedDate = '';
   int _loadedRev = -1;
 
@@ -198,6 +200,12 @@ class _TodayScreenState extends State<TodayScreen> {
   void dispose() {
     widget.controller.removeListener(_onControllerChange);
     _debounce?.cancel();
+    if (_pendingTextPatch.isNotEmpty && _pendingTextDate.isNotEmpty) {
+      final flushDate = _pendingTextDate;
+      final flushPatch = Map<String, dynamic>.from(_pendingTextPatch);
+      _pendingTextPatch = {};
+      unawaited(widget.controller.repo.upsertDailyLog(flushDate, flushPatch).catchError((_) {}));
+    }
     _weightCtrl.dispose();
     _quickTop3Ctrl.dispose();
     _quickTaskCtrl.dispose();
@@ -353,11 +361,28 @@ class _TodayScreenState extends State<TodayScreen> {
   }
 
   void _scheduleTextSave(Map<String, dynamic> patch) {
+    final targetDate = widget.controller.currentDate;
+    if (_pendingTextDate.isNotEmpty && _pendingTextDate != targetDate && _pendingTextPatch.isNotEmpty) {
+      final prevDate = _pendingTextDate;
+      final prevPatch = Map<String, dynamic>.from(_pendingTextPatch);
+      _pendingTextPatch = {};
+      unawaited(widget.controller.repo.upsertDailyLog(prevDate, prevPatch).catchError((_) {}));
+    }
+    _pendingTextDate = targetDate;
+    _pendingTextPatch.addAll(patch);
     setState(() => _saveState = 'Saving...');
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 500), () async {
-      await widget.controller.repo.upsertDailyLog(widget.controller.currentDate, patch);
-      if (mounted) setState(() => _saveState = 'Saved');
+      final saveDate = _pendingTextDate;
+      final merged = Map<String, dynamic>.from(_pendingTextPatch);
+      _pendingTextPatch = {};
+      if (merged.isEmpty || saveDate.isEmpty) return;
+      try {
+        await widget.controller.repo.upsertDailyLog(saveDate, merged);
+        if (mounted) setState(() => _saveState = 'Saved');
+      } catch (_) {
+        if (mounted) setState(() => _saveState = 'Save failed');
+      }
     });
   }
 
@@ -748,7 +773,12 @@ class _TodayScreenState extends State<TodayScreen> {
       );
     }
 
-    final data = _data!;
+    final data = _data;
+    if (data == null) {
+      return Center(
+        child: PrimarySilverButton(label: 'Retry', compact: true, onPressed: _load),
+      );
+    }
     final isToday = true;
     final dayPeriod = DailyOsDate.dayPeriod(DateTime.now(), dayResetHour: data.settings.dayResetHour);
     final remMins = DailyOsDate.remainingDayMinutes(DateTime.now(), dayResetHour: data.settings.dayResetHour);

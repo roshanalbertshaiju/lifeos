@@ -257,7 +257,7 @@ export class GeminiLiveVoiceSession {
     }
 
     try {
-      this.micStream = await navigator.mediaDevices.getUserMedia({
+      const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: true,
           noiseSuppression: true,
@@ -265,6 +265,11 @@ export class GeminiLiveVoiceSession {
           channelCount: 1,
         },
       });
+      if (this.closingIntentionally) {
+        for (const track of stream.getTracks()) track.stop();
+        return;
+      }
+      this.micStream = stream;
     } catch (err) {
       const msg =
         err instanceof DOMException && err.name === 'NotAllowedError'
@@ -311,6 +316,11 @@ export class GeminiLiveVoiceSession {
       } finally {
         URL.revokeObjectURL(url);
       }
+    }
+
+    if (this.closingIntentionally) {
+      this.teardown('closed');
+      return;
     }
 
     this.audioPrepared = true;
@@ -388,7 +398,7 @@ export class GeminiLiveVoiceSession {
                 reject(micErr);
               });
           }
-        });
+        }).catch(() => undefined);
       };
 
       ws.onerror = () => {
@@ -928,15 +938,21 @@ export class GeminiLiveVoiceSession {
     this.clearAudioQueue();
 
     try {
-      this.workletNode?.port.close();
-      this.workletNode?.disconnect();
+      if (this.workletNode) {
+        this.workletNode.port.onmessage = null;
+        this.workletNode.port.close();
+        this.workletNode.disconnect();
+      }
     } catch {
       // ignore
     }
     this.workletNode = null;
 
     try {
-      this.scriptNode?.disconnect();
+      if (this.scriptNode) {
+        this.scriptNode.onaudioprocess = null;
+        this.scriptNode.disconnect();
+      }
     } catch {
       // ignore
     }

@@ -143,6 +143,9 @@ class FocusTimerController extends ChangeNotifier {
 
   void keepGoing() {
     if (!_active) return;
+    if (_running && _startedAt != null) {
+      _accumulatedSec += DateTime.now().difference(_startedAt!).inSeconds.clamp(0, 86400);
+    }
     _mode = 'stopwatch';
     _running = true;
     _startedAt = DateTime.now();
@@ -165,10 +168,15 @@ class FocusTimerController extends ChangeNotifier {
         'mode': _mode,
         'note': _label,
       });
-      if (markTaskDone && linkedTaskId != null) {
-        await repo.updateTask(linkedTaskId, {'status': 'done'});
-      }
+      // Reset timer right after session creation so a partial task-update error never double-logs
       discard();
+      if (markTaskDone && linkedTaskId != null) {
+        try {
+          await repo.updateTask(linkedTaskId, {'status': 'done'});
+        } catch (_) {
+          // Session is already safely logged
+        }
+      }
       onSessionLogged();
     } finally {
       _logging = false;
@@ -196,8 +204,17 @@ class FocusTimerController extends ChangeNotifier {
     });
   }
 
+  bool _disposed = false;
+
+  @override
+  void notifyListeners() {
+    if (_disposed) return;
+    super.notifyListeners();
+  }
+
   @override
   void dispose() {
+    _disposed = true;
     _ticker?.cancel();
     super.dispose();
   }
@@ -966,26 +983,30 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _handleFocusNotificationAction(String action) async {
-    switch (action) {
-      case 'toggle_pause':
-        focusTimer.togglePause();
-        break;
-      case 'finish_log':
-        if (focusTimer.active) {
-          await focusTimer.logSession(markTaskDone: false);
-        }
-        break;
-      case 'log_and_done':
-        if (focusTimer.active) {
-          await focusTimer.logSession(markTaskDone: true);
-        }
-        break;
-      case 'break_5m':
-        focusTimer.startBreak5m();
-        break;
-      case 'keep_going':
-        focusTimer.keepGoing();
-        break;
+    try {
+      switch (action) {
+        case 'toggle_pause':
+          focusTimer.togglePause();
+          break;
+        case 'finish_log':
+          if (focusTimer.active) {
+            await focusTimer.logSession(markTaskDone: false);
+          }
+          break;
+        case 'log_and_done':
+          if (focusTimer.active) {
+            await focusTimer.logSession(markTaskDone: true);
+          }
+          break;
+        case 'break_5m':
+          focusTimer.startBreak5m();
+          break;
+        case 'keep_going':
+          focusTimer.keepGoing();
+          break;
+      }
+    } catch (_) {
+      // Never throw unhandled rejections from notification callbacks
     }
   }
 
@@ -1014,17 +1035,11 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  /// Records that a workout was logged today so the Workout Cue stays silent.
+  /// Records that a workout was logged today so the Workout Cue stays silent
+  /// without overwriting Top 3 or due-task reminder context.
   void markWorkoutLoggedToday(String isoDate) {
     _workoutLoggedDate = isoDate;
-    unawaited(
-      signals.syncTodayNudgeContext(
-        isoDate: isoDate,
-        top3StartedOrDone: false,
-        dueTaskCount: 0,
-        workoutLogged: true,
-      ),
-    );
+    unawaited(signals.markWorkoutLoggedToday(isoDate));
   }
 
   /// Pushes today's state into Android receivers so passive nudges stay quiet once handled.
@@ -1133,9 +1148,18 @@ class AppController extends ChangeNotifier {
       focusTimer.logSession(markTaskDone: markTaskDone);
   void discardFocus() => focusTimer.discard();
 
+  bool _disposed = false;
+
+  @override
+  void notifyListeners() {
+    if (_disposed) return;
+    super.notifyListeners();
+  }
+
   @override
   void dispose() {
-    signals.setShutdownTapHandler(null);
+    _disposed = true;
+    signals.clearSignalTapHandlers();
     _authSub?.cancel();
     focusTimer.dispose();
     sleep.dispose();

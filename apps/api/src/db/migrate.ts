@@ -45,6 +45,11 @@ async function runMigrations() {
     `;
     const hasCoreTable = Boolean(coreTableRows[0]?.exists);
 
+    const rlsRoleRows = await sql<{ exists: number }[]>`
+      SELECT 1 AS exists FROM pg_roles WHERE rolname = 'authenticated';
+    `;
+    const hasSupabaseAuthRole = rlsRoleRows.length > 0;
+
     const drizzleDir = path.join(repoRoot, 'drizzle');
     const sqlFiles = fs
       .readdirSync(drizzleDir)
@@ -54,6 +59,11 @@ async function runMigrations() {
     let appliedCount = 0;
     for (const file of sqlFiles) {
       if (applied.has(file)) {
+        continue;
+      }
+
+      if (file.includes('supabase_rls') && !hasSupabaseAuthRole) {
+        console.log(`[db:migrate] Skipping Supabase-only RLS migration ${file} (role 'authenticated' not present).`);
         continue;
       }
 
