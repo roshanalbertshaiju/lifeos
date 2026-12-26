@@ -8,6 +8,7 @@ import '../../core/widgets.dart';
 import 'day_dossier_sheet.dart';
 import 'life_calendar_card.dart';
 import 'monochrome_charts.dart';
+import '../weekly/weekly_reset_sheet.dart';
 
 class InsightsScreen extends StatefulWidget {
   const InsightsScreen({super.key, required this.controller});
@@ -252,10 +253,23 @@ class _InsightsScreenState extends State<InsightsScreen> {
                         Text('${wr.weekKey} · ${wr.fromDate} → ${wr.toDate}', style: OsTheme.mono(context, size: 10.5, color: p.inkDim)),
                       ],
                     ),
-                    CarvedWell(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      borderColor: p.borderStrong,
-                      child: Text('${wr.habitCompletionPct}% habits', style: OsTheme.mono(context, size: 11)),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        PrimarySilverButton(
+                          label: 'Seal Week',
+                          compact: true,
+                          onPressed: () => unawaited(
+                            showWeeklyResetSheet(context, controller: widget.controller),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        CarvedWell(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          borderColor: p.borderStrong,
+                          child: Text('${wr.habitCompletionPct}% habits', style: OsTheme.mono(context, size: 11)),
+                        ),
+                      ],
                     ),
                   ],
                 ),

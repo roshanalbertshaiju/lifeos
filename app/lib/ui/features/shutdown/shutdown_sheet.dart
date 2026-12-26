@@ -253,6 +253,22 @@ class _ShutdownSheetContentState extends State<_ShutdownSheetContent> {
                   ),
                   Row(
                     children: [
+                      CarvedWell(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          widget.controller.requestVoiceRitual('evening_shutdown');
+                        },
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.graphic_eq_rounded, size: 13.5, color: p.inkSecondary),
+                            const SizedBox(width: 4),
+                            Text('Voice', style: OsTheme.mono(context, size: 10.5, color: p.inkSecondary)),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 6),
                       if (_step == 1 && _unfinished.length > 1) ...[
                         CarvedWell(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
@@ -518,7 +534,14 @@ class _ShutdownSheetContentState extends State<_ShutdownSheetContent> {
                       CarvedWell(
                         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                         borderColor: p.borderStrong,
-                        child: Text('×${t.rolloverCount}', style: OsTheme.mono(context, size: 10.5)),
+                        child: Text(
+                          t.rolloverCount >= 2 ? '×${t.rolloverCount} · keep or cut?' : '×${t.rolloverCount}',
+                          style: OsTheme.mono(
+                            context,
+                            size: 10.5,
+                            color: t.rolloverCount >= 2 ? p.ink : p.inkSecondary,
+                          ),
+                        ),
                       ),
                   ],
                 ),

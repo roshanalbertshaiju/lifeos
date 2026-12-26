@@ -48,6 +48,9 @@ class _CoachScreenState extends State<CoachScreen> {
   bool _loadingStatus = true;
   bool _sending = false;
   bool _liveTalkOpen = false;
+  String _activeRitualMode = 'freeform';
+  int _lastHandledPromptTick = 0;
+  int _lastHandledRitualTick = 0;
   int _requestSeq = 0;
   String? _error;
 
@@ -61,11 +64,38 @@ class _CoachScreenState extends State<CoachScreen> {
   @override
   void initState() {
     super.initState();
+    widget.controller.addListener(_syncPendingFromController);
+    _syncPendingFromController();
     unawaited(_loadStatus());
+  }
+
+  void _syncPendingFromController() {
+    final c = widget.controller;
+    if (c.coachPromptTick != _lastHandledPromptTick || c.pendingCoachPrompt != null) {
+      _lastHandledPromptTick = c.coachPromptTick;
+      final prompt = c.consumePendingCoachPrompt();
+      if (prompt != null && prompt.trim().isNotEmpty && mounted) {
+        setState(() {
+          _liveTalkOpen = false;
+          _inputCtrl.text = prompt.trim();
+        });
+      }
+    }
+    if (c.voiceRitualTick != _lastHandledRitualTick || c.pendingVoiceRitual != null) {
+      _lastHandledRitualTick = c.voiceRitualTick;
+      final ritual = c.consumePendingVoiceRitualMode();
+      if (ritual != null && ritual.isNotEmpty && mounted) {
+        setState(() {
+          _activeRitualMode = ritual;
+          _liveTalkOpen = true;
+        });
+      }
+    }
   }
 
   @override
   void dispose() {
+    widget.controller.removeListener(_syncPendingFromController);
     _requestSeq++;
     _inputCtrl.dispose();
     _editCtrl.dispose();
@@ -463,11 +493,13 @@ class _CoachScreenState extends State<CoachScreen> {
 
               if (_liveTalkOpen && configured) ...[
                 LiveTalkPanel(
+                  key: ValueKey('live-${widget.controller.currentDate}-$_activeRitualMode'),
                   controller: widget.controller,
                   liveModel: (_status?.liveModel.isNotEmpty ?? false)
                       ? _status!.liveModel
                       : 'gemini-4-live',
                   availableVoices: _status?.liveVoices ?? CoachStatus.defaultVoices,
+                  ritualMode: _activeRitualMode,
                   chatHistory: _messages
                       .reversed
                       .take(4)
@@ -480,7 +512,12 @@ class _CoachScreenState extends State<CoachScreen> {
                   },
                   onTranscriptCommit: _commitLiveTurns,
                   onClose: () {
-                    if (mounted) setState(() => _liveTalkOpen = false);
+                    if (mounted) {
+                      setState(() {
+                        _liveTalkOpen = false;
+                        _activeRitualMode = 'freeform';
+                      });
+                    }
                   },
                 ),
                 const SizedBox(height: 14),

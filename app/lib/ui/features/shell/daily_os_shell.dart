@@ -34,6 +34,9 @@ class _DailyOsShellState extends State<DailyOsShell> with WidgetsBindingObserver
   bool _shutdownSheetOpen = false;
   int _lastHandledWakeTick = 0;
   int _lastHandledShutdownTick = 0;
+  int _lastHandledFocusDriftTick = 0;
+  int _lastHandledVoiceRitualTick = 0;
+  int _lastHandledCoachPromptTick = 0;
 
   @override
   void initState() {
@@ -41,12 +44,19 @@ class _DailyOsShellState extends State<DailyOsShell> with WidgetsBindingObserver
     WidgetsBinding.instance.addObserver(this);
     _lastHandledWakeTick = widget.controller.sleep.wakePromptRequestTick;
     _lastHandledShutdownTick = widget.controller.shutdownPromptTick;
+    _lastHandledFocusDriftTick = widget.controller.focusDriftPromptTick;
+    _lastHandledVoiceRitualTick = widget.controller.voiceRitualTick;
+    _lastHandledCoachPromptTick = widget.controller.coachPromptTick;
     widget.controller.sleep.addListener(_onSleepChange);
     widget.controller.addListener(_onControllerSignals);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_checkWakePromptOnEntry());
       if (widget.controller.shutdownPromptTick > 0) {
         unawaited(_presentShutdownFromReminder());
+      } else if (widget.controller.focusDriftPromptTick > 0) {
+        unawaited(_presentFocusZenFromDrift());
+      } else if (widget.controller.voiceRitualTick > 0) {
+        _selectTab(5);
       }
     });
   }
@@ -73,6 +83,30 @@ class _DailyOsShellState extends State<DailyOsShell> with WidgetsBindingObserver
       _lastHandledShutdownTick = tick;
       unawaited(_presentShutdownFromReminder());
     }
+    final driftTick = widget.controller.focusDriftPromptTick;
+    if (driftTick != _lastHandledFocusDriftTick) {
+      _lastHandledFocusDriftTick = driftTick;
+      unawaited(_presentFocusZenFromDrift());
+    }
+    final ritualTick = widget.controller.voiceRitualTick;
+    if (ritualTick != _lastHandledVoiceRitualTick) {
+      _lastHandledVoiceRitualTick = ritualTick;
+      _selectTab(5);
+    }
+    final promptTick = widget.controller.coachPromptTick;
+    if (promptTick != _lastHandledCoachPromptTick) {
+      _lastHandledCoachPromptTick = promptTick;
+      _selectTab(5);
+    }
+  }
+
+  Future<void> _presentFocusZenFromDrift() async {
+    if (!mounted) return;
+    _selectTab(0);
+    if (!widget.controller.focusActive) {
+      widget.controller.startFocus(label: 'Deep Work Reset', pomodoroMins: 25);
+    }
+    await showFocusZenScreen(context, controller: widget.controller);
   }
 
   Future<void> _presentShutdownFromReminder() async {

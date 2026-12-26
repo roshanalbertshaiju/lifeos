@@ -13,17 +13,32 @@ class DeviceSignalsBridge {
 
   bool get isAndroid => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
-  void setShutdownTapHandler(VoidCallback? handler) {
+  void setSignalTapHandlers({
+    VoidCallback? onShutdownTap,
+    VoidCallback? onFocusDriftTap,
+    ValueChanged<String>? onVoiceRitualTap,
+  }) {
     if (!isAndroid) return;
-    if (handler == null) {
+    if (onShutdownTap == null && onFocusDriftTap == null && onVoiceRitualTap == null) {
       _channel.setMethodCallHandler(null);
       return;
     }
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'onShutdownNotificationTapped') {
-        handler();
+        onShutdownTap?.call();
+      } else if (call.method == 'onFocusDriftNotificationTapped') {
+        onFocusDriftTap?.call();
+      } else if (call.method == 'onVoiceRitualNotificationTapped') {
+        final mode = call.arguments?.toString();
+        if (mode != null && mode.isNotEmpty) {
+          onVoiceRitualTap?.call(mode);
+        }
       }
     });
+  }
+
+  void setShutdownTapHandler(VoidCallback? handler) {
+    setSignalTapHandlers(onShutdownTap: handler);
   }
 
   Future<bool> hasUsageAccess() async {
@@ -103,6 +118,62 @@ class DeviceSignalsBridge {
       return false;
     } catch (_) {
       return false;
+    }
+  }
+
+  Future<void> scheduleFocusDriftReminder({
+    required bool enabled,
+    int hour = 15,
+    int minute = 0,
+    int limitMins = 120,
+    int dayResetHour = 4,
+  }) async {
+    if (!isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('scheduleFocusDriftReminder', {
+        'enabled': enabled,
+        'hour': hour,
+        'minute': minute,
+        'limitMins': limitMins,
+        'dayResetHour': dayResetHour,
+      });
+    } on MissingPluginException {
+      // Safe no-op
+    } catch (_) {
+      // Ignore
+    }
+  }
+
+  Future<void> markTodayProgressActive(String isoDate) async {
+    if (!isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('markTodayProgressActive', {'date': isoDate});
+    } on MissingPluginException {
+      // Safe no-op
+    } catch (_) {
+      // Ignore
+    }
+  }
+
+  Future<bool> consumePendingOpenFocusZen() async {
+    if (!isAndroid) return false;
+    try {
+      return (await _channel.invokeMethod<bool>('consumePendingOpenFocusZen')) ?? false;
+    } on MissingPluginException {
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<String?> consumePendingVoiceRitual() async {
+    if (!isAndroid) return null;
+    try {
+      return await _channel.invokeMethod<String>('consumePendingVoiceRitual');
+    } on MissingPluginException {
+      return null;
+    } catch (_) {
+      return null;
     }
   }
 }

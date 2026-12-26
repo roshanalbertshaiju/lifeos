@@ -20,6 +20,7 @@ class LiveTalkPanel extends StatefulWidget {
     required this.controller,
     required this.liveModel,
     required this.availableVoices,
+    this.ritualMode = 'freeform',
     required this.chatHistory,
     required this.onContextSynced,
     required this.onTranscriptCommit,
@@ -29,6 +30,7 @@ class LiveTalkPanel extends StatefulWidget {
   final AppController controller;
   final String liveModel;
   final List<String> availableVoices;
+  final String ritualMode;
   final List<Map<String, String>> chatHistory;
   final void Function(CoachContextSummary summary) onContextSynced;
   final void Function(List<LiveVoiceTurn> turns) onTranscriptCommit;
@@ -48,6 +50,8 @@ class _LiveTalkPanelState extends State<LiveTalkPanel> {
     'create_habit',
     'log_habit',
     'delete_habit',
+    'create_target',
+    'seal_day_shutdown',
   };
   static const _allowedServerTools = {
     'list_tasks',
@@ -57,7 +61,14 @@ class _LiveTalkPanelState extends State<LiveTalkPanel> {
     'create_habit',
     'log_habit',
     'delete_habit',
+    'create_target',
+    'seal_day_shutdown',
     'get_daily_os_details',
+  };
+  static const _ritualKickoffs = {
+    'morning_brief': 'Start my 60-second morning brief now.',
+    'evening_shutdown': 'Start my 60-second evening shutdown ritual now.',
+    'weekly_reset': 'Start my 2-minute weekly reset ritual now.',
   };
 
   final _nudgeCtrl = TextEditingController();
@@ -228,6 +239,7 @@ class _LiveTalkPanelState extends State<LiveTalkPanel> {
       final tokenFuture = widget.controller.repo.createCoachLiveToken(
         date: widget.controller.currentDate,
         voice: selectedVoice,
+        ritualMode: widget.ritualMode,
         history: widget.chatHistory.length > 4
             ? widget.chatHistory.sublist(widget.chatHistory.length - 4)
             : widget.chatHistory,
@@ -249,6 +261,11 @@ class _LiveTalkPanelState extends State<LiveTalkPanel> {
       );
       if (!mounted || seq != _attemptSeq) {
         await service.disconnect();
+        return;
+      }
+      final kickoff = _ritualKickoffs[widget.ritualMode];
+      if (kickoff != null) {
+        service.sendText(kickoff);
       }
     } catch (e) {
       await service.disconnect();
@@ -355,6 +372,10 @@ class _LiveTalkPanelState extends State<LiveTalkPanel> {
     );
     var habitType = rawArgs['type'] == 'numeric' ? 'numeric' : 'binary';
     var habitCompleted = rawArgs['completed'] != false;
+    var targetPeriodType = rawArgs['periodType'] == 'monthly' ? 'monthly' : 'weekly';
+    final winCtrl = TextEditingController(text: (rawArgs['reflectionWin'] ?? '').toString());
+    final blockerCtrl = TextEditingController(text: (rawArgs['reflectionBlocker'] ?? '').toString());
+    final nextCtrl = TextEditingController(text: (rawArgs['reflectionNext'] ?? '').toString());
 
     const listOptions = ['Inbox', 'Work', 'Studies', 'Personal'];
     const habitGroups = ['Supplements', 'Morning', 'Core', 'Daily'];
@@ -365,6 +386,8 @@ class _LiveTalkPanelState extends State<LiveTalkPanel> {
       'delete_task' => 'DELETE TASK',
       'create_habit' => 'ADD HABIT',
       'log_habit' => 'LOG HABIT',
+      'create_target' => 'ADD TARGET',
+      'seal_day_shutdown' => 'SEAL SHUTDOWN',
       _ => 'REMOVE HABIT',
     };
 
@@ -643,6 +666,77 @@ class _LiveTalkPanelState extends State<LiveTalkPanel> {
                       style: TextStyle(fontSize: 12, color: p.inkMuted),
                     ),
                   ],
+                  if (tool == 'create_target') ...[
+                    CarvedWell(
+                      child: TextField(
+                        controller: titleCtrl,
+                        autofocus: true,
+                        decoration: const InputDecoration(
+                          border: InputBorder.none,
+                          isDense: true,
+                          hintText: 'Target outcome',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        for (final pt in const ['weekly', 'monthly']) ...[
+                          Expanded(
+                            child: CarvedWell(
+                              padding: const EdgeInsets.symmetric(vertical: 8),
+                              borderColor: targetPeriodType == pt ? p.borderStrong : null,
+                              onTap: () => setModal(() => targetPeriodType = pt),
+                              child: Text(
+                                pt == 'weekly' ? 'Weekly' : 'Monthly',
+                                textAlign: TextAlign.center,
+                                style: OsTheme.mono(
+                                  ctx,
+                                  size: 11.5,
+                                  color: targetPeriodType == pt ? p.ink : p.inkMuted,
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (pt == 'weekly') const SizedBox(width: 8),
+                        ],
+                      ],
+                    ),
+                  ],
+                  if (tool == 'seal_day_shutdown') ...[
+                    CarvedWell(
+                      child: TextField(
+                        controller: winCtrl,
+                        decoration: const InputDecoration(
+                          border: InputBorder.none,
+                          isDense: true,
+                          hintText: "Today's win (optional)",
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    CarvedWell(
+                      child: TextField(
+                        controller: blockerCtrl,
+                        decoration: const InputDecoration(
+                          border: InputBorder.none,
+                          isDense: true,
+                          hintText: 'Main blocker (optional)',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    CarvedWell(
+                      child: TextField(
+                        controller: nextCtrl,
+                        decoration: const InputDecoration(
+                          border: InputBorder.none,
+                          isDense: true,
+                          hintText: "Tomorrow's first move (optional)",
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -697,6 +791,14 @@ class _LiveTalkPanelState extends State<LiveTalkPanel> {
         out['completed'] = habitCompleted;
       } else if (tool == 'delete_habit') {
         out['habitName'] = habitNameCtrl.text.trim();
+      } else if (tool == 'create_target') {
+        out['title'] = titleCtrl.text.trim();
+        out['periodType'] = targetPeriodType;
+      } else if (tool == 'seal_day_shutdown') {
+        out['date'] = (rawArgs['date'] ?? 'today').toString();
+        if (winCtrl.text.trim().isNotEmpty) out['reflectionWin'] = winCtrl.text.trim();
+        if (blockerCtrl.text.trim().isNotEmpty) out['reflectionBlocker'] = blockerCtrl.text.trim();
+        if (nextCtrl.text.trim().isNotEmpty) out['reflectionNext'] = nextCtrl.text.trim();
       }
     }
 
@@ -706,6 +808,9 @@ class _LiveTalkPanelState extends State<LiveTalkPanel> {
     schedCtrl.dispose();
     habitNameCtrl.dispose();
     habitGroupCtrl.dispose();
+    winCtrl.dispose();
+    blockerCtrl.dispose();
+    nextCtrl.dispose();
 
     return approved == true ? out : null;
   }
