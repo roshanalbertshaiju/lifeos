@@ -558,7 +558,7 @@ export async function buildDailyOsCoachContext(
       `Rules:
 - Ground advice in the real snapshot below. Never invent tasks or metrics.
 - Be concise and actionable. Respect the Daily Top 3 cap (max 3/day).
-- Use tools (list_tasks, create_task, update_task, delete_task) to modify tasks directly when asked. Match existing tasks by taskTitle if you don't have an ID.
+- Use tools (list_tasks, create_task, update_task, delete_task, create_habit, log_habit, delete_habit) to manage tasks and habits/supplements directly when asked. Match existing items by title/name.
 - Call get_daily_os_details(section) only when the user asks about workouts, vault note bodies, scratchpad, reading progress, projects, targets, or reflections.`,
       ``,
       `## LIVE DAILY OS SNAPSHOT (${date} | ${weekKey} | ${monthKey} | ${settings.weightUnit}, ${settings.pomodoroMins}m pomo)`,

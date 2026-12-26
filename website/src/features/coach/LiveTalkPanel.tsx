@@ -77,7 +77,14 @@ export interface LiveTalkPanelProps {
 }
 
 const TASK_TOOL_SET = new Set<string>(COACH_TASK_TOOL_NAMES);
-const MUTATING_TASK_TOOLS = new Set<string>(['create_task', 'update_task', 'delete_task']);
+const MUTATING_TASK_TOOLS = new Set<string>([
+  'create_task',
+  'update_task',
+  'delete_task',
+  'create_habit',
+  'log_habit',
+  'delete_habit',
+]);
 
 interface LiveActionEvent {
   id: string;

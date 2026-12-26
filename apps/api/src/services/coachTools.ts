@@ -8,6 +8,8 @@ import {
   getIsoWeekKey,
   getLogicalDate,
   getMonthKey,
+  habitLogs,
+  habits,
   libraryItems,
   projects,
   targets,
@@ -138,6 +140,60 @@ async function resolveTaskForUser(
   return {
     ok: false,
     error: `No active task matched "${rawTitle}". Call list_tasks to inspect current tasks.`,
+  };
+}
+
+async function resolveHabitForUser(
+  userId: string,
+  args: Record<string, unknown>,
+): Promise<
+  | { ok: true; habit: typeof habits.$inferSelect }
+  | { ok: false; error: string; matches?: Array<{ id: string; name: string; groupName: string }> }
+> {
+  const db = getDb();
+  const rawId = typeof args.habitId === 'string' ? args.habitId.trim() : '';
+  if (rawId && UUID_RE.test(rawId)) {
+    const [found] = await db
+      .select()
+      .from(habits)
+      .where(and(eq(habits.id, rawId), eq(habits.userId, userId), eq(habits.active, true)));
+    if (found) return { ok: true, habit: found };
+  }
+
+  const rawName =
+    typeof args.habitName === 'string'
+      ? args.habitName.trim()
+      : typeof args.name === 'string'
+        ? args.name.trim()
+        : '';
+
+  if (!rawName) {
+    return { ok: false, error: 'Provide habitName or habitId to identify the habit.' };
+  }
+
+  const activeHabits = await db
+    .select()
+    .from(habits)
+    .where(and(eq(habits.userId, userId), eq(habits.active, true)))
+    .orderBy(asc(habits.position));
+
+  const needle = rawName.toLowerCase();
+  const exact = activeHabits.filter((h) => h.name.trim().toLowerCase() === needle);
+  if (exact.length === 1) return { ok: true, habit: exact[0]! };
+
+  const partial = activeHabits.filter((h) => h.name.toLowerCase().includes(needle));
+  if (partial.length === 1) return { ok: true, habit: partial[0]! };
+  if (partial.length > 1) {
+    return {
+      ok: false,
+      error: `Multiple habits match "${rawName}". Clarify which one.`,
+      matches: partial.slice(0, 5).map((h) => ({ id: h.id, name: h.name, groupName: h.groupName })),
+    };
+  }
+
+  return {
+    ok: false,
+    error: `No active habit matched "${rawName}". Active habits: ${activeHabits.map((h) => h.name).join(', ') || 'none'}.`,
   };
 }
 
@@ -457,6 +513,161 @@ export async function executeCoachTaskTool(params: {
     };
   }
 
+  if (params.name === 'create_habit') {
+    const name = typeof args.name === 'string' ? args.name.trim() : '';
+    if (!name) {
+      return {
+        ok: false,
+        mutatedTasks: false,
+        summary: 'Habit name is required',
+        result: { error: 'name is required.' },
+      };
+    }
+
+    const groupName =
+      typeof args.groupName === 'string' && args.groupName.trim().length > 0
+        ? args.groupName.trim().slice(0, 60)
+        : 'Supplements';
+    const type = args.type === 'numeric' ? 'numeric' : 'binary';
+    const targetNum =
+      typeof args.targetValue === 'number' && Number.isFinite(args.targetValue) && args.targetValue > 0
+        ? args.targetValue
+        : 1;
+    const unit = typeof args.unit === 'string' ? args.unit.trim().slice(0, 24) : '';
+
+    const [maxPosRow] = await db
+      .select({ maxPos: sql<number>`COALESCE(MAX(${habits.position}), 0)` })
+      .from(habits)
+      .where(eq(habits.userId, params.userId));
+    const position = Number(maxPosRow?.maxPos ?? 0) + 1000;
+
+    const [created] = await db
+      .insert(habits)
+      .values({
+        userId: params.userId,
+        name: name.slice(0, 120),
+        groupName,
+        type,
+        targetValue: targetNum.toFixed(2),
+        unit,
+        scheduleDays: [1, 2, 3, 4, 5, 6, 7],
+        autoSource: 'manual',
+        position,
+      })
+      .returning();
+
+    invalidateCoachContextCache(params.userId);
+    return {
+      ok: true,
+      mutatedTasks: true,
+      summary: `Added habit "${created!.name}" (${created!.groupName})`,
+      result: {
+        habit: {
+          id: created!.id,
+          name: created!.name,
+          groupName: created!.groupName,
+          type: created!.type,
+          targetValue: Number(created!.targetValue ?? 1),
+          unit: created!.unit,
+        },
+      },
+    };
+  }
+
+  if (params.name === 'log_habit') {
+    const resolved = await resolveHabitForUser(params.userId, args);
+    if (!resolved.ok) {
+      return {
+        ok: false,
+        mutatedTasks: false,
+        summary: resolved.error,
+        result: { error: resolved.error, ...(resolved.matches ? { matches: resolved.matches } : {}) },
+      };
+    }
+
+    const habit = resolved.habit;
+    const logDate = normalizeDateArg(args.date, today) || today;
+    const targetNum = Number(habit.targetValue ?? 1);
+    const completedArg = typeof args.completed === 'boolean' ? args.completed : undefined;
+    const valueArg =
+      typeof args.value === 'number' && Number.isFinite(args.value) && args.value >= 0
+        ? args.value
+        : undefined;
+
+    const nextValue =
+      valueArg !== undefined ? valueArg : completedArg === false ? 0 : targetNum;
+    const nextCompleted =
+      completedArg !== undefined ? completedArg : nextValue >= targetNum;
+
+    const now = new Date();
+    const [saved] = await db
+      .insert(habitLogs)
+      .values({
+        userId: params.userId,
+        habitId: habit.id,
+        date: logDate,
+        value: nextValue.toFixed(2),
+        targetSnapshot: targetNum.toFixed(2),
+        completed: nextCompleted,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: [habitLogs.habitId, habitLogs.date],
+        set: {
+          value: nextValue.toFixed(2),
+          targetSnapshot: targetNum.toFixed(2),
+          completed: nextCompleted,
+          updatedAt: now,
+        },
+      })
+      .returning();
+
+    invalidateCoachContextCache(params.userId);
+    const label =
+      habit.type === 'numeric'
+        ? `${habit.name}: ${Number(saved!.value)}/${targetNum}${habit.unit ?? ''}`
+        : `${nextCompleted ? 'Checked off' : 'Unchecked'} "${habit.name}"`;
+
+    return {
+      ok: true,
+      mutatedTasks: true,
+      summary: label,
+      result: {
+        habitId: habit.id,
+        habitName: habit.name,
+        date: logDate,
+        completed: saved!.completed,
+        value: Number(saved!.value),
+      },
+    };
+  }
+
+  if (params.name === 'delete_habit') {
+    const resolved = await resolveHabitForUser(params.userId, args);
+    if (!resolved.ok) {
+      return {
+        ok: false,
+        mutatedTasks: false,
+        summary: resolved.error,
+        result: { error: resolved.error, ...(resolved.matches ? { matches: resolved.matches } : {}) },
+      };
+    }
+
+    const [archived] = await db
+      .update(habits)
+      .set({ active: false, updatedAt: new Date() })
+      .where(and(eq(habits.id, resolved.habit.id), eq(habits.userId, params.userId)))
+      .returning();
+
+    invalidateCoachContextCache(params.userId);
+    return {
+      ok: true,
+      mutatedTasks: true,
+      summary: `Removed habit "${archived!.name}"`,
+      result: { removedId: archived!.id, removedName: archived!.name },
+    };
+  }
+
   if (params.name === 'get_daily_os_details') {
     const rawSection = typeof args.section === 'string' ? args.section.trim().toLowerCase() : 'all';
     const weekFrom = addDays(today, -6);
@@ -654,6 +865,46 @@ export const LIVE_COACH_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
     },
   },
   {
+    name: 'create_habit',
+    description: 'Add a daily habit or supplement to Habit Stacks (user confirms in popup).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        name: { type: Type.STRING, description: 'e.g. Omega-3 2g, Magnesium' },
+        groupName: { type: Type.STRING, description: 'Supplements|Morning|Core|Daily' },
+        type: { type: Type.STRING, description: 'binary|numeric' },
+        targetValue: { type: Type.NUMBER },
+        unit: { type: Type.STRING },
+      },
+      required: ['name'],
+    },
+  },
+  {
+    name: 'log_habit',
+    description: 'Check off, uncheck, or log progress for a habit or supplement (user confirms in popup).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        habitName: { type: Type.STRING, description: 'Habit or supplement name' },
+        completed: { type: Type.BOOLEAN, description: 'true to check off, false to uncheck' },
+        value: { type: Type.NUMBER, description: 'Numeric value if counter habit' },
+        date: { type: Type.STRING, description: 'YYYY-MM-DD|today' },
+      },
+      required: ['habitName'],
+    },
+  },
+  {
+    name: 'delete_habit',
+    description: 'Remove/archive a habit or supplement from Habit Stacks (user confirms in popup).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        habitName: { type: Type.STRING },
+      },
+      required: ['habitName'],
+    },
+  },
+  {
     name: 'get_daily_os_details',
     description: 'Fetch detailed workouts, vault notes, reading progress, projects, targets, scratchpad, or reflections on demand.',
     parameters: {
@@ -741,6 +992,49 @@ export const INTERACTIONS_TASK_TOOLS = [
         taskId: { type: 'string' },
         taskTitle: { type: 'string' },
       },
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'create_habit',
+    description: 'Add a habit or supplement to Habit Stacks.',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string' },
+        groupName: { type: 'string', description: 'Supplements|Morning|Core|Daily' },
+        type: { type: 'string', enum: ['binary', 'numeric'] },
+        targetValue: { type: 'number' },
+        unit: { type: 'string' },
+      },
+      required: ['name'],
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'log_habit',
+    description: 'Check off, uncheck, or log value for a habit or supplement.',
+    parameters: {
+      type: 'object',
+      properties: {
+        habitName: { type: 'string' },
+        completed: { type: 'boolean' },
+        value: { type: 'number' },
+        date: { type: 'string', description: 'YYYY-MM-DD|today' },
+      },
+      required: ['habitName'],
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'delete_habit',
+    description: 'Remove/archive a habit or supplement from Habit Stacks.',
+    parameters: {
+      type: 'object',
+      properties: {
+        habitName: { type: 'string' },
+      },
+      required: ['habitName'],
     },
   },
   {

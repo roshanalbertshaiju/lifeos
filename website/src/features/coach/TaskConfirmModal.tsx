@@ -2,7 +2,13 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
 
-export type MutatingTaskTool = 'create_task' | 'update_task' | 'delete_task';
+export type MutatingTaskTool =
+  | 'create_task'
+  | 'update_task'
+  | 'delete_task'
+  | 'create_habit'
+  | 'log_habit'
+  | 'delete_habit';
 
 export interface PendingTaskConfirmation {
   id: string;
@@ -18,6 +24,7 @@ interface TaskConfirmModalProps {
 }
 
 const LIST_OPTIONS = ['Inbox', 'Work', 'Studies', 'Personal'];
+const HABIT_GROUPS = ['Supplements', 'Morning', 'Core', 'Daily'];
 
 function strVal(v: unknown): string {
   return typeof v === 'string' ? v : '';
@@ -36,6 +43,12 @@ export function TaskConfirmModal({
   const [scheduledDate, setScheduledDate] = useState('');
   const [status, setStatus] = useState<string>('');
   const [isTop3, setIsTop3] = useState<'keep' | 'true' | 'false'>('keep');
+  const [habitName, setHabitName] = useState('');
+  const [habitGroup, setHabitGroup] = useState('Supplements');
+  const [habitType, setHabitType] = useState<'binary' | 'numeric'>('binary');
+  const [habitTarget, setHabitTarget] = useState('1');
+  const [habitUnit, setHabitUnit] = useState('');
+  const [habitCompleted, setHabitCompleted] = useState(true);
 
   useEffect(() => {
     if (!pending) return;
@@ -53,6 +66,12 @@ export function TaskConfirmModal({
     } else {
       setIsTop3(pending.tool === 'create_task' ? 'false' : 'keep');
     }
+    setHabitName(strVal(a.habitName) || strVal(a.name));
+    setHabitGroup(strVal(a.groupName) || 'Supplements');
+    setHabitType(a.type === 'numeric' ? 'numeric' : 'binary');
+    setHabitTarget(typeof a.targetValue === 'number' ? String(a.targetValue) : '1');
+    setHabitUnit(strVal(a.unit));
+    setHabitCompleted(a.completed !== false);
   }, [pending]);
 
   useEffect(() => {
@@ -99,6 +118,25 @@ export function TaskConfirmModal({
       else delete nextArgs.isTop3;
     } else if (pending.tool === 'delete_task') {
       if (taskTitle.trim()) nextArgs.taskTitle = taskTitle.trim();
+    } else if (pending.tool === 'create_habit') {
+      const cleanName = habitName.trim();
+      if (!cleanName) return;
+      nextArgs.name = cleanName;
+      nextArgs.groupName = habitGroup.trim() || 'Supplements';
+      nextArgs.type = habitType;
+      if (habitType === 'numeric') {
+        nextArgs.targetValue = Math.max(1, Number(habitTarget) || 1);
+        nextArgs.unit = habitUnit.trim();
+      }
+    } else if (pending.tool === 'log_habit') {
+      const cleanName = habitName.trim();
+      if (!cleanName) return;
+      nextArgs.habitName = cleanName;
+      nextArgs.completed = habitCompleted;
+    } else if (pending.tool === 'delete_habit') {
+      const cleanName = habitName.trim();
+      if (!cleanName) return;
+      nextArgs.habitName = cleanName;
     }
 
     onConfirm(nextArgs);
@@ -109,14 +147,22 @@ export function TaskConfirmModal({
       ? 'Create Task'
       : pending.tool === 'update_task'
         ? 'Modify Task'
-        : 'Delete Task';
+        : pending.tool === 'delete_task'
+          ? 'Delete Task'
+          : pending.tool === 'create_habit'
+            ? 'Add Habit'
+            : pending.tool === 'log_habit'
+              ? 'Log Habit'
+              : 'Remove Habit';
 
   const BadgeIcon =
-    pending.tool === 'create_task'
+    pending.tool === 'create_task' || pending.tool === 'create_habit'
       ? Plus
       : pending.tool === 'update_task'
         ? Pencil
-        : Trash2;
+        : pending.tool === 'log_habit'
+          ? Check
+          : Trash2;
 
   const modal = (
     <div
@@ -367,6 +413,158 @@ export function TaskConfirmModal({
               </p>
             </div>
           )}
+
+          {pending.tool === 'create_habit' && (
+            <>
+              <div className="space-y-1.5">
+                <label className="os-mono text-[10.5px] uppercase tracking-[0.07em]" style={{ color: 'var(--os-ink-dim)' }}>
+                  Habit / Supplement Name
+                </label>
+                <input
+                  type="text"
+                  value={habitName}
+                  onChange={(e) => setHabitName(e.target.value)}
+                  autoFocus
+                  required
+                  className="w-full bg-transparent px-3 py-2 text-[13.5px] well well-interactive focus:outline-none"
+                  style={{ color: 'var(--os-ink)' }}
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {HABIT_GROUPS.map((g) => (
+                  <button
+                    key={g}
+                    type="button"
+                    onClick={() => setHabitGroup(g)}
+                    className="os-snap px-2 py-1 text-[11px] os-mono well well-interactive cursor-pointer"
+                    style={{
+                      color: habitGroup.toLowerCase() === g.toLowerCase() ? 'var(--os-ink)' : 'var(--os-ink-muted)',
+                      borderColor: habitGroup.toLowerCase() === g.toLowerCase() ? 'var(--os-border-strong)' : undefined,
+                    }}
+                  >
+                    {g}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="space-y-1.5">
+                  <label className="os-mono text-[10.5px] uppercase tracking-[0.07em]" style={{ color: 'var(--os-ink-dim)' }}>
+                    Group
+                  </label>
+                  <input
+                    type="text"
+                    value={habitGroup}
+                    onChange={(e) => setHabitGroup(e.target.value)}
+                    className="w-full bg-transparent px-2.5 py-2 text-xs well well-interactive focus:outline-none"
+                    style={{ color: 'var(--os-ink)' }}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="os-mono text-[10.5px] uppercase tracking-[0.07em]" style={{ color: 'var(--os-ink-dim)' }}>
+                    Type
+                  </label>
+                  <select
+                    value={habitType}
+                    onChange={(e) => setHabitType(e.target.value as 'binary' | 'numeric')}
+                    className="w-full px-2.5 py-2 text-xs well well-interactive focus:outline-none cursor-pointer"
+                    style={{ color: 'var(--os-ink)' }}
+                  >
+                    <option value="binary" style={{ background: '#0E0E11', color: '#F2F2F5' }}>1-Tap Check</option>
+                    <option value="numeric" style={{ background: '#0E0E11', color: '#F2F2F5' }}>Numeric Counter</option>
+                  </select>
+                </div>
+              </div>
+
+              {habitType === 'numeric' && (
+                <div className="grid grid-cols-2 gap-2.5">
+                  <input
+                    type="number"
+                    value={habitTarget}
+                    onChange={(e) => setHabitTarget(e.target.value)}
+                    placeholder="Target (e.g. 2)"
+                    className="w-full bg-transparent px-2.5 py-2 text-xs os-mono well well-interactive focus:outline-none"
+                    style={{ color: 'var(--os-ink)' }}
+                  />
+                  <input
+                    type="text"
+                    value={habitUnit}
+                    onChange={(e) => setHabitUnit(e.target.value)}
+                    placeholder="Unit (caps, g, m)"
+                    className="w-full bg-transparent px-2.5 py-2 text-xs well well-interactive focus:outline-none"
+                    style={{ color: 'var(--os-ink)' }}
+                  />
+                </div>
+              )}
+            </>
+          )}
+
+          {pending.tool === 'log_habit' && (
+            <>
+              <div className="space-y-1.5">
+                <label className="os-mono text-[10.5px] uppercase tracking-[0.07em]" style={{ color: 'var(--os-ink-dim)' }}>
+                  Habit / Supplement
+                </label>
+                <input
+                  type="text"
+                  value={habitName}
+                  onChange={(e) => setHabitName(e.target.value)}
+                  autoFocus
+                  required
+                  className="w-full bg-transparent px-3 py-2 text-[13.5px] well well-interactive focus:outline-none"
+                  style={{ color: 'var(--os-ink)' }}
+                />
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setHabitCompleted(true)}
+                  className="os-snap flex-1 py-2 text-xs well well-interactive cursor-pointer"
+                  style={{
+                    color: habitCompleted ? 'var(--os-ink)' : 'var(--os-ink-muted)',
+                    borderColor: habitCompleted ? 'var(--os-border-strong)' : undefined,
+                  }}
+                >
+                  Check Off (Done)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHabitCompleted(false)}
+                  className="os-snap flex-1 py-2 text-xs well well-interactive cursor-pointer"
+                  style={{
+                    color: !habitCompleted ? 'var(--os-ink)' : 'var(--os-ink-muted)',
+                    borderColor: !habitCompleted ? 'var(--os-border-strong)' : undefined,
+                  }}
+                >
+                  Uncheck
+                </button>
+              </div>
+            </>
+          )}
+
+          {pending.tool === 'delete_habit' && (
+            <div className="space-y-2.5">
+              <div className="space-y-1.5">
+                <label className="os-mono text-[10.5px] uppercase tracking-[0.07em]" style={{ color: 'var(--os-ink-dim)' }}>
+                  Habit / Supplement To Remove
+                </label>
+                <input
+                  type="text"
+                  value={habitName}
+                  onChange={(e) => setHabitName(e.target.value)}
+                  autoFocus
+                  required
+                  className="w-full bg-transparent px-3 py-2 text-[13.5px] well well-interactive focus:outline-none"
+                  style={{ color: 'var(--os-ink)' }}
+                />
+              </div>
+              <p className="text-[11.5px] px-3 py-2 well" style={{ color: 'var(--os-ink-muted)' }}>
+                Removes this item from Habit Stacks while keeping your past completion history intact.
+              </p>
+            </div>
+          )}
         </div>
 
         {/* Footer Actions */}
@@ -385,12 +583,24 @@ export function TaskConfirmModal({
           </button>
           <button
             type="submit"
-            disabled={pending.tool === 'create_task' && !title.trim()}
+            disabled={
+              (pending.tool === 'create_task' && !title.trim()) ||
+              ((pending.tool === 'create_habit' ||
+                pending.tool === 'log_habit' ||
+                pending.tool === 'delete_habit') &&
+                !habitName.trim())
+            }
             className="os-snap chrome-btn px-4 py-2 text-xs font-semibold cursor-pointer flex items-center gap-1.5 disabled:opacity-45"
             style={{ borderRadius: 'var(--os-radius-sm)' }}
           >
             <Check className="w-3.5 h-3.5" />
-            <span>{pending.tool === 'delete_task' ? 'Confirm Delete' : 'Confirm & Apply'}</span>
+            <span>
+              {pending.tool === 'delete_task'
+                ? 'Confirm Delete'
+                : pending.tool === 'delete_habit'
+                  ? 'Confirm Remove'
+                  : 'Confirm & Apply'}
+            </span>
           </button>
         </div>
       </form>

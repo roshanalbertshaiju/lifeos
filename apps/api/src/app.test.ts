@@ -681,6 +681,51 @@ describe('Daily OS Milestone 1 API', () => {
       expect(Array.isArray(detailsPayload.result.reading)).toBe(true);
       expect(Array.isArray(detailsPayload.result.workouts)).toBe(true);
 
+      // Habit/Supplement Coach tools: create, check off, and remove
+      const toolCreateHabit = await app.request('/api/coach/tools/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'create_habit',
+          date: '2026-12-25',
+          args: { name: 'Omega-3 2g', groupName: 'Supplements', type: 'binary' },
+        }),
+      });
+      expect(toolCreateHabit.status).toBe(200);
+      const createdHabitPayload = await readJson(toolCreateHabit);
+      expect(createdHabitPayload.ok).toBe(true);
+      expect(createdHabitPayload.mutatedTasks).toBe(true);
+      expect(createdHabitPayload.result.habit.name).toBe('Omega-3 2g');
+      expect(createdHabitPayload.result.habit.groupName).toBe('Supplements');
+
+      const toolLogHabit = await app.request('/api/coach/tools/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'log_habit',
+          date: '2026-12-25',
+          args: { habitName: 'Omega-3', completed: true },
+        }),
+      });
+      expect(toolLogHabit.status).toBe(200);
+      const loggedHabitPayload = await readJson(toolLogHabit);
+      expect(loggedHabitPayload.ok).toBe(true);
+      expect(loggedHabitPayload.result.completed).toBe(true);
+
+      const toolDeleteHabit = await app.request('/api/coach/tools/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'delete_habit',
+          date: '2026-12-25',
+          args: { habitName: 'Omega-3' },
+        }),
+      });
+      expect(toolDeleteHabit.status).toBe(200);
+      const deletedHabitPayload = await readJson(toolDeleteHabit);
+      expect(deletedHabitPayload.ok).toBe(true);
+      expect(deletedHabitPayload.mutatedTasks).toBe(true);
+
       // Unknown tool rejected with 400
       const badTool = await app.request('/api/coach/tools/execute', {
         method: 'POST',

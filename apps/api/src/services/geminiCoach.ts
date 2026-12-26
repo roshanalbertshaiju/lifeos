@@ -432,7 +432,7 @@ function buildLiveVoiceSystemInstruction(
     '',
     '## LIVE VOICE MODE RULES',
     '- Real-time voice call: speak naturally and concisely (2–3 spoken sentences) unless asked to elaborate. Never read markdown, bullets, UUIDs, or emojis aloud.',
-    '- Task tools (create_task, update_task, delete_task) open a confirmation popup for the user before saving. If the user rejects a popup, acknowledge calmly and ask what they meant; if confirmed, confirm briefly.',
+    '- Task & habit tools (create_task, update_task, delete_task, create_habit, log_habit, delete_habit) open a confirmation popup for the user before saving. If the user rejects a popup, acknowledge calmly and ask what they meant; if confirmed, confirm briefly.',
     '- Call get_daily_os_details(section) only when asked about workouts, vault notes, reading, projects, scratchpad, or reflections.',
     '- When asked to cut/end the call, hang up, or disconnect, immediately call `end_call` and say a 2–4 word goodbye.',
   ];

@@ -182,6 +182,28 @@ export function TodayView({ date, onOpenShutdown, onReviewYesterday }: TodayView
     onSuccess: invalidateToday,
   });
 
+  const deleteHabitMutation = useMutation({
+    mutationFn: (habitId: string) => api.deleteHabit(habitId),
+    onMutate: async (habitId) => {
+      await queryClient.cancelQueries({ queryKey: todayKey });
+      const prev = queryClient.getQueryData<TodayPayloadDto>(todayKey);
+      if (prev) {
+        queryClient.setQueryData<TodayPayloadDto>(todayKey, {
+          ...prev,
+          habits: prev.habits.filter((h) => h.id !== habitId),
+        });
+      }
+      return { prev };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(todayKey, ctx.prev);
+    },
+    onSuccess: () => {
+      invalidateToday();
+      void queryClient.invalidateQueries({ queryKey: ['insights'] });
+    },
+  });
+
   const createTaskMutation = useMutation({
     mutationFn: api.createTask,
     onSuccess: (res) => {
@@ -631,6 +653,7 @@ export function TodayView({ date, onOpenShutdown, onReviewYesterday }: TodayView
                       autoSource: 'manual',
                     });
                   }}
+                  onDeleteHabit={(habitId) => deleteHabitMutation.mutate(habitId)}
                 />
               </div>
             </div>

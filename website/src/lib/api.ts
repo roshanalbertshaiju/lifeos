@@ -681,6 +681,12 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  deleteHabit: (habitId: string) =>
+    apiFetch<{ ok: boolean; id: string }>(`/habits/${habitId}`, {
+      method: 'DELETE',
+      offlineFallback: () => ({ ok: true, id: habitId }),
+    }),
+
   logHabit: (habitId: string, payload: UpsertHabitLogInput) =>
     apiFetch<{ log: { id: string; value: number; completed: boolean } }>(`/habits/${habitId}/log`, {
       method: 'PUT',
