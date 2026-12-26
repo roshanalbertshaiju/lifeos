@@ -1,0 +1,590 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AudioLines,
+  CornerDownLeft,
+  Headphones,
+  Loader2,
+  Mic,
+  MicOff,
+  PhoneOff,
+  RefreshCw,
+  Square,
+  Volume2,
+  X,
+} from 'lucide-react';
+import { COACH_LIVE_VOICES, type CoachLiveVoice } from '@daily-os/shared';
+import { api, type CoachContextSummaryDto } from '@/lib/api';
+import {
+  GeminiLiveVoiceSession,
+  type LiveCaptionState,
+  type LiveSessionState,
+  type LiveTranscriptTurn,
+} from '@/lib/geminiLive';
+import { ObsidianTile } from '@/components/ObsidianTile';
+
+const VOICE_STORAGE_KEY = 'daily_os_live_voice';
+
+const VOICE_DESCRIPTIONS: Record<CoachLiveVoice, string> = {
+  Kore: 'Calm · Clear',
+  Puck: 'Upbeat · Crisp',
+  Charon: 'Deep · Grounded',
+  Fenrir: 'Direct · Steady',
+  Aoede: 'Warm · Natural',
+  Zephyr: 'Light · Airy',
+};
+
+const BAR_WEIGHTS = [0.38, 0.62, 0.84, 0.96, 1.0, 0.96, 0.84, 0.62, 0.38];
+
+function loadSavedVoice(allowed: readonly CoachLiveVoice[]): CoachLiveVoice {
+  try {
+    const raw = window.localStorage.getItem(VOICE_STORAGE_KEY) as CoachLiveVoice | null;
+    if (raw && allowed.includes(raw)) return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return allowed[0] ?? 'Kore';
+}
+
+function formatDuration(totalSec: number): string {
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+export interface LiveTalkPanelProps {
+  currentDate: string;
+  liveModel: string;
+  availableVoices: readonly CoachLiveVoice[];
+  chatHistory: Array<{ role: 'user' | 'assistant'; content: string }>;
+  autoStart?: boolean;
+  onContextSynced?: (summary: CoachContextSummaryDto) => void;
+  onTranscriptCommit: (turns: LiveTranscriptTurn[]) => void;
+  onClose: () => void;
+}
+
+export function LiveTalkPanel({
+  currentDate,
+  liveModel,
+  availableVoices,
+  chatHistory,
+  autoStart = true,
+  onContextSynced,
+  onTranscriptCommit,
+  onClose,
+}: LiveTalkPanelProps) {
+  const voices = availableVoices.length > 0 ? availableVoices : COACH_LIVE_VOICES;
+  const [voice, setVoice] = useState<CoachLiveVoice>(() => loadSavedVoice(voices));
+  const [state, setState] = useState<LiveSessionState>('idle');
+  const [muted, setMuted] = useState(false);
+  const [levels, setLevels] = useState({ input: 0, output: 0 });
+  const [captions, setCaptions] = useState<LiveCaptionState>({ user: '', assistant: '' });
+  const [turns, setTurns] = useState<LiveTranscriptTurn[]>([]);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [nudgeText, setNudgeText] = useState('');
+
+  const sessionRef = useRef<GeminiLiveVoiceSession | null>(null);
+  const turnsRef = useRef<LiveTranscriptTurn[]>([]);
+  const committedIdsRef = useRef<Set<string>>(new Set());
+  const transcriptEndRef = useRef<HTMLDivElement>(null);
+  const autoStartedRef = useRef(false);
+  const mountedRef = useRef(true);
+  const attemptIdRef = useRef(0);
+
+  const isActive = state === 'listening' || state === 'speaking' || state === 'muted';
+  const isConnecting = state === 'connecting';
+
+  const commitNewTurns = useCallback(() => {
+    const uncommitted = turnsRef.current.filter((t) => !committedIdsRef.current.has(t.id));
+    if (uncommitted.length === 0) return;
+    for (const t of uncommitted) committedIdsRef.current.add(t.id);
+    onTranscriptCommit(uncommitted);
+  }, [onTranscriptCommit]);
+
+  const startSession = useCallback(
+    async (selectedVoice: CoachLiveVoice) => {
+      const attemptId = ++attemptIdRef.current;
+      sessionRef.current?.disconnect();
+      sessionRef.current = null;
+
+      setErrorMsg(null);
+      setNotice(null);
+      setMuted(false);
+      setCaptions({ user: '', assistant: '' });
+      setElapsedSec(0);
+      setState('connecting');
+
+      try {
+        const tokenRes = await api.createCoachLiveToken({
+          date: currentDate,
+          voice: selectedVoice,
+          history: chatHistory.slice(-10),
+        });
+        if (!mountedRef.current || attemptIdRef.current !== attemptId) return;
+        onContextSynced?.(tokenRes.contextSummary);
+
+        const session = new GeminiLiveVoiceSession({
+          onStateChange: (next) => {
+            if (!mountedRef.current || attemptIdRef.current !== attemptId) return;
+            setState(next);
+            if (next === 'muted') setMuted(true);
+            else if (next === 'listening') setMuted(false);
+          },
+          onLevels: (nextLevels) => {
+            if (!mountedRef.current || attemptIdRef.current !== attemptId) return;
+            setLevels(nextLevels);
+          },
+          onLiveCaption: (nextCaption) => {
+            if (!mountedRef.current || attemptIdRef.current !== attemptId) return;
+            setCaptions(nextCaption);
+          },
+          onTranscriptTurn: (turn) => {
+            if (!mountedRef.current) return;
+            turnsRef.current = [...turnsRef.current, turn];
+            setTurns(turnsRef.current);
+          },
+          onNotice: (msg) => {
+            if (mountedRef.current && attemptIdRef.current === attemptId) setNotice(msg);
+          },
+          onError: (msg) => {
+            if (mountedRef.current && attemptIdRef.current === attemptId) setErrorMsg(msg);
+          },
+          onClose: () => {
+            commitNewTurns();
+          },
+        });
+
+        sessionRef.current = session;
+        await session.connect({
+          token: tokenRes.token,
+          model: tokenRes.model,
+          apiVersion: tokenRes.apiVersion,
+        });
+        if (!mountedRef.current || attemptIdRef.current !== attemptId) {
+          session.disconnect();
+        }
+      } catch (err) {
+        if (!mountedRef.current || attemptIdRef.current !== attemptId) return;
+        const msg =
+          err instanceof Error ? err.message : 'Unable to start Gemini Live voice session.';
+        setErrorMsg(msg);
+        setState('error');
+      }
+    },
+    [chatHistory, commitNewTurns, currentDate, onContextSynced],
+  );
+
+  useEffect(() => {
+    if (autoStart && !autoStartedRef.current) {
+      autoStartedRef.current = true;
+      void startSession(voice);
+    }
+  }, [autoStart, startSession, voice]);
+
+  // Elapsed timer while connected
+  useEffect(() => {
+    if (!isActive) return;
+    const id = window.setInterval(() => {
+      setElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isActive]);
+
+  // Keep live transcript scrolled
+  useEffect(() => {
+    transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [turns.length, captions.user, captions.assistant]);
+
+  // Keyboard shortcut: M to toggle mute when not focused in an input
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!isActive) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+        return;
+      }
+      if (e.key.toLowerCase() === 'm' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        const next = !muted;
+        setMuted(next);
+        sessionRef.current?.setMuted(next);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isActive, muted]);
+
+  // Always disconnect & release microphone cleanly on unmount
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      attemptIdRef.current += 1;
+      sessionRef.current?.disconnect();
+      sessionRef.current = null;
+      commitNewTurns();
+    };
+  }, [commitNewTurns]);
+
+  const handleToggleMute = () => {
+    if (!sessionRef.current || !isActive) return;
+    const next = !muted;
+    setMuted(next);
+    sessionRef.current.setMuted(next);
+  };
+
+  const handleInterrupt = () => {
+    sessionRef.current?.interruptPlayback();
+  };
+
+  const handleEndAndClose = () => {
+    sessionRef.current?.disconnect();
+    sessionRef.current = null;
+    commitNewTurns();
+    onClose();
+  };
+
+  const handleVoiceChange = (nextVoice: CoachLiveVoice) => {
+    setVoice(nextVoice);
+    try {
+      window.localStorage.setItem(VOICE_STORAGE_KEY, nextVoice);
+    } catch {
+      // ignore
+    }
+    if (isActive || isConnecting) {
+      void startSession(nextVoice);
+    }
+  };
+
+  const handleSendNudge = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = nudgeText.trim();
+    if (!clean || !isActive || !sessionRef.current) return;
+    sessionRef.current.sendText(clean);
+    setNudgeText('');
+  };
+
+  const activeLevel = useMemo(() => {
+    if (state === 'speaking') return Math.max(0.18, levels.output);
+    if (state === 'listening') return Math.max(0.06, levels.input);
+    return 0;
+  }, [levels.input, levels.output, state]);
+
+  const statusLabel = useMemo(() => {
+    switch (state) {
+      case 'connecting':
+        return 'Connecting to Gemini Live…';
+      case 'listening':
+        return 'Listening — speak naturally';
+      case 'speaking':
+        return 'Coach Speaking — interrupt anytime';
+      case 'muted':
+        return 'Microphone Muted';
+      case 'error':
+        return 'Connection Interrupted';
+      case 'closed':
+        return 'Session Ended';
+      default:
+        return 'Ready for Live Talk';
+    }
+  }, [state]);
+
+  return (
+    <ObsidianTile variant="raised" className="p-4 sm:p-5 space-y-4 live-shine-edge">
+      {/* Top Status Bar */}
+      <div
+        className="flex flex-wrap items-center justify-between gap-2 pb-3"
+        style={{ borderBottom: '1px solid var(--os-border-subtle)' }}
+      >
+        <div className="flex items-center gap-2.5">
+          <span
+            className={`w-2 h-2 rounded-full ${isActive ? 'animate-pulse' : ''}`}
+            style={{
+              background:
+                state === 'speaking'
+                  ? 'var(--os-signal-bright)'
+                  : isActive
+                    ? 'var(--os-signal)'
+                    : 'var(--os-ink-dim)',
+              boxShadow: isActive ? '0 0 10px rgba(255,255,255,0.45)' : 'none',
+            }}
+          />
+          <span className="os-display text-sm" style={{ color: 'var(--os-ink)' }}>
+            Live AI Talk
+          </span>
+          <span className="os-mono text-[11px] px-2 py-0.5 well" style={{ color: 'var(--os-ink-muted)' }}>
+            {liveModel}
+          </span>
+          {isActive && (
+            <span className="os-mono text-[11px]" style={{ color: 'var(--os-ink-secondary)' }}>
+              {formatDuration(elapsedSec)}
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <label className="flex items-center gap-1.5 text-[11px]" style={{ color: 'var(--os-ink-muted)' }}>
+            <span className="os-mono uppercase tracking-[0.06em] hidden sm:inline">Voice</span>
+            <select
+              value={voice}
+              onChange={(e) => handleVoiceChange(e.target.value as CoachLiveVoice)}
+              aria-label="Select Coach voice"
+              className="os-mono text-[11px] px-2 py-1 well well-interactive cursor-pointer focus:outline-none"
+              style={{ color: 'var(--os-ink)' }}
+            >
+              {voices.map((v) => (
+                <option key={v} value={v} style={{ background: '#0E0E11', color: '#F2F2F5' }}>
+                  {v} ({VOICE_DESCRIPTIONS[v] ?? 'Preset'})
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            onClick={handleEndAndClose}
+            className="os-snap p-1.5 well well-interactive cursor-pointer"
+            style={{ color: 'var(--os-ink-muted)' }}
+            aria-label="Close Live Talk"
+            title="End & return to text chat"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Reactive Acoustic Visualizer Core */}
+      <div className="flex flex-col items-center justify-center py-4 sm:py-5 gap-4">
+        <div className="relative flex items-center justify-center w-36 h-36">
+          {/* Outer Reactive Halo */}
+          <div
+            className="absolute inset-0 rounded-full transition-transform duration-100 ease-out pointer-events-none"
+            style={{
+              border: '1px solid var(--os-border-strong)',
+              opacity: isActive ? 0.25 + activeLevel * 0.55 : 0.12,
+              transform: `scale(${1 + activeLevel * 0.26})`,
+              boxShadow:
+                state === 'speaking'
+                  ? `0 0 ${18 + activeLevel * 28}px rgba(255, 255, 255, 0.16)`
+                  : isActive
+                    ? `0 0 ${10 + activeLevel * 18}px rgba(255, 255, 255, 0.08)`
+                    : 'none',
+            }}
+          />
+          {/* Middle Ring */}
+          <div
+            className="absolute inset-3 rounded-full transition-transform duration-100 ease-out pointer-events-none"
+            style={{
+              border: '1px solid var(--os-border)',
+              opacity: isActive ? 0.4 + activeLevel * 0.5 : 0.2,
+              transform: `scale(${1 + activeLevel * 0.14})`,
+            }}
+          />
+          {/* Matte Obsidian Core */}
+          <div
+            className="relative w-24 h-24 rounded-full flex items-center justify-center"
+            style={{
+              background: 'var(--os-well-bg)',
+              border: '1px solid var(--os-border-strong)',
+              boxShadow: 'var(--os-well-shadow)',
+            }}
+          >
+            {isConnecting ? (
+              <Loader2 className="w-6 h-6 animate-spin" style={{ color: 'var(--os-ink)' }} />
+            ) : state === 'muted' ? (
+              <MicOff className="w-6 h-6" style={{ color: 'var(--os-ink-dim)' }} />
+            ) : !isActive ? (
+              <AudioLines className="w-6 h-6" style={{ color: 'var(--os-ink-muted)' }} />
+            ) : (
+              <div className="flex items-center justify-center gap-[3.5px] h-10" aria-hidden="true">
+                {BAR_WEIGHTS.map((weight, idx) => {
+                  const pct = Math.min(1, Math.max(0.14, 0.14 + activeLevel * weight * 0.92));
+                  return (
+                    <span
+                      key={idx}
+                      className="w-[3px] rounded-full transition-all duration-75"
+                      style={{
+                        height: `${Math.round(pct * 36)}px`,
+                        background:
+                          state === 'speaking' ? 'var(--os-signal-bright)' : 'var(--os-signal)',
+                        opacity: state === 'speaking' ? 0.95 : 0.65 + activeLevel * 0.35,
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="text-center space-y-1">
+          <div className="os-mono text-xs flex items-center justify-center gap-1.5" style={{ color: 'var(--os-ink)' }}>
+            {state === 'speaking' && <Volume2 className="w-3.5 h-3.5" />}
+            <span>{statusLabel}</span>
+          </div>
+          <div className="flex items-center justify-center gap-1.5 text-[11px]" style={{ color: 'var(--os-ink-dim)' }}>
+            <Headphones className="w-3 h-3" />
+            <span>Headphones recommended · Press M to mute</span>
+          </div>
+        </div>
+
+        {/* Controls */}
+        <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+          {isActive ? (
+            <>
+              <button
+                type="button"
+                onClick={handleToggleMute}
+                className="os-snap px-4 py-2 text-xs well well-interactive cursor-pointer flex items-center gap-2"
+                style={{
+                  color: muted ? 'var(--os-ink)' : 'var(--os-ink-secondary)',
+                  borderColor: muted ? 'var(--os-border-strong)' : undefined,
+                }}
+              >
+                {muted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                <span>{muted ? 'Unmute Mic' : 'Mute Mic'}</span>
+              </button>
+
+              {state === 'speaking' && (
+                <button
+                  type="button"
+                  onClick={handleInterrupt}
+                  className="os-snap px-3.5 py-2 text-xs well well-interactive cursor-pointer flex items-center gap-1.5"
+                  style={{ color: 'var(--os-ink-secondary)' }}
+                  title="Stop Coach audio immediately"
+                >
+                  <Square className="w-3 h-3 fill-current" />
+                  <span>Interrupt</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleEndAndClose}
+                className="os-snap chrome-btn px-4 py-2 text-xs font-semibold cursor-pointer flex items-center gap-2"
+                style={{ borderRadius: 'var(--os-radius-sm)' }}
+              >
+                <PhoneOff className="w-3.5 h-3.5" />
+                <span>End Call</span>
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              disabled={isConnecting}
+              onClick={() => void startSession(voice)}
+              className="os-snap chrome-btn px-5 py-2 text-xs font-semibold cursor-pointer flex items-center gap-2 disabled:opacity-50"
+              style={{ borderRadius: 'var(--os-radius-sm)' }}
+            >
+              {isConnecting ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5" />
+              )}
+              <span>{state === 'idle' ? 'Start Live Talk' : 'Reconnect'}</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Notices & Errors */}
+      {notice && (
+        <div className="px-3.5 py-2 well text-[11px] os-mono" style={{ color: 'var(--os-ink-secondary)' }}>
+          {notice}
+        </div>
+      )}
+
+      {errorMsg && (
+        <div
+          className="px-3.5 py-2.5 well text-xs flex flex-wrap items-center justify-between gap-2"
+          style={{ borderColor: 'var(--os-border-strong)', color: 'var(--os-ink)' }}
+        >
+          <span>{errorMsg}</span>
+          <button
+            type="button"
+            onClick={() => void startSession(voice)}
+            className="os-snap px-2.5 py-1 text-[11px] well well-interactive cursor-pointer"
+            style={{ color: 'var(--os-ink)' }}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {/* Live Captions + Rolling Spoken Transcript */}
+      {(turns.length > 0 || captions.user || captions.assistant) && (
+        <div
+          className="well p-3 space-y-2 max-h-52 overflow-y-auto text-[12.5px] leading-relaxed"
+          aria-live="polite"
+        >
+          <div className="os-mono text-[10px] uppercase tracking-[0.08em]" style={{ color: 'var(--os-ink-dim)' }}>
+            Live Transcript · Syncs to Chat on End
+          </div>
+          {turns.map((turn) => (
+            <div key={turn.id} className="flex items-start gap-2">
+              <span
+                className="os-mono text-[10.5px] uppercase shrink-0 mt-0.5 min-w-[44px]"
+                style={{ color: turn.role === 'user' ? 'var(--os-ink)' : 'var(--os-ink-dim)' }}
+              >
+                {turn.role === 'user' ? 'You' : 'Coach'}
+              </span>
+              <p
+                className="flex-1"
+                style={{
+                  color: turn.role === 'user' ? 'var(--os-ink)' : 'var(--os-ink-secondary)',
+                }}
+              >
+                {turn.text}
+              </p>
+            </div>
+          ))}
+          {captions.user && (
+            <div className="flex items-start gap-2 opacity-80">
+              <span className="os-mono text-[10.5px] uppercase shrink-0 mt-0.5 min-w-[44px]" style={{ color: 'var(--os-ink)' }}>
+                You
+              </span>
+              <p className="flex-1 italic" style={{ color: 'var(--os-ink)' }}>
+                {captions.user}
+              </p>
+            </div>
+          )}
+          {captions.assistant && (
+            <div className="flex items-start gap-2 opacity-90">
+              <span className="os-mono text-[10.5px] uppercase shrink-0 mt-0.5 min-w-[44px]" style={{ color: 'var(--os-ink-dim)' }}>
+                Coach
+              </span>
+              <p className="flex-1" style={{ color: 'var(--os-ink-secondary)' }}>
+                {captions.assistant}
+              </p>
+            </div>
+          )}
+          <div ref={transcriptEndRef} />
+        </div>
+      )}
+
+      {/* Optional Mid-Call Text Nudge */}
+      {isActive && (
+        <form onSubmit={handleSendNudge} className="flex items-center gap-2">
+          <input
+            type="text"
+            value={nudgeText}
+            onChange={(e) => setNudgeText(e.target.value)}
+            placeholder="Or type a quick note into the live voice session..."
+            className="flex-1 bg-transparent px-3 py-2 text-xs well focus:outline-none placeholder:text-[var(--os-ink-dim)]"
+            style={{ color: 'var(--os-ink)' }}
+          />
+          <button
+            type="submit"
+            disabled={!nudgeText.trim()}
+            className="os-snap px-3 py-2 text-xs well well-interactive cursor-pointer flex items-center gap-1 disabled:opacity-40"
+            style={{ color: 'var(--os-ink-secondary)' }}
+            aria-label="Send text into live voice session"
+          >
+            <CornerDownLeft className="w-3.5 h-3.5" />
+            <span>Send</span>
+          </button>
+        </form>
+      )}
+    </ObsidianTile>
+  );
+}

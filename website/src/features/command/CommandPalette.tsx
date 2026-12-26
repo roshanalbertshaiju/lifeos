@@ -22,6 +22,7 @@ interface CommandPaletteProps {
   currentDate: string;
   onNavigate: (tab: NavTab) => void;
   onOpenShutdown: () => void;
+  onStartLiveTalk?: () => void;
 }
 
 export function CommandPalette({
@@ -30,6 +31,7 @@ export function CommandPalette({
   currentDate,
   onNavigate,
   onOpenShutdown,
+  onStartLiveTalk,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState('');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -132,6 +134,9 @@ export function CommandPalette({
     { label: 'Go to Library & Vault', hint: 'Knowledge', run: () => { onNavigate('library'); onClose(); } },
     { label: 'Go to Insights & Review', hint: 'Analytics', run: () => { onNavigate('insights'); onClose(); } },
     { label: 'Open Gemini Daily OS Coach', hint: 'AI Coach', run: () => { onNavigate('coach'); onClose(); } },
+    ...(onStartLiveTalk
+      ? [{ label: 'Start Live AI Talk (Voice Coach)', hint: 'Live Voice', run: () => { onClose(); onStartLiveTalk(); } }]
+      : []),
     { label: 'Start 60-Second Shutdown Ritual', hint: 'End of day', run: () => { onClose(); onOpenShutdown(); } },
     { label: `Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Mode`, hint: 'Theme', run: () => { toggleTheme(); onClose(); } },
   ];

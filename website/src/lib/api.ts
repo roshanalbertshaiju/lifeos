@@ -1,5 +1,7 @@
 import type {
   CoachChatRequestInput,
+  CoachLiveTokenRequestInput,
+  CoachLiveVoice,
   CreateExerciseInput,
   CreateFocusSessionInput,
   CreateHabitInput,
@@ -471,6 +473,8 @@ export interface InsightsPayloadDto {
 export interface CoachStatusDto {
   configured: boolean;
   model: string;
+  liveModel: string;
+  liveVoices: CoachLiveVoice[];
   mode: 'interactions' | 'unconfigured';
   suggestedPrompts: string[];
 }
@@ -494,6 +498,16 @@ export interface CoachChatResponseDto {
   contextDate: string;
   contextSummary: CoachContextSummaryDto;
   suggestedFollowUps: string[];
+}
+
+export interface CoachLiveTokenResponseDto {
+  token: string;
+  model: string;
+  voice: CoachLiveVoice;
+  apiVersion: 'v1beta';
+  expiresAt: string;
+  contextDate: string;
+  contextSummary: CoachContextSummaryDto;
 }
 
 async function fetchWithTimeout(
@@ -923,6 +937,13 @@ export const api = {
       body: JSON.stringify(payload),
       signal,
       timeoutMs: 90_000,
+    }),
+
+  createCoachLiveToken: (payload?: CoachLiveTokenRequestInput) =>
+    apiFetch<CoachLiveTokenResponseDto>('/coach/live/token', {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
+      timeoutMs: 20_000,
     }),
 
   // Export All Data (.zip containing data.json + Markdown folders)

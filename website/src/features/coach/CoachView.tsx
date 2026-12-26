@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AudioLines,
   BookmarkPlus,
   Check,
   Copy,
   CornerDownLeft,
   Loader2,
+  Mic,
   Pencil,
   RotateCcw,
   RotateCw,
@@ -13,11 +15,16 @@ import {
   Square,
   X,
 } from 'lucide-react';
+import { COACH_LIVE_VOICES } from '@daily-os/shared';
 import { api, type CoachContextSummaryDto } from '@/lib/api';
+import type { LiveTranscriptTurn } from '@/lib/geminiLive';
 import { ObsidianTile } from '@/components/ObsidianTile';
+import { LiveTalkPanel } from './LiveTalkPanel';
 
 interface CoachViewProps {
   currentDate: string;
+  initialOpenLive?: boolean;
+  onClearInitialLive?: () => void;
 }
 
 interface ChatMessage {
@@ -26,6 +33,7 @@ interface ChatMessage {
   content: string;
   createdAt: string;
   savedToVault?: boolean;
+  source?: 'text' | 'voice';
 }
 
 function renderInlineMarkdown(text: string) {
@@ -118,7 +126,11 @@ function CoachMarkdown({ text }: { text: string }) {
   );
 }
 
-export function CoachView({ currentDate }: CoachViewProps) {
+export function CoachView({
+  currentDate,
+  initialOpenLive = false,
+  onClearInitialLive,
+}: CoachViewProps) {
   const queryClient = useQueryClient();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
@@ -128,6 +140,7 @@ export function CoachView({ currentDate }: CoachViewProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [liveTalkOpen, setLiveTalkOpen] = useState(initialOpenLive);
 
   // Inline editing state for hovering/editing the last prompt (ChatGPT/Gemini style)
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
@@ -136,6 +149,28 @@ export function CoachView({ currentDate }: CoachViewProps) {
   const endRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (initialOpenLive) {
+      setLiveTalkOpen(true);
+      onClearInitialLive?.();
+    }
+  }, [initialOpenLive, onClearInitialLive]);
+
+  const handleLiveTranscriptCommit = useCallback((turns: LiveTranscriptTurn[]) => {
+    if (turns.length === 0) return;
+    setInteractionId(null);
+    setMessages((prev) => [
+      ...prev,
+      ...turns.map((t) => ({
+        id: t.id,
+        role: t.role,
+        content: t.text,
+        createdAt: t.createdAt,
+        source: 'voice' as const,
+      })),
+    ]);
+  }, []);
 
   const statusQuery = useQuery({
     queryKey: ['coach-status'],
@@ -371,6 +406,12 @@ export function CoachView({ currentDate }: CoachViewProps) {
 
   const isConfigured = statusQuery.data?.configured ?? true;
   const modelName = statusQuery.data?.model || 'gemini-4-hydrogen';
+  const liveModelName = statusQuery.data?.liveModel || 'gemini-4-live';
+  const liveVoices = statusQuery.data?.liveVoices ?? COACH_LIVE_VOICES;
+  const liveHistoryPayload = useMemo(
+    () => messages.slice(-10).map((m) => ({ role: m.role, content: m.content })),
+    [messages],
+  );
   const starterPrompts = statusQuery.data?.suggestedPrompts ?? [
     'Plan my next 2 hours based on today’s Top 3 and energy',
     'Review my week: habits, deep work, and biggest blind spots',
@@ -421,6 +462,28 @@ export function CoachView({ currentDate }: CoachViewProps) {
           </div>
 
           <div className="flex items-center gap-2">
+            {isConfigured && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (isGenerating) stopGeneration();
+                  setLiveTalkOpen((open) => !open);
+                }}
+                className={
+                  liveTalkOpen
+                    ? 'os-snap px-3 py-1.5 text-xs well well-interactive cursor-pointer flex items-center gap-1.5'
+                    : 'os-snap chrome-btn px-3 py-1.5 text-xs font-semibold cursor-pointer flex items-center gap-1.5'
+                }
+                style={{
+                  borderRadius: 'var(--os-radius-sm)',
+                  color: liveTalkOpen ? 'var(--os-ink)' : undefined,
+                  borderColor: liveTalkOpen ? 'var(--os-border-strong)' : undefined,
+                }}
+              >
+                <AudioLines className="w-3.5 h-3.5" />
+                <span>{liveTalkOpen ? 'Close Live' : 'Live Talk'}</span>
+              </button>
+            )}
             {messages.length > 0 && (
               <button
                 type="button"
@@ -491,8 +554,22 @@ export function CoachView({ currentDate }: CoachViewProps) {
           </ObsidianTile>
         )}
 
+        {/* Real-Time Gemini Live Voice Studio */}
+        {liveTalkOpen && isConfigured && (
+          <LiveTalkPanel
+            currentDate={currentDate}
+            liveModel={liveModelName}
+            availableVoices={liveVoices}
+            chatHistory={liveHistoryPayload}
+            autoStart={true}
+            onContextSynced={setContextSummary}
+            onTranscriptCommit={handleLiveTranscriptCommit}
+            onClose={() => setLiveTalkOpen(false)}
+          />
+        )}
+
         {/* Empty State + Starter Prompts */}
-        {messages.length === 0 ? (
+        {messages.length === 0 && !liveTalkOpen ? (
           <div className="flex-1 flex flex-col justify-center py-4 space-y-5">
             <div className="space-y-1.5 max-w-xl">
               <h2 className="os-display text-xl" style={{ color: 'var(--os-ink)' }}>
@@ -654,7 +731,7 @@ export function CoachView({ currentDate }: CoachViewProps) {
                             className="os-mono text-[11px] uppercase tracking-[0.08em]"
                             style={{ color: 'var(--os-ink-muted)' }}
                           >
-                            Gemini Coach
+                            {msg.source === 'voice' ? 'Gemini Coach · Live Voice' : 'Gemini Coach'}
                           </span>
                         </div>
                         <div className="flex items-center gap-1.5">
@@ -787,6 +864,23 @@ export function CoachView({ currentDate }: CoachViewProps) {
                 className="flex-1 resize-none bg-transparent px-3 py-2.5 min-h-[40px] text-[13.5px] leading-snug well focus:outline-none max-h-36"
                 style={{ color: 'var(--os-ink)' }}
               />
+              {!isGenerating && (
+                <button
+                  type="button"
+                  disabled={!isConfigured}
+                  onClick={() => setLiveTalkOpen((open) => !open)}
+                  className="os-snap px-3 py-2.5 text-xs well well-interactive cursor-pointer flex items-center gap-1.5 shrink-0 disabled:opacity-45"
+                  style={{
+                    color: liveTalkOpen ? 'var(--os-ink)' : 'var(--os-ink-secondary)',
+                    borderColor: liveTalkOpen ? 'var(--os-border-strong)' : undefined,
+                  }}
+                  aria-label={liveTalkOpen ? 'Close Live Talk' : 'Start Live Talk'}
+                  title="Live AI Talk (Voice)"
+                >
+                  <Mic className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Talk</span>
+                </button>
+              )}
               {isGenerating ? (
                 <button
                   type="button"

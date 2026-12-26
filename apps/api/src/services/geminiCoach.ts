@@ -1,8 +1,13 @@
-import { GoogleGenAI } from '@google/genai';
-import type { CoachMessageInput } from '@daily-os/shared';
+import { GoogleGenAI, Modality } from '@google/genai';
+import {
+  COACH_LIVE_VOICES,
+  type CoachLiveVoice,
+  type CoachMessageInput,
+} from '@daily-os/shared';
 import { buildDailyOsCoachContext, type CoachContextSummary } from './coachContext.js';
 
 export const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
+export const DEFAULT_GEMINI_LIVE_MODEL = 'gemini-4-live';
 export const FALLBACK_GEMINI_MODELS = ['gemini-3.5-flash-lite', 'gemini-4-neon'] as const;
 
 export const DEFAULT_COACH_PROMPTS = [
@@ -16,6 +21,8 @@ export const DEFAULT_COACH_PROMPTS = [
 export interface CoachStatusDto {
   configured: boolean;
   model: string;
+  liveModel: string;
+  liveVoices: readonly CoachLiveVoice[];
   mode: 'interactions' | 'unconfigured';
   suggestedPrompts: string[];
 }
@@ -28,6 +35,16 @@ export interface CoachChatResult {
   contextDate: string;
   contextSummary: CoachContextSummary;
   suggestedFollowUps: string[];
+}
+
+export interface CoachLiveTokenResult {
+  token: string;
+  model: string;
+  voice: CoachLiveVoice;
+  apiVersion: 'v1beta';
+  expiresAt: string;
+  contextDate: string;
+  contextSummary: CoachContextSummary;
 }
 
 export interface CoachModelCallParams {
@@ -44,14 +61,37 @@ export interface CoachModelCallOutput {
   model?: string;
 }
 
+export interface CoachLiveTokenCallParams {
+  model: string;
+  voice: CoachLiveVoice;
+  systemInstruction: string;
+  expireTime: string;
+  newSessionExpireTime: string;
+}
+
+export interface CoachLiveTokenCallOutput {
+  token: string;
+  model?: string;
+}
+
 type CoachModelRunner = (params: CoachModelCallParams) => Promise<CoachModelCallOutput>;
+type CoachLiveTokenRunner = (
+  params: CoachLiveTokenCallParams,
+) => Promise<CoachLiveTokenCallOutput>;
 
 let customTestRunner: CoachModelRunner | null = null;
+let customLiveTokenRunner: CoachLiveTokenRunner | null = null;
 let cachedClient: GoogleGenAI | null = null;
 let cachedClientKey: string | null = null;
+let cachedLiveClient: GoogleGenAI | null = null;
+let cachedLiveClientKey: string | null = null;
 
 export function setCoachModelRunnerForTesting(runner: CoachModelRunner | null): void {
   customTestRunner = runner;
+}
+
+export function setCoachLiveTokenRunnerForTesting(runner: CoachLiveTokenRunner | null): void {
+  customLiveTokenRunner = runner;
 }
 
 export function getGeminiApiKey(): string | null {
@@ -64,8 +104,13 @@ export function getGeminiModel(): string {
   return raw && raw.length > 0 ? raw : DEFAULT_GEMINI_MODEL;
 }
 
+export function getGeminiLiveModel(): string {
+  const raw = process.env.GEMINI_LIVE_MODEL?.trim();
+  return raw && raw.length > 0 ? raw : DEFAULT_GEMINI_LIVE_MODEL;
+}
+
 export function isGeminiConfigured(): boolean {
-  return Boolean(customTestRunner || getGeminiApiKey());
+  return Boolean(customTestRunner || customLiveTokenRunner || getGeminiApiKey());
 }
 
 export function getCoachStatus(): CoachStatusDto {
@@ -73,6 +118,8 @@ export function getCoachStatus(): CoachStatusDto {
   return {
     configured,
     model: getGeminiModel(),
+    liveModel: getGeminiLiveModel(),
+    liveVoices: COACH_LIVE_VOICES,
     mode: configured ? 'interactions' : 'unconfigured',
     suggestedPrompts: DEFAULT_COACH_PROMPTS,
   };
@@ -91,6 +138,25 @@ function getGenAiClient(): GoogleGenAI {
     cachedClientKey = apiKey;
   }
   return cachedClient;
+}
+
+function getLiveGenAiClient(): GoogleGenAI {
+  const apiKey = getGeminiApiKey();
+  if (!apiKey) {
+    throw new CoachServiceError(
+      'Gemini API key is not configured on the server. Set GEMINI_API_KEY in your environment.',
+      503,
+    );
+  }
+  if (!cachedLiveClient || cachedLiveClientKey !== apiKey) {
+    // Live API and Ephemeral Tokens require v1beta
+    cachedLiveClient = new GoogleGenAI({
+      apiKey,
+      httpOptions: { apiVersion: 'v1beta' },
+    });
+    cachedLiveClientKey = apiKey;
+  }
+  return cachedLiveClient;
 }
 
 export class CoachServiceError extends Error {
@@ -265,5 +331,148 @@ export async function runCoachChat(params: {
     const detail = err instanceof Error ? err.message : 'Unknown Gemini API error';
     console.error('[coach] Gemini call failed:', detail);
     throw new CoachServiceError('Failed to reach Gemini Coach. Please try again shortly.', 502);
+  }
+}
+
+function buildLiveVoiceSystemInstruction(
+  baseSystemPrompt: string,
+  history: CoachMessageInput[] = [],
+): string {
+  const voiceRules = [
+    '',
+    '## LIVE VOICE MODE RULES',
+    '- You are speaking out loud in a real-time, two-way voice conversation inside Daily OS.',
+    '- Keep responses natural, warm, calm, and concise (typically 2 to 4 spoken sentences) unless the user asks you to go deeper.',
+    '- Never read markdown symbols, bullet syntax, asterisks, code ticks, or emojis aloud. Speak in clean natural prose.',
+    '- Reference the user’s actual Daily Top 3, habits, focus time, sleep, workouts, and vault notes conversationally.',
+    '- If the user interrupts you, pivot smoothly to what they just said without repeating yourself.',
+  ];
+
+  if (history.length > 0) {
+    const recent = history.slice(-8);
+    voiceRules.push('', '## RECENT TEXT CHAT CONTEXT (Continue naturally if relevant)');
+    for (const m of recent) {
+      const clean = m.content.trim().slice(0, 600);
+      voiceRules.push(`${m.role === 'user' ? 'User' : 'Coach'}: ${clean}`);
+    }
+  }
+
+  return `${baseSystemPrompt}\n${voiceRules.join('\n')}`;
+}
+
+async function defaultLiveTokenRunner(
+  params: CoachLiveTokenCallParams,
+): Promise<CoachLiveTokenCallOutput> {
+  const ai = getLiveGenAiClient();
+  const authToken = await ai.authTokens.create({
+    config: {
+      uses: 1,
+      expireTime: params.expireTime,
+      newSessionExpireTime: params.newSessionExpireTime,
+      liveConnectConstraints: {
+        model: params.model,
+        config: {
+          responseModalities: [Modality.AUDIO],
+          systemInstruction: {
+            parts: [{ text: params.systemInstruction }],
+          },
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: {
+                voiceName: params.voice,
+              },
+            },
+          },
+          inputAudioTranscription: {},
+          outputAudioTranscription: {},
+          sessionResumption: {},
+          contextWindowCompression: {
+            slidingWindow: {},
+          },
+        },
+      },
+    },
+  });
+
+  if (!authToken.name) {
+    throw new CoachServiceError('Gemini did not return an ephemeral session token.', 502);
+  }
+
+  return {
+    token: authToken.name,
+    model: params.model,
+  };
+}
+
+export async function createCoachLiveSessionToken(params: {
+  userId: string;
+  date?: string;
+  voice?: CoachLiveVoice;
+  history?: CoachMessageInput[];
+}): Promise<CoachLiveTokenResult> {
+  if (!isGeminiConfigured()) {
+    throw new CoachServiceError(
+      'Gemini API key is not configured on the server. Set GEMINI_API_KEY in .env.',
+      503,
+    );
+  }
+
+  const voice: CoachLiveVoice = params.voice ?? 'Kore';
+  const context = await buildDailyOsCoachContext(params.userId, params.date);
+  const model = getGeminiLiveModel();
+  const now = Date.now();
+  const expireTime = new Date(now + 30 * 60 * 1000).toISOString();
+  const newSessionExpireTime = new Date(now + 2 * 60 * 1000).toISOString();
+  const systemInstruction = buildLiveVoiceSystemInstruction(
+    context.systemPrompt,
+    params.history ?? [],
+  );
+  const runner = customLiveTokenRunner ?? defaultLiveTokenRunner;
+
+  try {
+    const result = await runner({
+      model,
+      voice,
+      systemInstruction,
+      expireTime,
+      newSessionExpireTime,
+    });
+
+    return {
+      token: result.token,
+      model: result.model ?? model,
+      voice,
+      apiVersion: 'v1beta',
+      expiresAt: expireTime,
+      contextDate: context.date,
+      contextSummary: context.summary,
+    };
+  } catch (err) {
+    if (err instanceof CoachServiceError) throw err;
+    const status = (err as { status?: number })?.status;
+    if (status === 401 || status === 403) {
+      throw new CoachServiceError(
+        'Gemini authentication failed. Check that GEMINI_API_KEY is valid and active.',
+        502,
+      );
+    }
+    if (status === 429) {
+      throw new CoachServiceError(
+        'Gemini rate limit reached. Please wait a moment and try again.',
+        429,
+      );
+    }
+    if (status === 503) {
+      throw new CoachServiceError(
+        'Gemini Live is experiencing temporary high demand. Please retry in a few seconds.',
+        503,
+      );
+    }
+    const detail = err instanceof Error ? err.message : 'Unknown Gemini Live API error';
+    console.error('[coach/live] Ephemeral token creation failed:', detail);
+    throw new CoachServiceError(
+      'Failed to initialize Gemini Live voice session. Please try again shortly.',
+      502,
+    );
   }
 }

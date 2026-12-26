@@ -9,7 +9,10 @@ import { app } from './app.js';
 import { resetTestDb } from './db/client.js';
 import { seedUser } from './db/seed.js';
 import { DEV_USER_ID } from './middleware/auth.js';
-import { setCoachModelRunnerForTesting } from './services/geminiCoach.js';
+import {
+  setCoachLiveTokenRunnerForTesting,
+  setCoachModelRunnerForTesting,
+} from './services/geminiCoach.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const readJson = (res: Response) => res.json() as Promise<any>;
@@ -527,8 +530,65 @@ describe('Daily OS Milestone 1 API', () => {
       expect(capturedPrevId).toBe('v1_turn_1');
       expect(t2Data.interactionId).toBe('v1_turn_2');
       expect(t2Data.suggestedFollowUps.length).toBeGreaterThan(0);
+
+      // Live Talk: status exposes liveModel + liveVoices
+      expect(statusData.liveModel).toBe('gemini-4-live');
+      expect(statusData.liveVoices).toContain('Kore');
+
+      // Live Talk: unconfigured returns 503
+      setCoachModelRunnerForTesting(null);
+      setCoachLiveTokenRunnerForTesting(null);
+      const unconfLive = await app.request('/api/coach/live/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date: '2026-12-25', voice: 'Kore' }),
+      });
+      expect(unconfLive.status).toBe(503);
+
+      // Live Talk: invalid voice rejected with 400
+      let capturedLiveSystem = '';
+      let capturedLiveVoice = '';
+      let capturedLiveModel = '';
+      setCoachLiveTokenRunnerForTesting(async (params) => {
+        capturedLiveSystem = params.systemInstruction;
+        capturedLiveVoice = params.voice;
+        capturedLiveModel = params.model;
+        return { token: 'auth_tokens/test-ephemeral-token' };
+      });
+
+      const badVoice = await app.request('/api/coach/live/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ voice: 'InvalidVoiceName' }),
+      });
+      expect(badVoice.status).toBe(400);
+
+      // Live Talk: provisions constrained ephemeral token grounded in Daily OS + chat history
+      const liveRes = await app.request('/api/coach/live/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          date: '2026-12-25',
+          voice: 'Aoede',
+          history: [{ role: 'user', content: 'Let us review my afternoon priorities.' }],
+        }),
+      });
+      expect(liveRes.status).toBe(200);
+      const liveData = await readJson(liveRes);
+      expect(liveData.token).toBe('auth_tokens/test-ephemeral-token');
+      expect(liveData.model).toBe('gemini-4-live');
+      expect(liveData.voice).toBe('Aoede');
+      expect(liveData.apiVersion).toBe('v1beta');
+      expect(liveData.contextDate).toBe('2026-12-25');
+      expect(liveData.contextSummary.todayFocusMins).toBeGreaterThanOrEqual(50);
+      expect(capturedLiveModel).toBe('gemini-4-live');
+      expect(capturedLiveVoice).toBe('Aoede');
+      expect(capturedLiveSystem).toContain('LIVE DAILY OS SNAPSHOT');
+      expect(capturedLiveSystem).toContain('LIVE VOICE MODE RULES');
+      expect(capturedLiveSystem).toContain('review my afternoon priorities');
     } finally {
       setCoachModelRunnerForTesting(null);
+      setCoachLiveTokenRunnerForTesting(null);
       if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
     }
   });
