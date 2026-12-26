@@ -231,8 +231,12 @@ export class GeminiLiveVoiceSession {
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     this.captureCtx = new AudioCtx();
     this.playbackCtx = new AudioCtx({ sampleRate: OUTPUT_PCM_SAMPLE_RATE });
-    if (this.captureCtx.state === 'suspended') await this.captureCtx.resume();
-    if (this.playbackCtx.state === 'suspended') await this.playbackCtx.resume();
+    if (this.captureCtx.state === 'suspended') {
+      void this.captureCtx.resume().catch(() => {});
+    }
+    if (this.playbackCtx.state === 'suspended') {
+      void this.playbackCtx.resume().catch(() => {});
+    }
 
     this.playbackGain = this.playbackCtx.createGain();
     this.playbackGain.gain.value = 1;

@@ -939,10 +939,11 @@ export const api = {
       timeoutMs: 90_000,
     }),
 
-  createCoachLiveToken: (payload?: CoachLiveTokenRequestInput) =>
+  createCoachLiveToken: (payload?: CoachLiveTokenRequestInput, signal?: AbortSignal) =>
     apiFetch<CoachLiveTokenResponseDto>('/coach/live/token', {
       method: 'POST',
       body: JSON.stringify(payload ?? {}),
+      signal,
       timeoutMs: 20_000,
     }),
 

@@ -75,6 +75,7 @@ export function LiveTalkPanel({
   const voices = availableVoices.length > 0 ? availableVoices : COACH_LIVE_VOICES;
   const [voice, setVoice] = useState<CoachLiveVoice>(() => loadSavedVoice(voices));
   const [state, setState] = useState<LiveSessionState>('idle');
+  const [connectStage, setConnectStage] = useState<string>('Connecting to Gemini Live…');
   const [muted, setMuted] = useState(false);
   const [levels, setLevels] = useState({ input: 0, output: 0 });
   const [captions, setCaptions] = useState<LiveCaptionState>({ user: '', assistant: '' });
@@ -85,12 +86,16 @@ export function LiveTalkPanel({
   const [nudgeText, setNudgeText] = useState('');
 
   const sessionRef = useRef<GeminiLiveVoiceSession | null>(null);
+  const tokenAbortRef = useRef<AbortController | null>(null);
   const turnsRef = useRef<LiveTranscriptTurn[]>([]);
   const committedIdsRef = useRef<Set<string>>(new Set());
   const transcriptEndRef = useRef<HTMLDivElement>(null);
-  const autoStartedRef = useRef(false);
   const mountedRef = useRef(true);
   const attemptIdRef = useRef(0);
+  const voiceRef = useRef(voice);
+  voiceRef.current = voice;
+  const chatHistoryRef = useRef(chatHistory);
+  chatHistoryRef.current = chatHistory;
 
   const isActive = state === 'listening' || state === 'speaking' || state === 'muted';
   const isConnecting = state === 'connecting';
@@ -105,6 +110,10 @@ export function LiveTalkPanel({
   const startSession = useCallback(
     async (selectedVoice: CoachLiveVoice) => {
       const attemptId = ++attemptIdRef.current;
+      tokenAbortRef.current?.abort();
+      const abortController = new AbortController();
+      tokenAbortRef.current = abortController;
+
       sessionRef.current?.disconnect();
       sessionRef.current = null;
 
@@ -113,16 +122,22 @@ export function LiveTalkPanel({
       setMuted(false);
       setCaptions({ user: '', assistant: '' });
       setElapsedSec(0);
+      setConnectStage('Syncing Daily OS context…');
       setState('connecting');
 
       try {
-        const tokenRes = await api.createCoachLiveToken({
-          date: currentDate,
-          voice: selectedVoice,
-          history: chatHistory.slice(-10),
-        });
+        const tokenRes = await api.createCoachLiveToken(
+          {
+            date: currentDate,
+            voice: selectedVoice,
+            history: chatHistoryRef.current.slice(-10),
+          },
+          abortController.signal,
+        );
         if (!mountedRef.current || attemptIdRef.current !== attemptId) return;
+        tokenAbortRef.current = null;
         onContextSynced?.(tokenRes.contextSummary);
+        setConnectStage('Opening microphone & live channel…');
 
         const session = new GeminiLiveVoiceSession({
           onStateChange: (next) => {
@@ -165,6 +180,7 @@ export function LiveTalkPanel({
           session.disconnect();
         }
       } catch (err) {
+        if (abortController.signal.aborted) return;
         if (!mountedRef.current || attemptIdRef.current !== attemptId) return;
         const msg =
           err instanceof Error ? err.message : 'Unable to start Gemini Live voice session.';
@@ -172,15 +188,31 @@ export function LiveTalkPanel({
         setState('error');
       }
     },
-    [chatHistory, commitNewTurns, currentDate, onContextSynced],
+    [commitNewTurns, currentDate, onContextSynced],
   );
 
+  // StrictMode-safe auto-start & guaranteed mic/WebSocket cleanup on unmount
   useEffect(() => {
-    if (autoStart && !autoStartedRef.current) {
-      autoStartedRef.current = true;
-      void startSession(voice);
-    }
-  }, [autoStart, startSession, voice]);
+    mountedRef.current = true;
+    const startTimer = autoStart
+      ? window.setTimeout(() => {
+          if (mountedRef.current) {
+            void startSession(voiceRef.current);
+          }
+        }, 0)
+      : null;
+
+    return () => {
+      if (startTimer !== null) window.clearTimeout(startTimer);
+      mountedRef.current = false;
+      attemptIdRef.current += 1;
+      tokenAbortRef.current?.abort();
+      tokenAbortRef.current = null;
+      sessionRef.current?.disconnect();
+      sessionRef.current = null;
+      commitNewTurns();
+    };
+  }, [autoStart, commitNewTurns, startSession]);
 
   // Elapsed timer while connected
   useEffect(() => {
@@ -215,18 +247,6 @@ export function LiveTalkPanel({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isActive, muted]);
 
-  // Always disconnect & release microphone cleanly on unmount
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      attemptIdRef.current += 1;
-      sessionRef.current?.disconnect();
-      sessionRef.current = null;
-      commitNewTurns();
-    };
-  }, [commitNewTurns]);
-
   const handleToggleMute = () => {
     if (!sessionRef.current || !isActive) return;
     const next = !muted;
@@ -239,6 +259,9 @@ export function LiveTalkPanel({
   };
 
   const handleEndAndClose = () => {
+    attemptIdRef.current += 1;
+    tokenAbortRef.current?.abort();
+    tokenAbortRef.current = null;
     sessionRef.current?.disconnect();
     sessionRef.current = null;
     commitNewTurns();
@@ -274,7 +297,7 @@ export function LiveTalkPanel({
   const statusLabel = useMemo(() => {
     switch (state) {
       case 'connecting':
-        return 'Connecting to Gemini Live…';
+        return connectStage;
       case 'listening':
         return 'Listening — speak naturally';
       case 'speaking':
@@ -288,7 +311,7 @@ export function LiveTalkPanel({
       default:
         return 'Ready for Live Talk';
     }
-  }, [state]);
+  }, [connectStage, state]);
 
   return (
     <ObsidianTile variant="raised" className="p-4 sm:p-5 space-y-4 live-shine-edge">
@@ -468,19 +491,24 @@ export function LiveTalkPanel({
                 <span>End Call</span>
               </button>
             </>
+          ) : isConnecting ? (
+            <button
+              type="button"
+              onClick={handleEndAndClose}
+              className="os-snap px-4 py-2 text-xs well well-interactive cursor-pointer flex items-center gap-2"
+              style={{ color: 'var(--os-ink-secondary)' }}
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Cancel</span>
+            </button>
           ) : (
             <button
               type="button"
-              disabled={isConnecting}
               onClick={() => void startSession(voice)}
-              className="os-snap chrome-btn px-5 py-2 text-xs font-semibold cursor-pointer flex items-center gap-2 disabled:opacity-50"
+              className="os-snap chrome-btn px-5 py-2 text-xs font-semibold cursor-pointer flex items-center gap-2"
               style={{ borderRadius: 'var(--os-radius-sm)' }}
             >
-              {isConnecting ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="w-3.5 h-3.5" />
-              )}
+              <RefreshCw className="w-3.5 h-3.5" />
               <span>{state === 'idle' ? 'Start Live Talk' : 'Reconnect'}</span>
             </button>
           )}
