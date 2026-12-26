@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, ChevronDown, ChevronUp } from 'lucide-react';
+import type { DayPeriod } from '@daily-os/shared/domain';
 import type { DailyLogDto } from '@/lib/api';
 import { ObsidianTile } from '@/components/ObsidianTile';
 
 interface ScratchpadRailProps {
   date: string;
+  dayPeriod?: DayPeriod;
   dailyLog: DailyLogDto;
   onSaveDailyLog: (patch: Record<string, unknown>) => Promise<void>;
   onPromoteToTask: (text: string) => Promise<void>;
@@ -13,6 +15,7 @@ interface ScratchpadRailProps {
 
 export function ScratchpadRail({
   date,
+  dayPeriod = 'evening',
   dailyLog,
   onSaveDailyLog,
   onPromoteToTask,
@@ -24,7 +27,12 @@ export function ScratchpadRail({
   const [nextMove, setNextMove] = useState(dailyLog.reflectionNext);
   const [saveState, setSaveState] = useState<'Saved' | 'Saving...'>('Saved');
   const [toast, setToast] = useState<string | null>(null);
-  const [reflectionOpen, setReflectionOpen] = useState(true);
+  const hasReflection = Boolean(
+    dailyLog.reflectionWin.trim() ||
+      dailyLog.reflectionBlocker.trim() ||
+      dailyLog.reflectionNext.trim(),
+  );
+  const [reflectionOpen, setReflectionOpen] = useState(dayPeriod === 'evening' || hasReflection);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const debounceRef = useRef<number | null>(null);
@@ -36,6 +44,12 @@ export function ScratchpadRail({
     setNextMove(dailyLog.reflectionNext);
     setSaveState('Saved');
   }, [date, dailyLog.scratchpadMd, dailyLog.reflectionWin, dailyLog.reflectionBlocker, dailyLog.reflectionNext]);
+
+  useEffect(() => {
+    if (dayPeriod === 'evening') {
+      setReflectionOpen(true);
+    }
+  }, [dayPeriod]);
 
   const scheduleSave = (patch: Record<string, unknown>) => {
     setSaveState('Saving...');

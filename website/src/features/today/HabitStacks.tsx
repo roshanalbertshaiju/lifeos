@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Check, ChevronDown, ChevronRight, Plus } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Flame, Plus } from 'lucide-react';
 import type { HabitWithLogDto } from '@/lib/api';
 import { ObsidianTile } from '@/components/ObsidianTile';
 
@@ -18,6 +18,7 @@ interface HabitStacksProps {
 
 export function HabitStacks({ date, habits, onLogHabit, onCreateHabit }: HabitStacksProps) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [showRestDays, setShowRestDays] = useState(false);
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState('');
   const [groupName, setGroupName] = useState('Daily');
@@ -25,14 +26,29 @@ export function HabitStacks({ date, habits, onLogHabit, onCreateHabit }: HabitSt
   const [targetValue, setTargetValue] = useState('1');
   const [unit, setUnit] = useState('');
 
-  const grouped = useMemo(() => {
+  // Zero-scan sorting: only active/scheduled (or completed) habits in main stack; open ones floated first
+  const { grouped, restHabits } = useMemo(() => {
     const map = new Map<string, HabitWithLogDto[]>();
+    const rest: HabitWithLogDto[] = [];
     for (const h of habits) {
+      const isRestDay = !h.isScheduledToday && !h.log?.completed;
+      if (isRestDay) {
+        rest.push(h);
+        continue;
+      }
       const list = map.get(h.groupName) ?? [];
       list.push(h);
       map.set(h.groupName, list);
     }
-    return Array.from(map.entries());
+    const entries = Array.from(map.entries()).map(([group, items]) => {
+      const sorted = [...items].sort((a, b) => {
+        const aDone = a.log?.completed ? 1 : 0;
+        const bDone = b.log?.completed ? 1 : 0;
+        return aDone - bDone;
+      });
+      return [group, sorted] as const;
+    });
+    return { grouped: entries, restHabits: rest };
   }, [habits]);
 
   const scheduledHabits = habits.filter((h) => h.isScheduledToday);
@@ -255,26 +271,40 @@ export function HabitStacks({ date, habits, onLogHabit, onCreateHabit }: HabitSt
                             </span>
                           </div>
 
-                          <span
-                            className="os-mono text-[11px] shrink-0"
-                            style={{
-                              color: isDone
-                                ? 'var(--os-ink-dim)'
-                                : progressPct > 0
-                                  ? 'var(--os-ink-secondary)'
-                                  : 'var(--os-ink-muted)',
-                            }}
-                          >
-                            {h.type === 'numeric'
-                              ? `${val}/${h.targetValue}${h.unit}`
-                              : restDay
-                                ? 'rest'
-                                : h.autoSource !== 'manual'
-                                  ? h.autoSource.replace('_mins', '')
-                                  : isDone
-                                    ? 'done'
-                                    : '+'}
-                          </span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {(h.streak ?? 0) >= 2 && (
+                              <span
+                                className="os-mono text-[10px] px-1.5 py-0.5 rounded-full well inline-flex items-center gap-0.5"
+                                style={{
+                                  color: isDone ? 'var(--os-ink-secondary)' : 'var(--os-ink-muted)',
+                                }}
+                                title={`${h.streak}-day scheduled streak`}
+                              >
+                                <Flame className="w-2.5 h-2.5" />
+                                <span>{h.streak}d</span>
+                              </span>
+                            )}
+                            <span
+                              className="os-mono text-[11px]"
+                              style={{
+                                color: isDone
+                                  ? 'var(--os-ink-dim)'
+                                  : progressPct > 0
+                                    ? 'var(--os-ink-secondary)'
+                                    : 'var(--os-ink-muted)',
+                              }}
+                            >
+                              {h.type === 'numeric'
+                                ? `${val}/${h.targetValue}${h.unit}`
+                                : restDay
+                                  ? 'rest'
+                                  : h.autoSource !== 'manual'
+                                    ? h.autoSource.replace('_mins', '')
+                                    : isDone
+                                      ? 'done'
+                                      : '+'}
+                            </span>
+                          </div>
                         </div>
 
                         {/* Crisp Bottom Progress Hairline for Numeric Habits */}
@@ -297,6 +327,43 @@ export function HabitStacks({ date, habits, onLogHabit, onCreateHabit }: HabitSt
             </div>
           );
         })}
+
+        {/* Quiet Collapsed Rest-Day Disclosure */}
+        {restHabits.length > 0 && (
+          <div className="pt-2 space-y-2" style={{ borderTop: '1px solid var(--os-border-subtle)' }}>
+            <button
+              type="button"
+              onClick={() => setShowRestDays((v) => !v)}
+              className="w-full flex items-center justify-between os-mono text-[10.5px] uppercase tracking-[0.08em] cursor-pointer"
+              style={{ color: 'var(--os-ink-dim)' }}
+            >
+              <span className="flex items-center gap-1.5">
+                {showRestDays ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+                <span>{restHabits.length} rest {restHabits.length === 1 ? 'habit' : 'habits'} today</span>
+              </span>
+              <span>optional</span>
+            </button>
+            {showRestDays && (
+              <div className="space-y-1.5">
+                {restHabits.map((h) => (
+                  <button
+                    key={h.id}
+                    type="button"
+                    onClick={() => handleHabitTap(h)}
+                    className="os-snap w-full px-3 py-2 well well-interactive flex items-center justify-between text-xs cursor-pointer opacity-70 hover:opacity-100"
+                  >
+                    <span className="truncate" style={{ color: 'var(--os-ink-secondary)' }}>
+                      {h.name}
+                    </span>
+                    <span className="os-mono text-[10.5px]" style={{ color: 'var(--os-ink-dim)' }}>
+                      + bonus
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </ObsidianTile>
   );

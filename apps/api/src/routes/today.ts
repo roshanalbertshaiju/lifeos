@@ -2,6 +2,11 @@ import { Hono } from 'hono';
 import { and, asc, desc, eq, gte, isNotNull, isNull, lte, ne } from 'drizzle-orm';
 import {
   addDays,
+  calculateSleepMinutes,
+  computeDailyScore,
+  computeDayTier,
+  computeHabitStreak,
+  computeMomentumStats,
   dailyLogs,
   diffDays,
   focusSessions,
@@ -13,10 +18,13 @@ import {
   projects,
   tasks,
   upsertDailyLogSchema,
+  workouts,
+  type DayTier,
 } from '@daily-os/shared';
 import { getDb } from '../db/client.js';
 import type { AuthVariables } from '../middleware/auth.js';
 import { getOrCreateSettings } from './settings.js';
+import { computeRangeDaySummaries } from './calendar.js';
 
 export const todayRoutes = new Hono<{ Variables: AuthVariables }>();
 
@@ -36,24 +44,36 @@ todayRoutes.get('/today', async (c) => {
   const tomorrowDate = addDays(date, 1);
   const yesterdayDate = addDays(date, -1);
   const horizonDate = addDays(date, 14);
+  const streakLookbackStart = addDays(date, -60);
+  const bw7dStart = addDays(date, -6);
   const weekday = getIsoWeekday(date);
 
   const [
     settings,
     dailyLogRows,
+    yesterdayLogRows,
     activeSleepRows,
     activeHabits,
-    dayHabitLogs,
+    recentHabitLogs,
     allUserTasks,
     activeProjects,
     latestBwRows,
+    recentBwRows,
     dayFocusRows,
+    todayWorkoutRows,
   ] = await Promise.all([
     settingsPromise,
     db
       .select()
       .from(dailyLogs)
       .where(and(eq(dailyLogs.userId, userId), eq(dailyLogs.date, date))),
+    db
+      .select({
+        reflectionNext: dailyLogs.reflectionNext,
+        shutdownDone: dailyLogs.shutdownDone,
+      })
+      .from(dailyLogs)
+      .where(and(eq(dailyLogs.userId, userId), eq(dailyLogs.date, yesterdayDate))),
     db
       .select({
         date: dailyLogs.date,
@@ -79,7 +99,13 @@ todayRoutes.get('/today', async (c) => {
     db
       .select()
       .from(habitLogs)
-      .where(and(eq(habitLogs.userId, userId), eq(habitLogs.date, date))),
+      .where(
+        and(
+          eq(habitLogs.userId, userId),
+          gte(habitLogs.date, streakLookbackStart),
+          lte(habitLogs.date, date),
+        ),
+      ),
     db
       .select()
       .from(tasks)
@@ -106,6 +132,17 @@ todayRoutes.get('/today', async (c) => {
       .orderBy(desc(dailyLogs.date))
       .limit(1),
     db
+      .select({ bodyweightKg: dailyLogs.bodyweightKg })
+      .from(dailyLogs)
+      .where(
+        and(
+          eq(dailyLogs.userId, userId),
+          gte(dailyLogs.date, bw7dStart),
+          lte(dailyLogs.date, date),
+          isNotNull(dailyLogs.bodyweightKg),
+        ),
+      ),
+    db
       .select({ durationMins: focusSessions.durationMins })
       .from(focusSessions)
       .where(
@@ -113,6 +150,16 @@ todayRoutes.get('/today', async (c) => {
           eq(focusSessions.userId, userId),
           gte(focusSessions.startedAt, new Date(`${date}T00:00:00.000Z`)),
           lte(focusSessions.startedAt, new Date(`${tomorrowDate}T04:00:00.000Z`)),
+        ),
+      ),
+    db
+      .select({ id: workouts.id })
+      .from(workouts)
+      .where(
+        and(
+          eq(workouts.userId, userId),
+          eq(workouts.date, date),
+          eq(workouts.status, 'completed'),
         ),
       ),
   ]);
@@ -134,13 +181,28 @@ todayRoutes.get('/today', async (c) => {
     shutdownDone: false,
   };
 
+  const dayHabitLogs = recentHabitLogs.filter((l) => l.date === date);
+  const completedDatesByHabit = new Map<string, Set<string>>();
+  for (const l of recentHabitLogs) {
+    if (!l.completed) continue;
+    let set = completedDatesByHabit.get(l.habitId);
+    if (!set) {
+      set = new Set();
+      completedDatesByHabit.set(l.habitId, set);
+    }
+    set.add(l.date);
+  }
+
   const habitLogMap = new Map(dayHabitLogs.map((l) => [l.habitId, l]));
   const mergedHabits = activeHabits.map((h) => {
     const log = habitLogMap.get(h.id);
+    const completedSet = completedDatesByHabit.get(h.id) ?? new Set<string>();
+    const streak = computeHabitStreak(h.scheduleDays, completedSet, date, 60);
     return {
       ...h,
       targetValue: Number(h.targetValue ?? 1),
       isScheduledToday: h.scheduleDays.includes(weekday),
+      streak,
       log: log
         ? {
             id: log.id,
@@ -226,6 +288,14 @@ todayRoutes.get('/today', async (c) => {
   deadlines.sort((a, b) => a.daysLeft - b.daysLeft);
 
   const latestBodyweight = latestBwRows[0]?.bodyweightKg ?? null;
+  const bwNums = recentBwRows
+    .map((r) => (r.bodyweightKg != null ? Number(r.bodyweightKg) : null))
+    .filter((n): n is number => n != null && !Number.isNaN(n));
+  const bodyweight7dAvg =
+    bwNums.length > 0
+      ? Math.round((bwNums.reduce((a, b) => a + b, 0) / bwNums.length) * 100) / 100
+      : null;
+
   const todayFocusMins = dayFocusRows.reduce((acc, s) => acc + s.durationMins, 0);
   const screenTime = {
     date,
@@ -242,9 +312,47 @@ todayRoutes.get('/today', async (c) => {
         }
       : null;
 
+  const sleepMins = calculateSleepMinutes(
+    dailyLog.sleepStart instanceof Date ? dailyLog.sleepStart.toISOString() : dailyLog.sleepStart,
+    dailyLog.sleepEnd instanceof Date ? dailyLog.sleepEnd.toISOString() : dailyLog.sleepEnd,
+  );
+  const scheduledTodayHabits = mergedHabits.filter((h) => h.isScheduledToday);
+  const todayScoreInput = {
+    top3Done: top3.filter((t) => t.status === 'done').length,
+    top3Total: top3.length,
+    habitsDone: scheduledTodayHabits.filter((h) => h.log?.completed).length,
+    habitsTotal: scheduledTodayHabits.length,
+    sleepLogged: sleepMins != null && sleepMins > 0,
+    waterMl: dailyLog.waterMl ?? 0,
+    waterTargetMl: settings.waterTargetMl ?? 2500,
+    shutdownDone: dailyLog.shutdownDone,
+    focusMins: todayFocusMins,
+    workoutCompleted: todayWorkoutRows.length > 0,
+  };
+  const todayScore = computeDailyScore(todayScoreInput);
+  const todayTier = computeDayTier(todayScoreInput, todayScore);
+
+  const rangeSummaries = await computeRangeDaySummaries(
+    userId,
+    streakLookbackStart,
+    date,
+    settings.waterTargetMl ?? 2500,
+  );
+  const momentumDays: Array<{ date: string; tier: DayTier }> = [];
+  for (let i = 60; i >= 0; i--) {
+    const d = addDays(date, -i);
+    momentumDays.push({
+      date: d,
+      tier: d === date ? todayTier : (rangeSummaries.get(d)?.tier ?? 'empty'),
+    });
+  }
+  const momentum = computeMomentumStats(momentumDays, date);
+  const yesterdayLog = yesterdayLogRows[0];
+
   return c.json({
     date,
     tomorrowDate,
+    yesterdayDate,
     settings,
     dailyLog: {
       ...dailyLog,
@@ -253,6 +361,7 @@ todayRoutes.get('/today', async (c) => {
     activeSleep,
     screenTime,
     latestBodyweightKg: latestBodyweight != null ? Number(latestBodyweight) : null,
+    bodyweight7dAvg,
     habits: mergedHabits,
     top3,
     todayTasks,
@@ -260,6 +369,15 @@ todayRoutes.get('/today', async (c) => {
     backlogCandidates,
     deadlines: deadlines.slice(0, 6),
     todayFocusMins,
+    dailyScore: {
+      score: todayScore,
+      tier: todayTier,
+    },
+    momentum: {
+      ...momentum,
+      yesterdayShutdownDone: Boolean(yesterdayLog?.shutdownDone),
+    },
+    yesterdayNext: yesterdayLog?.reflectionNext?.trim() ?? '',
   });
 });
 

@@ -9,6 +9,7 @@ import type {
   CreateTaskInput,
   CreateVaultNoteInput,
   CreateWorkoutTemplateInput,
+  DayTier,
   ExerciseType,
   FinishWorkoutInput,
   HabitAutoSource,
@@ -84,6 +85,7 @@ export interface HabitWithLogDto {
   active: boolean;
   position: number;
   isScheduledToday: boolean;
+  streak?: number;
   log: {
     id: string;
     value: number;
@@ -183,11 +185,13 @@ export interface ActiveSleepDto {
 export interface TodayPayloadDto {
   date: string;
   tomorrowDate: string;
+  yesterdayDate?: string;
   settings: UserSettingsDto;
   dailyLog: DailyLogDto;
   activeSleep: ActiveSleepDto | null;
   screenTime: { date: string; totalMins: number | null; source: 'manual' | 'telemetry' };
   latestBodyweightKg: number | null;
+  bodyweight7dAvg?: number | null;
   habits: HabitWithLogDto[];
   top3: TaskDto[];
   todayTasks: TaskDto[];
@@ -195,6 +199,105 @@ export interface TodayPayloadDto {
   backlogCandidates: TaskDto[];
   deadlines: DeadlinePillDto[];
   todayFocusMins: number;
+  dailyScore?: {
+    score: number;
+    tier: DayTier;
+  };
+  momentum?: {
+    activeStreak: number;
+    momentum14dPct: number;
+    missedYesterday: boolean;
+    yesterdayShutdownDone: boolean;
+  };
+  yesterdayNext?: string;
+}
+
+export interface CalendarDayCellDto {
+  date: string;
+  score: number;
+  tier: DayTier;
+  top3Done: number;
+  top3Total: number;
+  habitsDone: number;
+  habitsTotal: number;
+  waterMl: number | null;
+  waterTargetMl: number;
+  waterHit: boolean;
+  sleepMins: number | null;
+  sleepQuality: number | null;
+  focusMins: number;
+  phoneMins: number | null;
+  workoutCount: number;
+  prCount: number;
+  shutdownDone: boolean;
+  isFuture: boolean;
+  isToday: boolean;
+  isGraceEditable: boolean;
+}
+
+export interface CalendarPayloadDto {
+  month: string;
+  today: string;
+  yesterday: string;
+  days: CalendarDayCellDto[];
+  summary: {
+    activeStreak: number;
+    momentum14dPct: number;
+    missedYesterday: boolean;
+    fullSweepCount: number;
+    showedUpCount: number;
+    monthAvgScore: number;
+    totalFocusMins: number;
+    totalWorkouts: number;
+    totalPrs: number;
+  };
+}
+
+export interface DayDossierWorkoutDto {
+  id: string;
+  templateName: string;
+  durationMins: number | null;
+  totalSets: number;
+  totalVolumeKg: number;
+  prCount: number;
+  prs: Array<{
+    setId: string;
+    exerciseName: string;
+    weightKg: number | null;
+    reps: number | null;
+    durationSec: number | null;
+    prTypes: string[];
+  }>;
+  notes: string;
+}
+
+export interface DayDossierPayloadDto {
+  date: string;
+  logicalToday: string;
+  isToday: boolean;
+  canGraceEdit: boolean;
+  score: number;
+  tier: DayTier;
+  settings: {
+    weightUnit: WeightUnit;
+    waterTargetMl: number;
+    dayResetHour: number;
+  };
+  dailyLog: DailyLogDto;
+  latestBodyweightKg: number | null;
+  sleepMins: number | null;
+  focusMins: number;
+  focusSessions: Array<{
+    id: string;
+    durationMins: number;
+    mode: string;
+    note: string;
+    startedAt: string;
+  }>;
+  habits: HabitWithLogDto[];
+  top3: TaskDto[];
+  tasks: TaskDto[];
+  workouts: DayDossierWorkoutDto[];
 }
 
 export interface ExerciseDto {
@@ -742,12 +845,20 @@ export const api = {
   deleteWorkout: (id: string) =>
     apiFetch<{ ok: boolean }>(`/workouts/${id}`, { method: 'DELETE' }),
 
-  // Insights
+  // Insights & Interactive Calendar / Day Dossier
   getInsights: (range: '7d' | '30d' | '90d', exerciseId?: string) => {
     const params = new URLSearchParams({ range });
     if (exerciseId) params.set('exerciseId', exerciseId);
     return apiFetch<InsightsPayloadDto>(`/insights?${params.toString()}`);
   },
+
+  getCalendar: (month?: string) =>
+    apiFetch<CalendarPayloadDto>(
+      month ? `/calendar?month=${encodeURIComponent(month)}` : '/calendar',
+    ),
+
+  getDayDossier: (date: string) =>
+    apiFetch<DayDossierPayloadDto>(`/day/${encodeURIComponent(date)}`),
 
   // Gemini Daily OS Coach
   getCoachStatus: () => apiFetch<CoachStatusDto>('/coach/status'),

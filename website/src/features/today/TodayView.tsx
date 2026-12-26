@@ -1,24 +1,30 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, ChevronLeft, ChevronRight, Moon, Sun } from 'lucide-react';
+import { Check, Flame, Moon, Sun } from 'lucide-react';
 import {
   addDays,
-  getLogicalDate,
+  calculateSleepMinutes,
+  computeDailyScore,
+  computeDayTier,
+  getDayPeriod,
+  getRemainingDayMinutes,
   parseWallClockUtcToLocal,
   shouldPromptMorningCheckin,
 } from '@daily-os/shared/domain';
 import { api, type TodayPayloadDto } from '@/lib/api';
 import { useTheme } from '@/app/ThemeProvider';
+import { useFocusTimerActions } from '@/app/FocusTimerProvider';
 import { VitalsStrip } from './VitalsStrip';
 import { ExecutionBento } from './ExecutionBento';
 import { HabitStacks } from './HabitStacks';
 import { ScratchpadRail } from './ScratchpadRail';
 import { GoingToSleepModal, WakeCheckinModal } from './SleepSessionModals';
+import { MorningBriefBanner } from './MorningBriefBanner';
 
 interface TodayViewProps {
   date: string;
-  onChangeDate: (date: string) => void;
   onOpenShutdown: () => void;
+  onReviewYesterday: (yesterdayDate: string) => void;
 }
 
 function formatReadableDate(isoDate: string): string {
@@ -32,13 +38,20 @@ function formatReadableDate(isoDate: string): string {
   });
 }
 
-export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps) {
+export function TodayView({ date, onOpenShutdown, onReviewYesterday }: TodayViewProps) {
   const queryClient = useQueryClient();
   const { theme, toggleTheme } = useTheme();
+  const { startFocus } = useFocusTimerActions();
   const [sleepModalOpen, setSleepModalOpen] = useState(false);
   const [editingSleepStart, setEditingSleepStart] = useState(false);
   const [wakeModalOpen, setWakeModalOpen] = useState(false);
   const [dismissedWakeKey, setDismissedWakeKey] = useState<string | null>(null);
+  const [clockTick, setClockTick] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setClockTick(Date.now()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const todayKey = ['today', date] as const;
 
@@ -48,14 +61,10 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
     placeholderData: keepPreviousData,
   });
 
-  const prefetchDate = (targetDate: string) => {
-    void queryClient.prefetchQuery({
-      queryKey: ['today', targetDate],
-      queryFn: () => api.getToday(targetDate),
-    });
+  const invalidateToday = () => {
+    void queryClient.invalidateQueries({ queryKey: todayKey });
+    void queryClient.invalidateQueries({ queryKey: ['calendar'] });
   };
-
-  const invalidateToday = () => queryClient.invalidateQueries({ queryKey: todayKey });
 
   const dailyLogMutation = useMutation({
     mutationFn: (patch: Record<string, unknown>) => api.upsertDailyLog(date, patch),
@@ -91,6 +100,8 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
             }
           : cur,
       );
+      void queryClient.invalidateQueries({ queryKey: ['calendar'] });
+      void queryClient.invalidateQueries({ queryKey: ['day-dossier', date] });
     },
   });
 
@@ -110,12 +121,21 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
           ...prev,
           habits: prev.habits.map((h) => {
             if (h.id !== habitId) return h;
+            const wasDone = Boolean(h.log?.completed);
             const nextVal =
               payload.value !== undefined ? payload.value : payload.completed ? h.targetValue : 0;
             const nextCompleted =
               payload.completed !== undefined ? payload.completed : nextVal >= h.targetValue;
+            const curStreak = h.streak ?? 0;
+            const nextStreak =
+              nextCompleted && !wasDone
+                ? curStreak + 1
+                : !nextCompleted && wasDone
+                  ? Math.max(0, curStreak - 1)
+                  : curStreak;
             return {
               ...h,
+              streak: nextStreak,
               log: {
                 id: h.log?.id ?? `optimistic-${habitId}`,
                 value: nextVal,
@@ -152,6 +172,8 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
             }
           : cur,
       );
+      void queryClient.invalidateQueries({ queryKey: ['calendar'] });
+      void queryClient.invalidateQueries({ queryKey: ['day-dossier', date] });
     },
   });
 
@@ -173,6 +195,7 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
         return { ...cur, todayTasks: [...cur.todayTasks, created] };
       });
       void queryClient.invalidateQueries({ queryKey: ['tasks'] });
+      void queryClient.invalidateQueries({ queryKey: ['calendar'] });
     },
   });
 
@@ -221,6 +244,8 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
         void invalidateToday();
       }
       void queryClient.invalidateQueries({ queryKey: ['tasks'] });
+      void queryClient.invalidateQueries({ queryKey: ['calendar'] });
+      void queryClient.invalidateQueries({ queryKey: ['day-dossier', date] });
     },
   });
 
@@ -270,13 +295,11 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
         sleepEnd,
         sleepQuality,
       }),
-    onSuccess: async (_res, vars) => {
+    onSuccess: async () => {
       setWakeModalOpen(false);
       setDismissedWakeKey(null);
       await queryClient.invalidateQueries({ queryKey: ['today'] });
-      if (date < vars.targetDate) {
-        onChangeDate(vars.targetDate);
-      }
+      await queryClient.invalidateQueries({ queryKey: ['calendar'] });
     },
   });
 
@@ -297,6 +320,11 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
   const activeSleep = todayQuery.data?.activeSleep ?? null;
   const dayResetHour = todayQuery.data?.settings.dayResetHour ?? 4;
 
+  const nowDate = useMemo(() => new Date(clockTick), [clockTick]);
+  const dayPeriod = getDayPeriod(nowDate, dayResetHour);
+  const remainingMins = getRemainingDayMinutes(nowDate, dayResetHour);
+  const remainingHrs = Math.max(1, Math.ceil(remainingMins / 60));
+
   // Automatically open Good Morning wake check-in when an active sleep session is ready
   useEffect(() => {
     if (!activeSleep || wakeModalOpen) return;
@@ -309,8 +337,7 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
     }
   }, [activeSleep, dayResetHour, dismissedWakeKey, wakeModalOpen]);
 
-  const logicalToday = getLogicalDate(new Date(), dayResetHour);
-  const isViewingToday = date === logicalToday;
+  const isViewingToday = true;
 
   if (todayQuery.isLoading) {
     return (
@@ -344,14 +371,35 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
   const top3Done = data.top3.filter((t) => t.status === 'done').length;
   const scheduledHabits = data.habits.filter((h) => h.isScheduledToday);
   const habitsDone = scheduledHabits.filter((h) => h.log?.completed).length;
-  const totalCoreUnits = data.top3.length + scheduledHabits.length;
-  const completedCoreUnits = top3Done + habitsDone;
-  const dailyCompletionPct =
-    totalCoreUnits > 0 ? Math.round((completedCoreUnits / totalCoreUnits) * 100) : 0;
+  const sleepMins = calculateSleepMinutes(data.dailyLog.sleepStart, data.dailyLog.sleepEnd);
+
+  const liveScoreInput = {
+    top3Done,
+    top3Total: data.top3.length,
+    habitsDone,
+    habitsTotal: scheduledHabits.length,
+    sleepLogged: sleepMins != null && sleepMins > 0,
+    waterMl: data.dailyLog.waterMl ?? 0,
+    waterTargetMl: data.settings.waterTargetMl ?? 2500,
+    shutdownDone: data.dailyLog.shutdownDone,
+    focusMins: data.todayFocusMins,
+  };
+  const dailyCompletionPct = computeDailyScore(liveScoreInput);
+  const liveTier = computeDayTier(liveScoreInput, dailyCompletionPct);
+  const highlightShutdown =
+    !data.dailyLog.shutdownDone &&
+    (dayPeriod === 'evening' || (data.top3.length > 0 && top3Done === data.top3.length));
+  const yesterdayDate = data.yesterdayDate ?? addDays(date, -1);
+  const streak = data.momentum?.activeStreak ?? 0;
+  const momentum14d = data.momentum?.momentum14dPct ?? 0;
+  const top3AlreadyHasNext = Boolean(
+    data.yesterdayNext &&
+      data.top3.some((t) => t.title.toLowerCase() === data.yesterdayNext!.toLowerCase()),
+  );
 
   return (
     <div className="flex flex-col min-h-full">
-      {/* Top Utility Strip */}
+      {/* Top Utility Strip (Locked strictly to Today — minimal & calm) */}
       <header
         style={{
           borderBottom: '1px solid var(--os-border)',
@@ -360,60 +408,53 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
         }}
         className="sticky top-0 z-20 px-4 sm:px-6 lg:px-7 py-3.5 relative"
       >
-        {/* Mobile edge-to-edge daily progress hairline */}
-        {totalCoreUnits > 0 && (
+        {/* Mobile edge-to-edge daily score hairline */}
+        <div
+          className="sm:hidden absolute bottom-0 left-0 right-0 h-[2px] overflow-hidden"
+          style={{ background: 'var(--os-well-bg)' }}
+        >
           <div
-            className="sm:hidden absolute bottom-0 left-0 right-0 h-[2px] overflow-hidden"
-            style={{ background: 'var(--os-well-bg)' }}
-          >
-            <div
-              className="h-full progress-fill"
-              style={{ width: `${dailyCompletionPct}%`, borderRadius: 0 }}
-            />
-          </div>
-        )}
+            className="h-full progress-fill"
+            style={{ width: `${dailyCompletionPct}%`, borderRadius: 0 }}
+          />
+        </div>
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
-            {/* Date Stepper */}
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => onChangeDate(addDays(date, -1))}
-                onMouseEnter={() => prefetchDate(addDays(date, -1))}
-                aria-label="Previous day"
-                className="os-snap p-1.5 well well-interactive cursor-pointer"
-                style={{ color: 'var(--os-ink-muted)' }}
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <h1 className="os-display text-[17px] sm:text-lg px-2" style={{ color: 'var(--os-ink)' }}>
+            {/* Pure Today Date Title (Zero date steppers) */}
+            <div className="flex items-center gap-2.5">
+              <h1 className="os-display text-[17px] sm:text-lg" style={{ color: 'var(--os-ink)' }}>
                 {formatReadableDate(date)}
               </h1>
-              <button
-                type="button"
-                onClick={() => onChangeDate(addDays(date, 1))}
-                onMouseEnter={() => prefetchDate(addDays(date, 1))}
-                aria-label="Next day"
-                className="os-snap p-1.5 well well-interactive cursor-pointer"
-                style={{ color: 'var(--os-ink-muted)' }}
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-              {!isViewingToday && (
-                <button
-                  type="button"
-                  onClick={() => onChangeDate(logicalToday)}
-                  className="os-snap os-mono text-[11px] px-2.5 py-1 well well-interactive cursor-pointer ml-1"
-                  style={{ color: 'var(--os-ink)', borderColor: 'var(--os-border-strong)' }}
+
+              {/* Compact Anti-Guilt Streak · 14D Momentum Pill */}
+              {(streak > 0 || momentum14d > 0) && (
+                <span
+                  className="os-mono text-[11px] px-2.5 py-0.5 rounded-full well inline-flex items-center gap-1.5"
+                  style={{ color: 'var(--os-ink-secondary)' }}
+                  title={`Active streak: ${streak}d · 14-day momentum: ${momentum14d}%`}
                 >
-                  Today
-                </button>
+                  <Flame className="w-3 h-3" style={{ color: streak > 0 ? 'var(--os-signal)' : 'var(--os-ink-dim)' }} />
+                  <strong style={{ color: 'var(--os-ink)' }}>{streak}d</strong>
+                  <span style={{ color: 'var(--os-ink-dim)' }}>·</span>
+                  <span>{momentum14d}%</span>
+                </span>
+              )}
+
+              {/* Subtle Evening Time-Left Whisper */}
+              {dayPeriod === 'evening' && !data.dailyLog.shutdownDone && (
+                <span
+                  className="hidden md:inline os-mono text-[10.5px]"
+                  style={{ color: 'var(--os-ink-dim)' }}
+                  title={`Resets at ${dayResetHour === 0 ? '12:00 AM' : `${dayResetHour}:00 AM`}`}
+                >
+                  {remainingHrs}h left
+                </span>
               )}
             </div>
 
             {/* Upcoming 14-day Deadline Countdown Pills */}
             {data.deadlines.length > 0 && (
-              <div className="hidden sm:flex flex-wrap items-center gap-1.5 text-[11px]">
+              <div className="hidden lg:flex flex-wrap items-center gap-1.5 text-[11px]">
                 {data.deadlines.slice(0, 3).map((d) => {
                   const urgent = d.daysLeft <= 4;
                   return (
@@ -441,24 +482,22 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
             )}
           </div>
 
-          <div className="flex items-center gap-3">
-            {/* Minimalist Daily Completion Progress Meter */}
-            {totalCoreUnits > 0 && (
-              <div
-                className="hidden sm:flex items-center gap-2.5 px-3 py-1.5 well"
-                title={`${completedCoreUnits} of ${totalCoreUnits} daily priorities & habits cleared`}
-              >
-                <div className="w-20 lg:w-24 h-1.5 progress-track">
-                  <div
-                    className="h-full progress-fill"
-                    style={{ width: `${dailyCompletionPct}%` }}
-                  />
-                </div>
-                <span className="os-mono text-[11px] font-medium" style={{ color: 'var(--os-ink-secondary)' }}>
-                  {dailyCompletionPct}%
-                </span>
+          <div className="flex items-center gap-2.5 sm:gap-3">
+            {/* Unified Daily Signal Progress Meter */}
+            <div
+              className="hidden sm:flex items-center gap-2.5 px-3 py-1.5 well"
+              title={`Daily Signal ${dailyCompletionPct}% · Top 3 (${top3Done}/${data.top3.length}) · Habits (${habitsDone}/${scheduledHabits.length}) · Vitals · Shutdown`}
+            >
+              <div className="w-20 lg:w-24 h-1.5 progress-track">
+                <div
+                  className="h-full progress-fill"
+                  style={{ width: `${dailyCompletionPct}%` }}
+                />
               </div>
-            )}
+              <span className="os-mono text-[11px] font-medium" style={{ color: 'var(--os-ink-secondary)' }}>
+                {dailyCompletionPct}%
+              </span>
+            </div>
 
             <button
               type="button"
@@ -474,17 +513,25 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
               type="button"
               onClick={onOpenShutdown}
               className={`os-snap px-3.5 py-2 text-xs font-semibold cursor-pointer flex items-center gap-2 ${
-                data.dailyLog.shutdownDone ? 'shadow-settled' : 'chrome-btn'
+                data.dailyLog.shutdownDone
+                  ? 'shadow-settled'
+                  : highlightShutdown
+                    ? 'chrome-btn'
+                    : 'well well-interactive'
               }`}
               style={{
                 borderRadius: 'var(--os-radius-sm)',
-                color: data.dailyLog.shutdownDone ? 'var(--os-ink-secondary)' : undefined,
+                color: data.dailyLog.shutdownDone
+                  ? 'var(--os-ink-secondary)'
+                  : highlightShutdown
+                    ? undefined
+                    : 'var(--os-ink-secondary)',
               }}
             >
               {data.dailyLog.shutdownDone ? (
                 <>
                   <Check className="w-3.5 h-3.5" style={{ color: 'var(--os-ink)' }} />
-                  <span>Shutdown Done</span>
+                  <span>Day Sealed</span>
                 </>
               ) : (
                 <>
@@ -498,7 +545,35 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
       </header>
 
       {/* Main 12-Col Asymmetric Bento Grid (8-col Workspace + 4-col Quiet Scratchpad Rail) */}
-      <div className="p-4 sm:p-6 lg:p-7 max-w-7xl w-full mx-auto">
+      <div className="p-4 sm:p-6 lg:p-7 max-w-7xl w-full mx-auto space-y-4">
+        <MorningBriefBanner
+          date={date}
+          yesterdayDate={yesterdayDate}
+          dayPeriod={dayPeriod}
+          todayTier={liveTier}
+          yesterdayNext={data.yesterdayNext ?? ''}
+          missedYesterday={Boolean(data.momentum?.missedYesterday)}
+          yesterdayShutdownDone={Boolean(data.momentum?.yesterdayShutdownDone)}
+          canPinTop3={data.top3.length < 3}
+          top3AlreadyHasNext={top3AlreadyHasNext}
+          onPinAsTop3={async (title) => {
+            await createTaskMutation.mutateAsync({
+              title,
+              listName: 'Inbox',
+              scheduledDate: date,
+              isTop3: true,
+              notesMd: '',
+            });
+          }}
+          onStartFocus={(label) =>
+            startFocus({
+              label,
+              pomodoroMins: data.settings.pomodoroMins,
+            })
+          }
+          onReviewYesterday={onReviewYesterday}
+        />
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
           {/* Left + Center Workspace (8 cols) */}
           <div className="lg:col-span-8 space-y-4">
@@ -509,6 +584,8 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
               dailyLog={data.dailyLog}
               activeSleep={data.activeSleep}
               latestBodyweightKg={data.latestBodyweightKg}
+              bodyweight7dAvg={data.bodyweight7dAvg ?? null}
+              todayFocusMins={data.todayFocusMins}
               weightUnit={data.settings.weightUnit}
               waterTargetMl={data.settings.waterTargetMl ?? 2500}
               screenTimeSource={data.screenTime.source}
@@ -563,6 +640,7 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
           <div className="lg:col-span-4 lg:self-stretch">
             <ScratchpadRail
               date={date}
+              dayPeriod={dayPeriod}
               dailyLog={data.dailyLog}
               onSaveDailyLog={async (patch) => {
                 await dailyLogMutation.mutateAsync(patch);

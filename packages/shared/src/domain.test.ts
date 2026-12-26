@@ -3,7 +3,11 @@ import {
   addDays,
   calculateEpley1RM,
   calculateSleepMinutes,
+  computeDailyScore,
+  computeDayTier,
   computeEffectiveLoadKg,
+  computeHabitStreak,
+  computeMomentumStats,
   computeNextRecurrenceDate,
   computeRollingAverage,
   diffDays,
@@ -11,10 +15,12 @@ import {
   extractWorkingGhostSets,
   formatMinutesAsHm,
   formatWaterVolume,
+  getDayPeriod,
   getIsoWeekday,
   getIsoWeekKey,
   getLogicalDate,
   getMonthKey,
+  getRemainingDayMinutes,
   getSleepTargetDate,
   isBedtimeWindow,
   parseQuickTaskInput,
@@ -170,5 +176,109 @@ describe('domain utilities', () => {
       7,
     );
     expect(out[2]!.rollingAvg).toBe(74.2);
+  });
+
+  it('computes unified daily score, redistribution when Top 3 empty, and anti-guilt day tiers', () => {
+    const perfect = {
+      top3Done: 3,
+      top3Total: 3,
+      habitsDone: 4,
+      habitsTotal: 4,
+      sleepLogged: true,
+      waterMl: 2500,
+      waterTargetMl: 2500,
+      shutdownDone: true,
+    };
+    expect(computeDailyScore(perfect)).toBe(100);
+    expect(computeDayTier(perfect)).toBe('full_sweep');
+
+    // Redistributes Top 3 weight cleanly when no Top 3 tasks are scheduled
+    const noTop3 = {
+      top3Done: 0,
+      top3Total: 0,
+      habitsDone: 4,
+      habitsTotal: 4,
+      sleepLogged: true,
+      waterMl: 2500,
+      waterTargetMl: 2500,
+      shutdownDone: true,
+    };
+    expect(computeDailyScore(noTop3)).toBe(100);
+    expect(computeDayTier(noTop3)).toBe('full_sweep');
+
+    // "Showed up" floor: 1 Top 3 done keeps the day active even if habits/vitals incomplete
+    const floorDay = {
+      top3Done: 1,
+      top3Total: 3,
+      habitsDone: 0,
+      habitsTotal: 4,
+      sleepLogged: false,
+      waterMl: 500,
+      waterTargetMl: 2500,
+      shutdownDone: false,
+    };
+    expect(computeDayTier(floorDay)).toBe('showed_up');
+
+    const emptyDay = {
+      top3Done: 0,
+      top3Total: 3,
+      habitsDone: 0,
+      habitsTotal: 4,
+      sleepLogged: false,
+      waterMl: 0,
+      waterTargetMl: 2500,
+      shutdownDone: false,
+    };
+    expect(computeDailyScore(emptyDay)).toBe(0);
+    expect(computeDayTier(emptyDay)).toBe('empty');
+  });
+
+  it('computes anti-guilt active streak, 14d momentum, and missedYesterday accurately', () => {
+    // Today not started yet, but prior 3 days active -> streak stays 3!
+    const statsMorning = computeMomentumStats(
+      [
+        { date: '2026-12-23', tier: 'showed_up' },
+        { date: '2026-12-24', tier: 'strong' },
+        { date: '2026-12-25', tier: 'full_sweep' },
+        { date: '2026-12-26', tier: 'empty' },
+      ],
+      '2026-12-26',
+    );
+    expect(statsMorning.activeStreak).toBe(3);
+    expect(statsMorning.missedYesterday).toBe(false);
+    expect(statsMorning.momentum14dPct).toBe(Math.round((3 / 14) * 100));
+
+    // Yesterday missed, prior history exists -> streak 0, missedYesterday true
+    const statsMissed = computeMomentumStats(
+      [
+        { date: '2026-12-23', tier: 'strong' },
+        { date: '2026-12-24', tier: 'strong' },
+        { date: '2026-12-25', tier: 'empty' },
+        { date: '2026-12-26', tier: 'empty' },
+      ],
+      '2026-12-26',
+    );
+    expect(statsMissed.activeStreak).toBe(0);
+    expect(statsMissed.missedYesterday).toBe(true);
+  });
+
+  it('computes per-habit streaks while respecting unscheduled rest days', () => {
+    // Mon/Wed/Fri habit (1, 3, 5). Today = Sat 2026-12-26 (weekday 6, rest day)
+    // Completed Fri Dec 25, Wed Dec 23, Mon Dec 21 -> streak = 3 (Tue & Thu rest days skipped!)
+    const completed = new Set(['2026-12-25', '2026-12-23', '2026-12-21']);
+    expect(computeHabitStreak([1, 3, 5], completed, '2026-12-26')).toBe(3);
+
+    // If Wed Dec 23 was missed, streak stops at 1 (Fri Dec 25 only)
+    const broken = new Set(['2026-12-25', '2026-12-21']);
+    expect(computeHabitStreak([1, 3, 5], broken, '2026-12-26')).toBe(1);
+  });
+
+  it('resolves day periods and remaining logical day minutes', () => {
+    expect(getDayPeriod(new Date(2026, 11, 26, 8, 30), 4)).toBe('morning');
+    expect(getDayPeriod(new Date(2026, 11, 26, 14, 0), 4)).toBe('midday');
+    expect(getDayPeriod(new Date(2026, 11, 26, 20, 15), 4)).toBe('evening');
+    expect(getDayPeriod(new Date(2026, 11, 26, 1, 30), 4)).toBe('evening');
+    expect(getRemainingDayMinutes(new Date(2026, 11, 26, 22, 0), 4)).toBe(360);
+    expect(getRemainingDayMinutes(new Date(2026, 11, 26, 2, 30), 4)).toBe(90);
   });
 });
