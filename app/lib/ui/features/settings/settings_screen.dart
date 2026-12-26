@@ -62,6 +62,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           weightUnit: patch['weightUnit'] as String?,
           dayResetHour: patch['dayResetHour'] as int?,
           pomodoroMins: patch['pomodoroMins'] as int?,
+          waterTargetMl: patch['waterTargetMl'] as int?,
           theme: patch['theme'] as String?,
           preferTelemetryOverManual: patch['preferTelemetryOverManual'] as bool?,
         );
@@ -280,6 +281,49 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                       borderRadius: BorderRadius.circular(7),
                                     ),
                                     child: Text(u, style: OsTheme.mono(context, size: 11.5, color: active ? p.ink : p.inkMuted)),
+                                  ),
+                                );
+                              }).toList(),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      Divider(color: p.borderSubtle, height: 1),
+                      const SizedBox(height: 16),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('Water Target', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: p.ink)),
+                              Text('Daily hydration goal.', style: TextStyle(fontSize: 12, color: p.inkMuted)),
+                            ],
+                          ),
+                          CarvedWell(
+                            padding: const EdgeInsets.all(2),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: const [2000, 2500, 3000, 3500].map((ml) {
+                                final active = _settings!.waterTargetMl == ml;
+                                final label = '${(ml / 1000).toStringAsFixed(1).replaceFirst('.0', '')}L';
+                                return GestureDetector(
+                                  onTap: () => unawaited(_updateRemote({'waterTargetMl': ml})),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                                    decoration: BoxDecoration(
+                                      color: active ? p.insetActive : Colors.transparent,
+                                      borderRadius: BorderRadius.circular(7),
+                                    ),
+                                    child: Text(
+                                      label,
+                                      style: OsTheme.mono(
+                                        context,
+                                        size: 11,
+                                        color: active ? p.ink : p.inkMuted,
+                                      ),
+                                    ),
                                   ),
                                 );
                               }).toList(),

@@ -72,6 +72,12 @@ void main() {
       expect(DailyOsDate.isBedtimeWindow(DateTime(2026, 12, 26, 20, 0)), isTrue);
       expect(DailyOsDate.isBedtimeWindow(DateTime(2026, 12, 26, 1, 30)), isTrue);
       expect(DailyOsDate.isBedtimeWindow(DateTime(2026, 12, 26, 4, 0)), isFalse);
+
+      expect(DailyOsDate.formatWater(0), '0 ml');
+      expect(DailyOsDate.formatWater(750), '750 ml');
+      expect(DailyOsDate.formatWater(1000), '1L');
+      expect(DailyOsDate.formatWater(1250), '1.25L');
+      expect(DailyOsDate.formatWater(2500), '2.5L');
     });
 
     test('TodayPayload parses activeSleep session cleanly', () {

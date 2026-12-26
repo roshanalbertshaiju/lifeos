@@ -7,6 +7,7 @@ export const updateSettingsSchema = z.object({
   weightUnit: z.enum(['kg', 'lb']).optional(),
   defaultRestSec: z.number().int().min(15).max(600).optional(),
   pomodoroMins: z.number().int().min(5).max(120).optional(),
+  waterTargetMl: z.number().int().min(500).max(10000).optional(),
   theme: z.enum(['dark', 'light', 'system']).optional(),
   preferTelemetryOverManual: z.boolean().optional(),
 });
@@ -17,6 +18,7 @@ export const upsertDailyLogSchema = z.object({
   sleepQuality: z.number().int().min(1).max(5).nullable().optional(),
   phoneMinsManual: z.number().int().min(0).max(1440).nullable().optional(),
   energyScore: z.number().int().min(1).max(5).nullable().optional(),
+  waterMl: z.number().int().min(0).max(20000).nullable().optional(),
   bodyweightKg: z.number().min(20).max(350).nullable().optional(),
   scratchpadMd: z.string().optional(),
   reflectionWin: z.string().optional(),
@@ -129,6 +131,7 @@ export const shutdownCommitSchema = z.object({
     .object({
       phoneMinsManual: z.number().int().min(0).max(1440).nullable().optional(),
       energyScore: z.number().int().min(1).max(5).nullable().optional(),
+      waterMl: z.number().int().min(0).max(20000).nullable().optional(),
       reflectionWin: z.string().optional(),
       reflectionBlocker: z.string().optional(),
       reflectionNext: z.string().optional(),

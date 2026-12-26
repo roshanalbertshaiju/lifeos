@@ -75,6 +75,7 @@ insightsRoutes.get('/insights', async (c) => {
         sleepEnd: dailyLogs.sleepEnd,
         sleepQuality: dailyLogs.sleepQuality,
         phoneMinsManual: dailyLogs.phoneMinsManual,
+        waterMl: dailyLogs.waterMl,
         bodyweightKg: dailyLogs.bodyweightKg,
         reflectionWin: dailyLogs.reflectionWin,
         reflectionBlocker: dailyLogs.reflectionBlocker,
@@ -252,6 +253,21 @@ insightsRoutes.get('/insights', async (c) => {
   }));
   const bodyweightSeries = computeRollingAverage(bodyweightRaw, 7);
 
+  // Hydration series & stats
+  const waterTargetMl = settings.waterTargetMl ?? 2500;
+  const hydrationSeries = dates.map((d) => ({
+    date: d,
+    waterMl: logByDate.get(d)?.waterMl ?? null,
+  }));
+  const loggedWater = hydrationSeries
+    .map((h) => h.waterMl)
+    .filter((v): v is number => v !== null && v > 0);
+  const avgWaterMl =
+    loggedWater.length > 0
+      ? Math.round(loggedWater.reduce((a, b) => a + b, 0) / loggedWater.length)
+      : null;
+  const waterGoalHitDays = loggedWater.filter((v) => v >= waterTargetMl).length;
+
   // Pick requested exercise or first exercise that actually has logged sets
   const exerciseIdsWithSets = new Set(setRows.filter((s) => s.tag !== 'warmup').map((s) => s.exerciseId));
   const requestedExerciseId = c.req.query('exerciseId');
@@ -378,6 +394,12 @@ insightsRoutes.get('/insights', async (c) => {
     },
     bodyweight: {
       series: bodyweightSeries,
+    },
+    hydration: {
+      targetMl: waterTargetMl,
+      avgMl: avgWaterMl,
+      goalHitDays: waterGoalHitDays,
+      series: hydrationSeries,
     },
     weeklyReview: {
       weekKey: getIsoWeekKey(today),

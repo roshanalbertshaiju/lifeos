@@ -43,6 +43,9 @@ shutdownRoutes.post('/shutdown', async (c) => {
   if (dailyLogPatch?.energyScore !== undefined) {
     logUpdates.energyScore = dailyLogPatch.energyScore;
   }
+  if (dailyLogPatch?.waterMl !== undefined) {
+    logUpdates.waterMl = dailyLogPatch.waterMl;
+  }
   if (dailyLogPatch?.reflectionWin !== undefined) {
     logUpdates.reflectionWin = dailyLogPatch.reflectionWin;
   }
@@ -72,6 +75,7 @@ shutdownRoutes.post('/shutdown', async (c) => {
         sleepQuality: null,
         phoneMinsManual: dailyLogPatch?.phoneMinsManual ?? null,
         energyScore: dailyLogPatch?.energyScore ?? null,
+        waterMl: dailyLogPatch?.waterMl ?? null,
         reflectionWin: dailyLogPatch?.reflectionWin ?? '',
         reflectionBlocker: dailyLogPatch?.reflectionBlocker ?? '',
         reflectionNext: dailyLogPatch?.reflectionNext ?? '',

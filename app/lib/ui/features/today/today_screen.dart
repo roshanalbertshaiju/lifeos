@@ -143,6 +143,8 @@ class _TodayScreenState extends State<TodayScreen> {
         clearPhoneMins: patch.containsKey('phoneMinsManual') && patch['phoneMinsManual'] == null,
         energyScore: patch.containsKey('energyScore') ? patch['energyScore'] as int? : null,
         clearEnergyScore: patch.containsKey('energyScore') && patch['energyScore'] == null,
+        waterMl: patch.containsKey('waterMl') ? patch['waterMl'] as int? : null,
+        clearWaterMl: patch.containsKey('waterMl') && patch['waterMl'] == null,
         bodyweightKg: patch.containsKey('bodyweightKg')
             ? (patch['bodyweightKg'] as num?)?.toDouble()
             : null,
@@ -632,7 +634,15 @@ class _TodayScreenState extends State<TodayScreen> {
   Widget _buildVitals(BuildContext context, TodayPayload data, OsPalette p, {required bool isToday}) {
     final log = data.dailyLog;
     final sleepMins = DailyOsDate.sleepMinutes(log.sleepStart, log.sleepEnd);
-    const barHeights = [0.42, 0.56, 0.70, 0.85, 1.0];
+    final waterMl = log.waterMl ?? 0;
+    final waterTarget = data.settings.waterTargetMl > 0 ? data.settings.waterTargetMl : 2500;
+    final waterPct = (waterMl / waterTarget).clamp(0.0, 1.0);
+
+    void adjustWater(int delta) {
+      HapticFeedback.selectionClick();
+      final next = (waterMl + delta).clamp(0, 20000);
+      unawaited(_patchDailyLog({'waterMl': next}));
+    }
 
     return Column(
       children: [
@@ -847,7 +857,89 @@ class _TodayScreenState extends State<TodayScreen> {
         ),
         const SizedBox(height: 10),
 
-        // Phone, Energy, Weight Row
+        // Water & Hydration Monolith
+        ObsidianCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.water_drop_outlined,
+                        size: 14,
+                        color: waterPct >= 1.0 ? p.signal : p.inkMuted,
+                      ),
+                      const SizedBox(width: 6),
+                      const SectionMonoLabel('Water'),
+                    ],
+                  ),
+                  Text(
+                    '${DailyOsDate.formatWater(waterMl)} / ${DailyOsDate.formatWater(waterTarget)}',
+                    style: OsTheme.mono(
+                      context,
+                      size: 11.5,
+                      weight: waterPct >= 1.0 ? FontWeight.w600 : FontWeight.w500,
+                      color: waterPct >= 1.0 ? p.ink : p.inkSecondary,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              MonochromeProgressBar(value: waterPct, height: 5),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  if (waterMl > 0) ...[
+                    CarvedWell(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      onTap: () => adjustWater(-250),
+                      child: Text('-250', style: OsTheme.mono(context, size: 11, color: p.inkDim)),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  Expanded(
+                    child: CarvedWell(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      onTap: () => adjustWater(250),
+                      child: Center(
+                        child: Text(
+                          '+250 ml',
+                          style: OsTheme.mono(context, size: 11.5, color: p.inkSecondary),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: CarvedWell(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      borderColor: p.borderStrong,
+                      onTap: () => adjustWater(500),
+                      child: Center(
+                        child: Text(
+                          '+500 ml',
+                          style: OsTheme.mono(
+                            context,
+                            size: 11.5,
+                            weight: FontWeight.w600,
+                            color: p.ink,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+
+        // Phone & Weight Row
         Row(
           children: [
             Expanded(
@@ -881,60 +973,6 @@ class _TodayScreenState extends State<TodayScreen> {
                           ),
                           Text('min', style: OsTheme.mono(context, size: 10, color: p.inkDim)),
                         ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: ObsidianCard(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const SectionMonoLabel('Energy'),
-                        Text(
-                          '${log.energyScore ?? '–'}/5',
-                          style: OsTheme.mono(context, size: 10, color: p.inkDim),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    CarvedWell(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-                      child: SizedBox(
-                        height: 22,
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            for (var i = 0; i < 5; i++) ...[
-                              Expanded(
-                                child: GestureDetector(
-                                  onTap: () => unawaited(_patchDailyLog({'energyScore': i + 1})),
-                                  child: Align(
-                                    alignment: Alignment.bottomCenter,
-                                    child: AnimatedContainer(
-                                      duration: const Duration(milliseconds: 160),
-                                      height: 22 * barHeights[i],
-                                      decoration: BoxDecoration(
-                                        borderRadius: BorderRadius.circular(3),
-                                        color: (log.energyScore ?? 0) >= i + 1
-                                            ? p.signal
-                                            : p.inkDim.withValues(alpha: 0.25),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              if (i < 4) const SizedBox(width: 4),
-                            ],
-                          ],
-                        ),
                       ),
                     ),
                   ],

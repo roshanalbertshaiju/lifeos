@@ -262,6 +262,14 @@ export function formatMinutesAsHm(totalMinutes: number | null | undefined): stri
   return `${h}h ${String(m).padStart(2, '0')}m`;
 }
 
+/** Formats milliliters concisely (e.g., 0 -> "0 ml", 750 -> "750 ml", 1250 -> "1.25L", 2500 -> "2.5L"). */
+export function formatWaterVolume(ml: number | null | undefined): string {
+  if (ml == null || ml < 0) return '0 ml';
+  if (ml < 1000) return `${Math.round(ml)} ml`;
+  const liters = Math.round((ml / 1000) * 100) / 100;
+  return `${liters}L`;
+}
+
 /** Epley estimated 1RM formula: weight * (1 + reps / 30). */
 export function calculateEpley1RM(weightKg: number, reps: number): number {
   if (reps <= 0 || weightKg <= 0) return 0;

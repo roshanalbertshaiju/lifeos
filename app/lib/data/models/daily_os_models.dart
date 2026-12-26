@@ -20,6 +20,7 @@ class UserSettings {
     required this.weightUnit,
     required this.defaultRestSec,
     required this.pomodoroMins,
+    this.waterTargetMl = 2500,
     required this.theme,
     required this.preferTelemetryOverManual,
   });
@@ -29,6 +30,7 @@ class UserSettings {
   final String weightUnit; // 'kg' | 'lb'
   final int defaultRestSec;
   final int pomodoroMins;
+  final int waterTargetMl;
   final String theme; // 'dark' | 'light'
   final bool preferTelemetryOverManual;
 
@@ -37,6 +39,7 @@ class UserSettings {
     String? weightUnit,
     int? defaultRestSec,
     int? pomodoroMins,
+    int? waterTargetMl,
     String? theme,
     bool? preferTelemetryOverManual,
   }) {
@@ -46,6 +49,7 @@ class UserSettings {
       weightUnit: weightUnit ?? this.weightUnit,
       defaultRestSec: defaultRestSec ?? this.defaultRestSec,
       pomodoroMins: pomodoroMins ?? this.pomodoroMins,
+      waterTargetMl: waterTargetMl ?? this.waterTargetMl,
       theme: theme ?? this.theme,
       preferTelemetryOverManual: preferTelemetryOverManual ?? this.preferTelemetryOverManual,
     );
@@ -58,6 +62,7 @@ class UserSettings {
       weightUnit: (json['weightUnit'] ?? 'kg') as String,
       defaultRestSec: _asInt(json['defaultRestSec']) ?? 90,
       pomodoroMins: _asInt(json['pomodoroMins']) ?? 25,
+      waterTargetMl: _asInt(json['waterTargetMl']) ?? 2500,
       theme: (json['theme'] ?? 'dark') as String,
       preferTelemetryOverManual: (json['preferTelemetryOverManual'] ?? false) as bool,
     );
@@ -72,6 +77,7 @@ class DailyLog {
     required this.sleepQuality,
     required this.phoneMinsManual,
     required this.energyScore,
+    this.waterMl,
     required this.bodyweightKg,
     required this.scratchpadMd,
     required this.reflectionWin,
@@ -86,6 +92,7 @@ class DailyLog {
   final int? sleepQuality;
   final int? phoneMinsManual;
   final int? energyScore;
+  final int? waterMl;
   final double? bodyweightKg;
   final String scratchpadMd;
   final String reflectionWin;
@@ -104,6 +111,8 @@ class DailyLog {
     bool clearPhoneMins = false,
     int? energyScore,
     bool clearEnergyScore = false,
+    int? waterMl,
+    bool clearWaterMl = false,
     double? bodyweightKg,
     bool clearBodyweight = false,
     String? scratchpadMd,
@@ -119,6 +128,7 @@ class DailyLog {
       sleepQuality: clearSleepQuality ? null : (sleepQuality ?? this.sleepQuality),
       phoneMinsManual: clearPhoneMins ? null : (phoneMinsManual ?? this.phoneMinsManual),
       energyScore: clearEnergyScore ? null : (energyScore ?? this.energyScore),
+      waterMl: clearWaterMl ? null : (waterMl ?? this.waterMl),
       bodyweightKg: clearBodyweight ? null : (bodyweightKg ?? this.bodyweightKg),
       scratchpadMd: scratchpadMd ?? this.scratchpadMd,
       reflectionWin: reflectionWin ?? this.reflectionWin,
@@ -136,6 +146,7 @@ class DailyLog {
       sleepQuality: _asInt(json['sleepQuality']),
       phoneMinsManual: _asInt(json['phoneMinsManual']),
       energyScore: _asInt(json['energyScore']),
+      waterMl: _asInt(json['waterMl']),
       bodyweightKg: _asDouble(json['bodyweightKg']),
       scratchpadMd: (json['scratchpadMd'] ?? '') as String,
       reflectionWin: (json['reflectionWin'] ?? '') as String,
@@ -1200,6 +1211,44 @@ class WeeklyReviewData {
   }
 }
 
+class HydrationPoint {
+  const HydrationPoint({required this.date, required this.waterMl});
+  final String date;
+  final int? waterMl;
+
+  factory HydrationPoint.fromJson(Map<String, dynamic> json) {
+    return HydrationPoint(
+      date: (json['date'] ?? '') as String,
+      waterMl: _asInt(json['waterMl']),
+    );
+  }
+}
+
+class HydrationStats {
+  const HydrationStats({
+    required this.targetMl,
+    required this.avgMl,
+    required this.goalHitDays,
+    required this.series,
+  });
+
+  final int targetMl;
+  final int? avgMl;
+  final int goalHitDays;
+  final List<HydrationPoint> series;
+
+  factory HydrationStats.fromJson(Map<String, dynamic> json) {
+    return HydrationStats(
+      targetMl: _asInt(json['targetMl']) ?? 2500,
+      avgMl: _asInt(json['avgMl']),
+      goalHitDays: _asInt(json['goalHitDays']) ?? 0,
+      series: ((json['series'] as List<dynamic>?) ?? const [])
+          .map((e) => HydrationPoint.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+}
+
 class InsightsPayload {
   const InsightsPayload({
     required this.range,
@@ -1216,6 +1265,7 @@ class InsightsPayload {
     required this.strengthExercises,
     required this.strengthSeries,
     required this.bodyweightSeries,
+    this.hydration,
     required this.weeklyReview,
   });
 
@@ -1233,6 +1283,7 @@ class InsightsPayload {
   final List<StrengthExerciseOption> strengthExercises;
   final List<StrengthPoint> strengthSeries;
   final List<BodyweightPoint> bodyweightSeries;
+  final HydrationStats? hydration;
   final WeeklyReviewData weeklyReview;
 
   factory InsightsPayload.fromJson(Map<String, dynamic> json) {
@@ -1241,6 +1292,7 @@ class InsightsPayload {
     final habits = (json['habits'] as Map<String, dynamic>?) ?? const {};
     final strength = (json['strength'] as Map<String, dynamic>?) ?? const {};
     final bw = (json['bodyweight'] as Map<String, dynamic>?) ?? const {};
+    final hydrationRaw = json['hydration'];
 
     return InsightsPayload(
       range: (json['range'] ?? '30d') as String,

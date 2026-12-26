@@ -83,7 +83,13 @@ export async function ensureDbReady(): Promise<void> {
     const check = await pgliteClient.query<{ exists: string | null }>(
       `SELECT to_regclass('public.daily_logs') AS exists;`,
     );
-    if (check.rows[0]?.exists) return;
+    if (check.rows[0]?.exists) {
+      await pgliteClient.exec(
+        `ALTER TABLE "daily_logs" ADD COLUMN IF NOT EXISTS "water_ml" integer;
+         ALTER TABLE "user_settings" ADD COLUMN IF NOT EXISTS "water_target_ml" integer DEFAULT 2500 NOT NULL;`,
+      );
+      return;
+    }
 
     const drizzleDir = path.join(repoRoot, 'drizzle');
     const sqlFiles = fs

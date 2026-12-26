@@ -16,6 +16,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { formatWaterVolume } from '@daily-os/shared/domain';
 import { api } from '@/lib/api';
 import { ObsidianTile } from '@/components/ObsidianTile';
 
@@ -721,6 +722,61 @@ export function InsightsView() {
           </div>
         </ObsidianTile>
       </div>
+
+      {/* ROW 4: Daily Hydration vs Target */}
+      {data.hydration && (
+        <ObsidianTile className="p-5 space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div
+                className="os-mono text-[11px] uppercase tracking-[0.08em]"
+                style={{ color: 'var(--os-ink-muted)' }}
+              >
+                Hydration · Daily Intake vs {formatWaterVolume(data.hydration.targetMl)} Target
+              </div>
+              <div className="flex items-baseline gap-3 mt-1">
+                <span className="os-display os-mono text-xl" style={{ color: 'var(--os-ink)' }}>
+                  {data.hydration.avgMl != null ? `${formatWaterVolume(data.hydration.avgMl)} avg` : '—'}
+                </span>
+                <span className="os-mono text-[11px]" style={{ color: 'var(--os-ink-dim)' }}>
+                  {data.hydration.goalHitDays} goal {data.hydration.goalHitDays === 1 ? 'day' : 'days'} hit
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="h-44 w-full well p-2">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={data.hydration.series} margin={{ top: 8, right: 12, left: -16, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke={GRID_STROKE} vertical={false} />
+                <XAxis dataKey="date" tickFormatter={shortDate} stroke={AXIS_TICK_COLOR} fontSize={11} tickLine={false} axisLine={false} />
+                <YAxis stroke={AXIS_TICK_COLOR} fontSize={11} tickLine={false} axisLine={false} tickFormatter={(v) => `${Math.round(Number(v) / 100) / 10}L`} />
+                <Tooltip
+                  contentStyle={TOOLTIP_STYLE}
+                  formatter={(value: unknown) => [formatWaterVolume(Number(value)), 'Water']}
+                />
+                <ReferenceLine
+                  y={data.hydration.targetMl}
+                  stroke="rgba(255, 255, 255, 0.35)"
+                  strokeDasharray="4 4"
+                />
+                <Bar dataKey="waterMl" name="Water" radius={[4, 4, 0, 0]} isAnimationActive={false}>
+                  {data.hydration.series.map((entry) => {
+                    const hit = (entry.waterMl ?? 0) >= data.hydration!.targetMl;
+                    return (
+                      <Cell
+                        key={entry.date}
+                        fill={hit ? '#F2F2F5' : '#7C7C88'}
+                        fillOpacity={entry.waterMl ? (hit ? 0.92 : 0.55) : 0.15}
+                      />
+                    );
+                  })}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </ObsidianTile>
+      )}
     </div>
   );
 }

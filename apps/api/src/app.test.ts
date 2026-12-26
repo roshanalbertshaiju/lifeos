@@ -431,7 +431,7 @@ describe('Daily OS Milestone 1 API', () => {
       sleepStart: '2026-12-29T23:15:00.000Z',
     });
 
-    // Morning wake-up check-in saves sleepEnd + sleepQuality
+    // Morning wake-up check-in saves sleepEnd + sleepQuality + waterMl
     const wakeRes = await app.request(`/api/daily-logs/${morningDate}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -439,6 +439,7 @@ describe('Daily OS Milestone 1 API', () => {
         sleepStart: '2026-12-29T23:15:00.000Z',
         sleepEnd: '2026-12-30T07:05:00.000Z',
         sleepQuality: 4,
+        waterMl: 2500,
       }),
     });
     expect(wakeRes.status).toBe(200);
@@ -448,5 +449,7 @@ describe('Daily OS Milestone 1 API', () => {
     expect(morningAfter.activeSleep).toBeNull();
     expect(morningAfter.dailyLog.sleepQuality).toBe(4);
     expect(morningAfter.dailyLog.sleepEnd).toBe('2026-12-30T07:05:00.000Z');
+    expect(morningAfter.dailyLog.waterMl).toBe(2500);
+    expect(morningAfter.settings.waterTargetMl).toBe(2500);
   });
 });

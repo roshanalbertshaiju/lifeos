@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Moon, Sun } from 'lucide-react';
+import { Droplets, Minus, Moon, Sun } from 'lucide-react';
 import {
   addDays,
   calculateSleepMinutes,
   formatMinutesAsHm,
+  formatWaterVolume,
   isBedtimeWindow,
   parseWallClockUtcToLocal,
 } from '@daily-os/shared/domain';
@@ -18,6 +19,7 @@ interface VitalsStripProps {
   activeSleep: ActiveSleepDto | null;
   latestBodyweightKg: number | null;
   weightUnit: 'kg' | 'lb';
+  waterTargetMl: number;
   screenTimeSource: 'manual' | 'telemetry';
   onPatchDailyLog: (patch: Record<string, unknown>) => void;
   onOpenGoingToSleep: (editing?: boolean) => void;
@@ -52,8 +54,6 @@ function buildSleepWindowIso(date: string, bedTime: string, wakeTime: string): {
   return { sleepStart: start.toISOString(), sleepEnd: end.toISOString() };
 }
 
-const ENERGY_BAR_HEIGHTS = [42, 56, 70, 85, 100];
-
 export function VitalsStrip({
   date,
   isViewingToday,
@@ -62,6 +62,7 @@ export function VitalsStrip({
   activeSleep,
   latestBodyweightKg,
   weightUnit,
+  waterTargetMl,
   screenTimeSource,
   onPatchDailyLog,
   onOpenGoingToSleep,
@@ -376,52 +377,71 @@ export function VitalsStrip({
         </label>
       </ObsidianTile>
 
-      {/* Energy Score 1-5 Precision Bar Gauge (2 cols desktop) */}
-      <ObsidianTile className="p-4 col-span-1 lg:col-span-2 flex flex-col justify-between gap-3">
-        <div className="flex items-center justify-between gap-1">
-          <span
-            className="os-mono text-[11px] uppercase tracking-[0.08em]"
-            style={{ color: 'var(--os-ink-muted)' }}
-          >
-            Energy
-          </span>
-          <span className="os-mono text-[11px]" style={{ color: 'var(--os-ink-dim)' }}>
-            {dailyLog.energyScore ?? '–'}/5
-          </span>
-        </div>
-        <div
-          className="well px-2.5 py-2 flex items-end justify-between gap-1.5 h-[36px]"
-          role="group"
-          aria-label="Energy level"
-        >
-          {[1, 2, 3, 4, 5].map((n, idx) => {
-            const active = (dailyLog.energyScore ?? 0) >= n;
-            return (
-              <button
-                key={n}
-                type="button"
-                onClick={() => onPatchDailyLog({ energyScore: n })}
-                aria-label={`Energy ${n}`}
-                aria-pressed={active}
-                title={`Set energy ${n}/5`}
-                className="os-snap flex-1 h-full flex items-end cursor-pointer group"
-              >
-                <span
-                  className="w-full rounded-[3px] transition-all duration-150"
-                  style={{
-                    height: `${ENERGY_BAR_HEIGHTS[idx]}%`,
-                    background: active ? 'var(--os-signal)' : 'rgba(255, 255, 255, 0.08)',
-                    boxShadow: active ? '0 0 8px rgba(255, 255, 255, 0.22)' : 'none',
-                  }}
-                />
-              </button>
-            );
-          })}
-        </div>
-      </ObsidianTile>
+      {/* Water & Hydration (3 cols desktop, 1 col mobile) */}
+      {(() => {
+        const waterMl = dailyLog.waterMl ?? 0;
+        const target = waterTargetMl > 0 ? waterTargetMl : 2500;
+        const pct = Math.min(100, Math.round((waterMl / target) * 100));
+        const adjustWater = (delta: number) => {
+          const next = Math.max(0, Math.min(20000, waterMl + delta));
+          onPatchDailyLog({ waterMl: next });
+        };
 
-      {/* Bodyweight (3 cols desktop, full width mobile) */}
-      <ObsidianTile className="p-4 col-span-2 lg:col-span-3 flex lg:flex-col items-center lg:items-stretch justify-between gap-3">
+        return (
+          <ObsidianTile className="p-4 col-span-1 lg:col-span-3 flex flex-col justify-between gap-2.5">
+            <div className="flex items-center justify-between gap-1">
+              <span
+                className="os-mono text-[11px] uppercase tracking-[0.08em] flex items-center gap-1"
+                style={{ color: 'var(--os-ink-muted)' }}
+              >
+                <Droplets className="w-3 h-3" style={{ color: pct >= 100 ? 'var(--os-signal)' : 'var(--os-ink-dim)' }} />
+                <span>Water</span>
+              </span>
+              <span className="os-mono text-[10.5px]" style={{ color: pct >= 100 ? 'var(--os-ink)' : 'var(--os-ink-dim)' }}>
+                {formatWaterVolume(waterMl)} / {formatWaterVolume(target)}
+              </span>
+            </div>
+
+            <div className="h-1.5 progress-track">
+              <div className="h-full progress-fill" style={{ width: `${pct}%` }} />
+            </div>
+
+            <div className="flex items-center gap-1">
+              {waterMl > 0 && (
+                <button
+                  type="button"
+                  onClick={() => adjustWater(-250)}
+                  aria-label="Subtract 250 ml water"
+                  title="-250 ml"
+                  className="os-snap p-1.5 well well-interactive cursor-pointer shrink-0"
+                  style={{ color: 'var(--os-ink-dim)' }}
+                >
+                  <Minus className="w-3 h-3" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => adjustWater(250)}
+                className="os-snap os-mono text-[11px] flex-1 py-1 well well-interactive cursor-pointer text-center"
+                style={{ color: 'var(--os-ink-secondary)' }}
+              >
+                +250
+              </button>
+              <button
+                type="button"
+                onClick={() => adjustWater(500)}
+                className="os-snap os-mono text-[11px] flex-1 py-1 well well-interactive cursor-pointer text-center"
+                style={{ color: 'var(--os-ink)', borderColor: 'var(--os-border-strong)' }}
+              >
+                +500
+              </button>
+            </div>
+          </ObsidianTile>
+        );
+      })()}
+
+      {/* Bodyweight (2 cols desktop, full width mobile) */}
+      <ObsidianTile className="p-4 col-span-2 lg:col-span-2 flex lg:flex-col items-center lg:items-stretch justify-between gap-3">
         <span
           className="os-mono text-[11px] uppercase tracking-[0.08em]"
           style={{ color: 'var(--os-ink-muted)' }}

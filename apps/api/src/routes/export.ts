@@ -111,7 +111,7 @@ exportRoutes.get('/export', async (c) => {
       '',
       `- Sleep Quality: ${log.sleepQuality ?? '—'}/5`,
       `- Phone (manual): ${log.phoneMinsManual ?? '—'} mins`,
-      `- Energy: ${log.energyScore ?? '—'}/5`,
+      `- Water: ${log.waterMl != null ? `${log.waterMl} ml` : '—'}`,
       `- Bodyweight: ${log.bodyweightKg ?? '—'} kg`,
       `- Shutdown Done: ${log.shutdownDone ? 'Yes' : 'No'}`,
       '',

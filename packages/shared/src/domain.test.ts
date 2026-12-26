@@ -10,6 +10,7 @@ import {
   evaluateSetPRs,
   extractWorkingGhostSets,
   formatMinutesAsHm,
+  formatWaterVolume,
   getIsoWeekday,
   getIsoWeekKey,
   getLogicalDate,
@@ -101,6 +102,12 @@ describe('domain utilities', () => {
     expect(isBedtimeWindow(new Date(2026, 11, 26, 20, 0, 0), 4)).toBe(true);
     expect(isBedtimeWindow(new Date(2026, 11, 26, 1, 30, 0), 4)).toBe(true);
     expect(isBedtimeWindow(new Date(2026, 11, 26, 4, 0, 0), 4)).toBe(false);
+
+    expect(formatWaterVolume(0)).toBe('0 ml');
+    expect(formatWaterVolume(750)).toBe('750 ml');
+    expect(formatWaterVolume(1000)).toBe('1L');
+    expect(formatWaterVolume(1250)).toBe('1.25L');
+    expect(formatWaterVolume(2500)).toBe('2.5L');
   });
 
   it('computes Epley 1RM accurately', () => {

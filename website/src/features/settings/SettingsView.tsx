@@ -145,6 +145,37 @@ export function SettingsView() {
           <div className="flex items-center justify-between gap-4 pt-4" style={{ borderTop: '1px solid var(--os-border-subtle)' }}>
             <div className="space-y-0.5">
               <div className="font-medium text-[14px]" style={{ color: 'var(--os-ink)' }}>
+                Daily Water Target (ml)
+              </div>
+              <div style={{ color: 'var(--os-ink-muted)' }}>Hydration goal tracked on Today &amp; Insights.</div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {[2000, 2500, 3000, 3500].map((ml) => {
+                const active = (s.waterTargetMl ?? 2500) === ml;
+                return (
+                  <button
+                    key={ml}
+                    type="button"
+                    onClick={() => updateMutation.mutate({ waterTargetMl: ml })}
+                    className={`os-snap os-mono px-2.5 py-1 rounded-[7px] cursor-pointer ${
+                      active ? 'shadow-item font-medium' : 'well well-interactive'
+                    }`}
+                    style={{
+                      background: active ? 'var(--os-inset-active)' : undefined,
+                      color: active ? 'var(--os-ink)' : 'var(--os-ink-muted)',
+                      borderColor: active ? 'var(--os-border-strong)' : undefined,
+                    }}
+                  >
+                    {ml / 1000}L
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-4 pt-4" style={{ borderTop: '1px solid var(--os-border-subtle)' }}>
+            <div className="space-y-0.5">
+              <div className="font-medium text-[14px]" style={{ color: 'var(--os-ink)' }}>
                 Pomodoro Default (mins)
               </div>
               <div style={{ color: 'var(--os-ink-muted)' }}>Default countdown for Focus Timer sessions.</div>

@@ -32,7 +32,7 @@ class _ShutdownSheetContentState extends State<_ShutdownSheetContent> {
   int _step = 1;
   late final Map<String, String> _triage;
   late final TextEditingController _phoneCtrl;
-  int? _energy;
+  int _waterMl = 0;
   late final List<String> _selectedTop3Ids;
   final List<String> _newTop3Titles = [];
   final TextEditingController _newTop3Ctrl = TextEditingController();
@@ -54,7 +54,7 @@ class _ShutdownSheetContentState extends State<_ShutdownSheetContent> {
     _phoneCtrl = TextEditingController(
       text: widget.todayData.dailyLog.phoneMinsManual?.toString() ?? '',
     );
-    _energy = widget.todayData.dailyLog.energyScore;
+    _waterMl = widget.todayData.dailyLog.waterMl ?? 0;
     _selectedTop3Ids = widget.todayData.tomorrowTop3.map((t) => t.id).toList();
     final now = DateTime.now();
     _bedtimeLocal = DateTime(now.year, now.month, now.day, now.hour, now.minute);
@@ -94,7 +94,7 @@ class _ShutdownSheetContentState extends State<_ShutdownSheetContent> {
             .toList(),
         'dailyLogPatch': {
           'phoneMinsManual': ?parsedPhone,
-          'energyScore': ?_energy,
+          'waterMl': _waterMl,
         },
         'tomorrowTop3Ids': _selectedTop3Ids,
         'tomorrowNewTop3Titles': _newTop3Titles,
@@ -329,36 +329,47 @@ class _ShutdownSheetContentState extends State<_ShutdownSheetContent> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const SectionMonoLabel('Energy (1–5)'),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const SectionMonoLabel('Water'),
+                        Text(
+                          '${DailyOsDate.formatWater(_waterMl)} / ${DailyOsDate.formatWater(widget.todayData.settings.waterTargetMl)}',
+                          style: OsTheme.mono(context, size: 10.5, weight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
                     const SizedBox(height: 8),
                     Row(
                       children: [
-                        for (var n = 1; n <= 5; n++) ...[
+                        for (final opt in const [('-250', -250), ('+250', 250), ('+500', 500)]) ...[
                           Expanded(
                             child: GestureDetector(
-                              onTap: () => setState(() => _energy = n),
+                              onTap: () => setState(() {
+                                _waterMl = (_waterMl + opt.$2).clamp(0, 20000);
+                              }),
                               child: Container(
                                 height: 28,
                                 alignment: Alignment.center,
                                 decoration: BoxDecoration(
-                                  color: (_energy ?? 0) >= n ? p.insetActive : p.canvas,
+                                  color: opt.$2 > 0 ? p.insetActive : p.canvas,
                                   borderRadius: BorderRadius.circular(6),
                                   border: Border.all(
-                                    color: _energy == n ? p.borderStrong : p.border,
+                                    color: opt.$2 == 500 ? p.borderStrong : p.border,
                                   ),
                                 ),
                                 child: Text(
-                                  '$n',
+                                  opt.$1,
                                   style: OsTheme.mono(
                                     context,
-                                    size: 11,
-                                    color: (_energy ?? 0) >= n ? p.ink : p.inkDim,
+                                    size: 10.5,
+                                    color: opt.$2 > 0 ? p.ink : p.inkDim,
                                   ),
                                 ),
                               ),
                             ),
                           ),
-                          if (n < 5) const SizedBox(width: 4),
+                          if (opt.$1 != '+500') const SizedBox(width: 4),
                         ],
                       ],
                     ),

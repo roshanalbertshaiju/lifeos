@@ -125,6 +125,7 @@ todayRoutes.get('/today', async (c) => {
     sleepQuality: null,
     phoneMinsManual: null,
     energyScore: null,
+    waterMl: null,
     bodyweightKg: null,
     scratchpadMd: '',
     reflectionWin: '',
@@ -285,6 +286,7 @@ todayRoutes.put('/daily-logs/:date', async (c) => {
   if (data.sleepQuality !== undefined) patch.sleepQuality = data.sleepQuality;
   if (data.phoneMinsManual !== undefined) patch.phoneMinsManual = data.phoneMinsManual;
   if (data.energyScore !== undefined) patch.energyScore = data.energyScore;
+  if (data.waterMl !== undefined) patch.waterMl = data.waterMl;
   if (data.bodyweightKg !== undefined) {
     patch.bodyweightKg = data.bodyweightKg === null ? null : data.bodyweightKg.toFixed(2);
   }
@@ -305,6 +307,7 @@ todayRoutes.put('/daily-logs/:date', async (c) => {
       sleepQuality: data.sleepQuality ?? null,
       phoneMinsManual: data.phoneMinsManual ?? null,
       energyScore: data.energyScore ?? null,
+      waterMl: data.waterMl ?? null,
       bodyweightKg: data.bodyweightKg != null ? data.bodyweightKg.toFixed(2) : null,
       scratchpadMd: data.scratchpadMd ?? '',
       reflectionWin: data.reflectionWin ?? '',

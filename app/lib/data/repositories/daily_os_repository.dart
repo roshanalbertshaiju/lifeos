@@ -46,6 +46,15 @@ class DailyOsDate {
     return '${h}h ${m.toString().padLeft(2, '0')}m';
   }
 
+  /// Formats water volume cleanly (e.g., 0 -> "0 ml", 750 -> "750 ml", 1250 -> "1.25L", 2500 -> "2.5L").
+  static String formatWater(int? ml) {
+    if (ml == null || ml <= 0) return '0 ml';
+    if (ml < 1000) return '$ml ml';
+    final liters = ml / 1000.0;
+    final s = liters.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
+    return '${s}L';
+  }
+
   static String formatClockUtc(String? iso) {
     if (iso == null) return '--:--';
     final d = DateTime.tryParse(iso)?.toUtc();

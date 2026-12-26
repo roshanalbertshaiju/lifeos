@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Check, Moon, Plus } from 'lucide-react';
-import { getSleepTargetDate, resolveBedtimeLocal, toWallClockUtcIso } from '@daily-os/shared/domain';
+import { Check, Droplets, Moon, Plus } from 'lucide-react';
+import {
+  formatWaterVolume,
+  getSleepTargetDate,
+  resolveBedtimeLocal,
+  toWallClockUtcIso,
+} from '@daily-os/shared/domain';
 import { api, type TodayPayloadDto } from '@/lib/api';
 
 interface ShutdownModalProps {
@@ -17,7 +22,7 @@ export function ShutdownModal({ open, onClose, todayData }: ShutdownModalProps) 
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [triageMap, setTriageMap] = useState<Record<string, TriageAction>>({});
   const [phoneMins, setPhoneMins] = useState('');
-  const [energy, setEnergy] = useState<number | null>(null);
+  const [waterMl, setWaterMl] = useState<number>(0);
   const [selectedTop3Ids, setSelectedTop3Ids] = useState<string[]>([]);
   const [newTop3Titles, setNewTop3Titles] = useState<string[]>([]);
   const [newTitleInput, setNewTitleInput] = useState('');
@@ -41,7 +46,7 @@ export function ShutdownModal({ open, onClose, todayData }: ShutdownModalProps) 
     setPhoneMins(
       todayData.dailyLog.phoneMinsManual != null ? String(todayData.dailyLog.phoneMinsManual) : '',
     );
-    setEnergy(todayData.dailyLog.energyScore);
+    setWaterMl(todayData.dailyLog.waterMl ?? 0);
     setSelectedTop3Ids(todayData.tomorrowTop3.map((t) => t.id));
     setNewTop3Titles([]);
     setNewTitleInput('');
@@ -113,7 +118,7 @@ export function ShutdownModal({ open, onClose, todayData }: ShutdownModalProps) 
       })),
       dailyLogPatch: {
         phoneMinsManual: parsedPhone != null && !Number.isNaN(parsedPhone) ? parsedPhone : undefined,
-        energyScore: energy ?? undefined,
+        waterMl,
       },
       tomorrowTop3Ids: selectedTop3Ids,
       tomorrowNewTop3Titles: newTop3Titles,
@@ -253,28 +258,36 @@ export function ShutdownModal({ open, onClose, todayData }: ShutdownModalProps) 
               </div>
 
               <div className="p-3.5 well space-y-2">
-                <span className="block os-mono text-[10px] uppercase tracking-[0.08em]" style={{ color: 'var(--os-ink-muted)' }}>
-                  Energy Score (1–5)
-                </span>
+                <div className="flex items-center justify-between gap-1">
+                  <span
+                    className="os-mono text-[10px] uppercase tracking-[0.08em] flex items-center gap-1"
+                    style={{ color: 'var(--os-ink-muted)' }}
+                  >
+                    <Droplets className="w-3 h-3" />
+                    <span>Water</span>
+                  </span>
+                  <span className="os-mono text-[11px] font-semibold" style={{ color: 'var(--os-ink)' }}>
+                    {formatWaterVolume(waterMl)} / {formatWaterVolume(todayData.settings.waterTargetMl ?? 2500)}
+                  </span>
+                </div>
                 <div className="flex items-center gap-1.5">
-                  {[1, 2, 3, 4, 5].map((n) => {
-                    const active = (energy ?? 0) >= n;
-                    return (
-                      <button
-                        key={n}
-                        type="button"
-                        onClick={() => setEnergy(n)}
-                        className="os-snap flex-1 h-7 rounded-[6px] os-mono cursor-pointer font-medium"
-                        style={{
-                          background: active ? 'var(--os-inset-active)' : 'var(--os-well-bg)',
-                          color: active ? 'var(--os-ink)' : 'var(--os-ink-dim)',
-                          border: `1px solid ${energy === n ? 'var(--os-border-strong)' : 'var(--os-border)'}`,
-                        }}
-                      >
-                        {n}
-                      </button>
-                    );
-                  })}
+                  {[
+                    ['-250', -250],
+                    ['+250', 250],
+                    ['+500', 500],
+                  ].map(([label, delta]) => (
+                    <button
+                      key={label as string}
+                      type="button"
+                      onClick={() => setWaterMl((cur) => Math.max(0, Math.min(20000, cur + (delta as number))))}
+                      className="os-snap flex-1 h-7 rounded-[6px] os-mono cursor-pointer font-medium well well-interactive"
+                      style={{
+                        color: (delta as number) > 0 ? 'var(--os-ink)' : 'var(--os-ink-muted)',
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
                 </div>
               </div>
             </div>

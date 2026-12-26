@@ -49,6 +49,7 @@ export interface UserSettingsDto {
   weightUnit: WeightUnit;
   defaultRestSec: number;
   pomodoroMins: number;
+  waterTargetMl: number;
   theme: ThemePreference;
   preferTelemetryOverManual: boolean;
 }
@@ -60,6 +61,7 @@ export interface DailyLogDto {
   sleepQuality: number | null;
   phoneMinsManual: number | null;
   energyScore: number | null;
+  waterMl: number | null;
   bodyweightKg: number | null;
   scratchpadMd: string;
   reflectionWin: string;
@@ -340,6 +342,12 @@ export interface InsightsPayloadDto {
   bodyweight: {
     series: Array<{ date: string; value: number | null; rollingAvg: number | null }>;
   };
+  hydration?: {
+    targetMl: number;
+    avgMl: number | null;
+    goalHitDays: number;
+    series: Array<{ date: string; waterMl: number | null }>;
+  };
   weeklyReview: {
     weekKey: string;
     fromDate: string;
@@ -443,6 +451,7 @@ export const api = {
           sleepQuality: payload.sleepQuality ?? null,
           phoneMinsManual: payload.phoneMinsManual ?? null,
           energyScore: payload.energyScore ?? null,
+          waterMl: payload.waterMl ?? null,
           bodyweightKg: payload.bodyweightKg ?? null,
           scratchpadMd: payload.scratchpadMd ?? '',
           reflectionWin: payload.reflectionWin ?? '',

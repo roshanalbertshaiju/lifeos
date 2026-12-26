@@ -510,6 +510,7 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
               activeSleep={data.activeSleep}
               latestBodyweightKg={data.latestBodyweightKg}
               weightUnit={data.settings.weightUnit}
+              waterTargetMl={data.settings.waterTargetMl ?? 2500}
               screenTimeSource={data.screenTime.source}
               onPatchDailyLog={(patch) => dailyLogMutation.mutate(patch)}
               onOpenGoingToSleep={(editing = false) => {

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../../data/models/daily_os_models.dart';
+import '../../../data/repositories/daily_os_repository.dart';
 import '../../core/app_controller.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
@@ -462,6 +463,49 @@ class _InsightsScreenState extends State<InsightsScreen> {
               ],
             ),
           ),
+
+          if (data.hydration != null) ...[
+            const SizedBox(height: 14),
+            ObsidianCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      SectionMonoLabel(
+                        'Hydration · ${DailyOsDate.formatWater(data.hydration!.targetMl)} Goal',
+                      ),
+                      Text(
+                        data.hydration!.avgMl != null
+                            ? '${DailyOsDate.formatWater(data.hydration!.avgMl)} avg · ${data.hydration!.goalHitDays}d hit'
+                            : '—',
+                        style: OsTheme.mono(context, size: 11.5, color: p.inkSecondary),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  CarvedWell(
+                    padding: const EdgeInsets.all(10),
+                    child: SizedBox(
+                      height: 125,
+                      child: MonochromeTrendChart(
+                        primaryValues: data.hydration!.series
+                            .map((e) => e.waterMl != null ? e.waterMl! / 1000.0 : null)
+                            .toList(),
+                        highlightIndices: {
+                          for (var i = 0; i < data.hydration!.series.length; i++)
+                            if ((data.hydration!.series[i].waterMl ?? 0) >=
+                                data.hydration!.targetMl)
+                              i,
+                        },
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );
