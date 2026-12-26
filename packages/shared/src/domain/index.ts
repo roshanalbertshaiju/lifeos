@@ -242,6 +242,19 @@ export function shouldPromptMorningCheckin(
   return logicalToday >= targetDate && now.getHours() >= dayResetHour;
 }
 
+/**
+ * Returns true during the evening/late-night bedtime window (default 20:00 until dayResetHour),
+ * so the "Going to Sleep" CTA stays out of the way during daytime hours.
+ */
+export function isBedtimeWindow(
+  now: Date = new Date(),
+  dayResetHour = 4,
+  bedtimeStartHour = 20,
+): boolean {
+  const h = now.getHours();
+  return h >= bedtimeStartHour || h < dayResetHour;
+}
+
 export function formatMinutesAsHm(totalMinutes: number | null | undefined): string {
   if (totalMinutes == null || totalMinutes < 0) return '—';
   const h = Math.floor(totalMinutes / 60);

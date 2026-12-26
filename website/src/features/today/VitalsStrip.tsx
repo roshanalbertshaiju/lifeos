@@ -4,6 +4,7 @@ import {
   addDays,
   calculateSleepMinutes,
   formatMinutesAsHm,
+  isBedtimeWindow,
   parseWallClockUtcToLocal,
 } from '@daily-os/shared/domain';
 import type { ActiveSleepDto, DailyLogDto } from '@/lib/api';
@@ -12,6 +13,7 @@ import { ObsidianTile } from '@/components/ObsidianTile';
 interface VitalsStripProps {
   date: string;
   isViewingToday: boolean;
+  dayResetHour: number;
   dailyLog: DailyLogDto;
   activeSleep: ActiveSleepDto | null;
   latestBodyweightKg: number | null;
@@ -55,6 +57,7 @@ const ENERGY_BAR_HEIGHTS = [42, 56, 70, 85, 100];
 export function VitalsStrip({
   date,
   isViewingToday,
+  dayResetHour,
   dailyLog,
   activeSleep,
   latestBodyweightKg,
@@ -148,6 +151,7 @@ export function VitalsStrip({
   };
 
   const showActiveSleep = Boolean(activeSleep && (isViewingToday || activeSleep.date === date));
+  const showGoingToSleepCta = isViewingToday && isBedtimeWindow(new Date(), dayResetHour);
   const activeBedLocal = activeSleep ? parseWallClockUtcToLocal(activeSleep.sleepStart) : null;
   const activeElapsedMins = activeBedLocal
     ? Math.floor((Date.now() - activeBedLocal.getTime()) / 60_000)
@@ -300,7 +304,7 @@ export function VitalsStrip({
               <div className="os-display os-mono text-[23px] leading-none" style={{ color: 'var(--os-ink)' }}>
                 {formatMinutesAsHm(sleepMins)}
               </div>
-              {isViewingToday ? (
+              {showGoingToSleepCta ? (
                 <button
                   type="button"
                   onClick={() => onOpenGoingToSleep(false)}

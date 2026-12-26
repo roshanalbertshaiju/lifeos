@@ -505,6 +505,7 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
             <VitalsStrip
               date={date}
               isViewingToday={isViewingToday}
+              dayResetHour={dayResetHour}
               dailyLog={data.dailyLog}
               activeSleep={data.activeSleep}
               latestBodyweightKg={data.latestBodyweightKg}

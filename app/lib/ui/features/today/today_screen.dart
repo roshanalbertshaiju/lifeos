@@ -796,7 +796,11 @@ class _TodayScreenState extends State<TodayScreen> {
                           style: OsTheme.mono(context, size: 24, weight: FontWeight.w600),
                         ),
                       ),
-                      if (isToday)
+                      if (isToday &&
+                          DailyOsDate.isBedtimeWindow(
+                            DateTime.now(),
+                            dayResetHour: data.settings.dayResetHour,
+                          ))
                         CarvedWell(
                           padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
                           borderColor: p.borderStrong,

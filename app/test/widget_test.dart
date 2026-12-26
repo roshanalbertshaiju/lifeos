@@ -66,6 +66,12 @@ void main() {
         ),
         isTrue,
       );
+
+      expect(DailyOsDate.isBedtimeWindow(DateTime(2026, 12, 26, 10, 30)), isFalse);
+      expect(DailyOsDate.isBedtimeWindow(DateTime(2026, 12, 26, 19, 59)), isFalse);
+      expect(DailyOsDate.isBedtimeWindow(DateTime(2026, 12, 26, 20, 0)), isTrue);
+      expect(DailyOsDate.isBedtimeWindow(DateTime(2026, 12, 26, 1, 30)), isTrue);
+      expect(DailyOsDate.isBedtimeWindow(DateTime(2026, 12, 26, 4, 0)), isFalse);
     });
 
     test('TodayPayload parses activeSleep session cleanly', () {

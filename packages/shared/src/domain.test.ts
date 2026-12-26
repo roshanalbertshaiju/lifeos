@@ -15,6 +15,7 @@ import {
   getLogicalDate,
   getMonthKey,
   getSleepTargetDate,
+  isBedtimeWindow,
   parseQuickTaskInput,
   parseWallClockUtcToLocal,
   resolveBedtimeLocal,
@@ -93,6 +94,13 @@ describe('domain utilities', () => {
     expect(
       shouldPromptMorningCheckin(eveningBed, '2026-12-26', new Date(2026, 11, 26, 6, 45, 0), 4),
     ).toBe(true);
+
+    // Bedtime CTA window: hidden during daytime, visible 20:00..03:59
+    expect(isBedtimeWindow(new Date(2026, 11, 26, 10, 30, 0), 4)).toBe(false);
+    expect(isBedtimeWindow(new Date(2026, 11, 26, 19, 59, 0), 4)).toBe(false);
+    expect(isBedtimeWindow(new Date(2026, 11, 26, 20, 0, 0), 4)).toBe(true);
+    expect(isBedtimeWindow(new Date(2026, 11, 26, 1, 30, 0), 4)).toBe(true);
+    expect(isBedtimeWindow(new Date(2026, 11, 26, 4, 0, 0), 4)).toBe(false);
   });
 
   it('computes Epley 1RM accurately', () => {

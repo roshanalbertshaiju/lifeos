@@ -127,6 +127,16 @@ class DailyOsDate {
     return logicalToday.compareTo(targetDate) >= 0 && current.hour >= dayResetHour;
   }
 
+  /// True during evening/late-night hours (default 20:00 until [dayResetHour]),
+  /// keeping the "Going to Sleep" button hidden during the daytime.
+  static bool isBedtimeWindow(
+    DateTime now, {
+    int dayResetHour = 4,
+    int bedtimeStartHour = 20,
+  }) {
+    return now.hour >= bedtimeStartHour || now.hour < dayResetHour;
+  }
+
   static String isoWeekKey(String isoDate) {
     final d = DateTime.parse('${isoDate}T00:00:00Z');
     final thursday = d.add(Duration(days: 4 - d.weekday));
