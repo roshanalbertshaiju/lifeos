@@ -8,7 +8,9 @@ export type MutatingTaskTool =
   | 'delete_task'
   | 'create_habit'
   | 'log_habit'
-  | 'delete_habit';
+  | 'delete_habit'
+  | 'create_target'
+  | 'seal_day_shutdown';
 
 export interface PendingTaskConfirmation {
   id: string;
@@ -49,6 +51,10 @@ export function TaskConfirmModal({
   const [habitTarget, setHabitTarget] = useState('1');
   const [habitUnit, setHabitUnit] = useState('');
   const [habitCompleted, setHabitCompleted] = useState(true);
+  const [targetPeriodType, setTargetPeriodType] = useState<'weekly' | 'monthly'>('weekly');
+  const [reflectionWin, setReflectionWin] = useState('');
+  const [reflectionBlocker, setReflectionBlocker] = useState('');
+  const [reflectionNext, setReflectionNext] = useState('');
 
   useEffect(() => {
     if (!pending) return;
@@ -72,6 +78,10 @@ export function TaskConfirmModal({
     setHabitTarget(typeof a.targetValue === 'number' ? String(a.targetValue) : '1');
     setHabitUnit(strVal(a.unit));
     setHabitCompleted(a.completed !== false);
+    setTargetPeriodType(a.periodType === 'monthly' ? 'monthly' : 'weekly');
+    setReflectionWin(strVal(a.reflectionWin));
+    setReflectionBlocker(strVal(a.reflectionBlocker));
+    setReflectionNext(strVal(a.reflectionNext));
   }, [pending]);
 
   useEffect(() => {
@@ -137,6 +147,16 @@ export function TaskConfirmModal({
       const cleanName = habitName.trim();
       if (!cleanName) return;
       nextArgs.habitName = cleanName;
+    } else if (pending.tool === 'create_target') {
+      const cleanTitle = title.trim();
+      if (!cleanTitle) return;
+      nextArgs.title = cleanTitle;
+      nextArgs.periodType = targetPeriodType;
+    } else if (pending.tool === 'seal_day_shutdown') {
+      nextArgs.date = strVal(pending.args.date) || 'today';
+      if (reflectionWin.trim()) nextArgs.reflectionWin = reflectionWin.trim();
+      if (reflectionBlocker.trim()) nextArgs.reflectionBlocker = reflectionBlocker.trim();
+      if (reflectionNext.trim()) nextArgs.reflectionNext = reflectionNext.trim();
     }
 
     onConfirm(nextArgs);
@@ -153,14 +173,20 @@ export function TaskConfirmModal({
             ? 'Add Habit'
             : pending.tool === 'log_habit'
               ? 'Log Habit'
-              : 'Remove Habit';
+              : pending.tool === 'delete_habit'
+                ? 'Remove Habit'
+                : pending.tool === 'create_target'
+                  ? 'Add Target'
+                  : 'Seal Shutdown';
 
   const BadgeIcon =
-    pending.tool === 'create_task' || pending.tool === 'create_habit'
+    pending.tool === 'create_task' ||
+    pending.tool === 'create_habit' ||
+    pending.tool === 'create_target'
       ? Plus
       : pending.tool === 'update_task'
         ? Pencil
-        : pending.tool === 'log_habit'
+        : pending.tool === 'log_habit' || pending.tool === 'seal_day_shutdown'
           ? Check
           : Trash2;
 
@@ -565,6 +591,85 @@ export function TaskConfirmModal({
               </p>
             </div>
           )}
+
+          {pending.tool === 'create_target' && (
+            <>
+              <div className="space-y-1.5">
+                <label className="os-mono text-[10.5px] uppercase tracking-[0.07em]" style={{ color: 'var(--os-ink-dim)' }}>
+                  Target Outcome
+                </label>
+                <input
+                  type="text"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  autoFocus
+                  required
+                  className="w-full bg-transparent px-3 py-2 text-[13.5px] well well-interactive focus:outline-none"
+                  style={{ color: 'var(--os-ink)' }}
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                {(['weekly', 'monthly'] as const).map((pt) => (
+                  <button
+                    key={pt}
+                    type="button"
+                    onClick={() => setTargetPeriodType(pt)}
+                    className="os-snap flex-1 py-2 text-xs capitalize well well-interactive cursor-pointer"
+                    style={{
+                      color: targetPeriodType === pt ? 'var(--os-ink)' : 'var(--os-ink-muted)',
+                      borderColor: targetPeriodType === pt ? 'var(--os-border-strong)' : undefined,
+                    }}
+                  >
+                    {pt}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+
+          {pending.tool === 'seal_day_shutdown' && (
+            <div className="space-y-2.5">
+              <div className="space-y-1">
+                <label className="os-mono text-[10.5px] uppercase tracking-[0.07em]" style={{ color: 'var(--os-ink-dim)' }}>
+                  Today&apos;s Win
+                </label>
+                <input
+                  type="text"
+                  value={reflectionWin}
+                  onChange={(e) => setReflectionWin(e.target.value)}
+                  placeholder="Optional 1-line win"
+                  className="w-full bg-transparent px-3 py-2 text-[13px] well well-interactive focus:outline-none"
+                  style={{ color: 'var(--os-ink)' }}
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="os-mono text-[10.5px] uppercase tracking-[0.07em]" style={{ color: 'var(--os-ink-dim)' }}>
+                  Main Blocker
+                </label>
+                <input
+                  type="text"
+                  value={reflectionBlocker}
+                  onChange={(e) => setReflectionBlocker(e.target.value)}
+                  placeholder="Optional friction note"
+                  className="w-full bg-transparent px-3 py-2 text-[13px] well well-interactive focus:outline-none"
+                  style={{ color: 'var(--os-ink)' }}
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="os-mono text-[10.5px] uppercase tracking-[0.07em]" style={{ color: 'var(--os-ink-dim)' }}>
+                  Tomorrow&apos;s First Move
+                </label>
+                <input
+                  type="text"
+                  value={reflectionNext}
+                  onChange={(e) => setReflectionNext(e.target.value)}
+                  placeholder="Optional #1 opener for tomorrow"
+                  className="w-full bg-transparent px-3 py-2 text-[13px] well well-interactive focus:outline-none"
+                  style={{ color: 'var(--os-ink)' }}
+                />
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Footer Actions */}
@@ -584,7 +689,7 @@ export function TaskConfirmModal({
           <button
             type="submit"
             disabled={
-              (pending.tool === 'create_task' && !title.trim()) ||
+              ((pending.tool === 'create_task' || pending.tool === 'create_target') && !title.trim()) ||
               ((pending.tool === 'create_habit' ||
                 pending.tool === 'log_habit' ||
                 pending.tool === 'delete_habit') &&

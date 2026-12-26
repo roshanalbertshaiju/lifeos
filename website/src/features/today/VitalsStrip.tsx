@@ -41,6 +41,7 @@ interface VitalsStripProps {
   latestBodyweightKg: number | null;
   bodyweight7dAvg?: number | null;
   todayFocusMins?: number;
+  sleepTrend?: { avg3dHours: number | null; bedtimeDriftMins: number | null } | null;
   weightUnit: 'kg' | 'lb';
   waterTargetMl: number;
   screenTimeSource: 'manual' | 'telemetry';
@@ -86,6 +87,7 @@ export function VitalsStrip({
   latestBodyweightKg,
   bodyweight7dAvg = null,
   todayFocusMins = 0,
+  sleepTrend = null,
   weightUnit,
   waterTargetMl,
   screenTimeSource,
@@ -350,8 +352,19 @@ export function VitalsStrip({
             </div>
           ) : (
             <div className="flex items-end justify-between gap-2">
-              <div className="os-display os-mono text-[23px] leading-none" style={{ color: 'var(--os-ink)' }}>
-                {formatMinutesAsHm(sleepMins)}
+              <div>
+                <div className="os-display os-mono text-[23px] leading-none" style={{ color: 'var(--os-ink)' }}>
+                  {formatMinutesAsHm(sleepMins)}
+                </div>
+                {sleepTrend &&
+                  ((sleepTrend.avg3dHours != null && sleepTrend.avg3dHours < 6.0) ||
+                    (sleepTrend.bedtimeDriftMins != null && sleepTrend.bedtimeDriftMins >= 60)) && (
+                    <div className="os-mono text-[10px] mt-1" style={{ color: 'var(--os-ink-muted)' }}>
+                      {sleepTrend.avg3dHours != null && sleepTrend.avg3dHours < 6.0
+                        ? `3d avg ${sleepTrend.avg3dHours}h`
+                        : `drift ±${sleepTrend.bedtimeDriftMins}m`}
+                    </div>
+                  )}
               </div>
               {showGoingToSleepCta ? (
                 <button

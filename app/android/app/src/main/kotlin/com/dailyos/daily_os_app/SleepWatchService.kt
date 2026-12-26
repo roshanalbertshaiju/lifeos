@@ -263,12 +263,24 @@ class SleepWatchService : Service() {
             Notification.Builder(this)
         }
 
+        val voiceBriefIntent = Intent(this, MainActivity::class.java).apply {
+            action = Intent.ACTION_MAIN
+            addCategory(Intent.CATEGORY_LAUNCHER)
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
+            putExtra(FocusDriftReceiver.EXTRA_OPEN_VOICE_RITUAL, "morning_brief")
+        }
+        val voicePiFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+        val voiceBriefPi = PendingIntent.getActivity(this, 4103, voiceBriefIntent, voicePiFlags)
+
+        @Suppress("DEPRECATION")
         builder
             .setSmallIcon(R.drawable.ic_sleep_moon)
             .setContentTitle("Good morning — How was your sleep?")
             .setContentText("Slept since $bedtimeLabel (~$durLabel). Tap to log wake time & quality.")
             .setAutoCancel(true)
             .setContentIntent(tapIntent)
+            .addAction(0, "Voice Brief", voiceBriefPi)
             .setCategory(Notification.CATEGORY_REMINDER)
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {

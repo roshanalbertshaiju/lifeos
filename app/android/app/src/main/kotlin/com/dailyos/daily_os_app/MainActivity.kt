@@ -40,6 +40,7 @@ class MainActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
         captureWakeIntent(intent, notifyFlutter = false)
         captureShutdownIntent(intent, notifyFlutter = false)
+        captureProactiveIntents(intent, notifyFlutter = false)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -47,6 +48,7 @@ class MainActivity : FlutterActivity() {
         setIntent(intent)
         captureWakeIntent(intent, notifyFlutter = true)
         captureShutdownIntent(intent, notifyFlutter = true)
+        captureProactiveIntents(intent, notifyFlutter = true)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -151,6 +153,55 @@ class MainActivity : FlutterActivity() {
                             prefs.edit().putBoolean(ShutdownReminderReceiver.KEY_PENDING_OPEN, false).apply()
                         }
                         result.success(pending)
+                    }
+
+                    "scheduleFocusDriftReminder" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        val hour = (call.argument<Number>("hour"))?.toInt() ?: 15
+                        val minute = (call.argument<Number>("minute"))?.toInt() ?: 0
+                        val limitMins = (call.argument<Number>("limitMins"))?.toInt() ?: 120
+                        val resetHour = (call.argument<Number>("dayResetHour"))?.toInt() ?: 4
+                        if (enabled &&
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_POST_NOTIFICATIONS)
+                        }
+                        FocusDriftReceiver.schedule(
+                            context = this@MainActivity,
+                            enabled = enabled,
+                            hour = hour,
+                            minute = minute,
+                            limitMins = limitMins,
+                            dayResetHour = resetHour,
+                        )
+                        result.success(true)
+                    }
+
+                    "markTodayProgressActive" -> {
+                        val date = call.argument<String>("date") ?: ""
+                        if (date.isNotEmpty()) {
+                            FocusDriftReceiver.markProgressActive(this@MainActivity, date)
+                        }
+                        result.success(true)
+                    }
+
+                    "consumePendingOpenFocusZen" -> {
+                        val prefs = getSharedPreferences(FocusDriftReceiver.PREFS_NAME, Context.MODE_PRIVATE)
+                        val pending = prefs.getBoolean(FocusDriftReceiver.KEY_PENDING_OPEN_FOCUS, false)
+                        if (pending) {
+                            prefs.edit().putBoolean(FocusDriftReceiver.KEY_PENDING_OPEN_FOCUS, false).apply()
+                        }
+                        result.success(pending)
+                    }
+
+                    "consumePendingVoiceRitual" -> {
+                        val prefs = getSharedPreferences(FocusDriftReceiver.PREFS_NAME, Context.MODE_PRIVATE)
+                        val mode = prefs.getString(FocusDriftReceiver.KEY_PENDING_VOICE_RITUAL, null)
+                        if (mode != null) {
+                            prefs.edit().remove(FocusDriftReceiver.KEY_PENDING_VOICE_RITUAL).apply()
+                        }
+                        result.success(mode)
                     }
 
                     else -> result.notImplemented()
@@ -333,6 +384,39 @@ class MainActivity : FlutterActivity() {
                 .edit()
                 .putBoolean(ShutdownReminderReceiver.KEY_PENDING_OPEN, true)
                 .apply()
+        }
+    }
+
+    private fun captureProactiveIntents(intent: Intent?, notifyFlutter: Boolean) {
+        if (intent == null) return
+
+        val openFocusZen = intent.getBooleanExtra(FocusDriftReceiver.EXTRA_OPEN_FOCUS_ZEN, false)
+        if (openFocusZen) {
+            intent.removeExtra(FocusDriftReceiver.EXTRA_OPEN_FOCUS_ZEN)
+            FocusDriftReceiver.cancelNotification(this)
+            if (notifyFlutter && signalsChannel != null) {
+                signalsChannel?.invokeMethod("onFocusDriftNotificationTapped", true)
+            } else {
+                getSharedPreferences(FocusDriftReceiver.PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(FocusDriftReceiver.KEY_PENDING_OPEN_FOCUS, true)
+                    .apply()
+            }
+        }
+
+        val voiceRitual = intent.getStringExtra(FocusDriftReceiver.EXTRA_OPEN_VOICE_RITUAL)
+        if (!voiceRitual.isNullOrBlank()) {
+            intent.removeExtra(FocusDriftReceiver.EXTRA_OPEN_VOICE_RITUAL)
+            ShutdownReminderReceiver.cancelNotification(this)
+            SleepWatchService.cancelWakeNotification(this)
+            if (notifyFlutter && signalsChannel != null) {
+                signalsChannel?.invokeMethod("onVoiceRitualNotificationTapped", voiceRitual)
+            } else {
+                getSharedPreferences(FocusDriftReceiver.PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(FocusDriftReceiver.KEY_PENDING_VOICE_RITUAL, voiceRitual)
+                    .apply()
+            }
         }
     }
 

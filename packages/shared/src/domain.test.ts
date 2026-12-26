@@ -9,7 +9,9 @@ import {
   computeHabitStreak,
   computeMomentumStats,
   computeNextRecurrenceDate,
+  computeRecentSleepStats,
   computeRollingAverage,
+  detectDailySignals,
   diffDays,
   evaluateSetPRs,
   extractWorkingGhostSets,
@@ -22,6 +24,7 @@ import {
   getMonthKey,
   getRemainingDayMinutes,
   getSleepTargetDate,
+  getWeeklyResetTarget,
   isBedtimeWindow,
   parseQuickTaskInput,
   parseWallClockUtcToLocal,
@@ -280,5 +283,125 @@ describe('domain utilities', () => {
     expect(getDayPeriod(new Date(2026, 11, 26, 1, 30), 4)).toBe('evening');
     expect(getRemainingDayMinutes(new Date(2026, 11, 26, 22, 0), 4)).toBe(360);
     expect(getRemainingDayMinutes(new Date(2026, 11, 26, 2, 30), 4)).toBe(90);
+  });
+
+  it('computes 3-day sleep avg and 5-day bedtime drift accurately', () => {
+    const stats = computeRecentSleepStats(
+      [
+        {
+          date: '2026-12-26',
+          sleepStart: '2026-12-26T01:30:00.000Z',
+          sleepEnd: '2026-12-26T07:00:00.000Z', // 5.5h
+        },
+        {
+          date: '2026-12-25',
+          sleepStart: '2026-12-24T22:30:00.000Z',
+          sleepEnd: '2026-12-25T04:00:00.000Z', // 5.5h
+        },
+        {
+          date: '2026-12-24',
+          sleepStart: '2026-12-24T01:30:00.000Z',
+          sleepEnd: '2026-12-24T07:30:00.000Z', // 6.0h
+        },
+      ],
+      '2026-12-26',
+    );
+    expect(stats.avg3dHours).toBe(5.7);
+    expect(stats.recentSleepDays).toBe(3);
+    expect(stats.bedtimeDriftMins).toBeGreaterThanOrEqual(60);
+  });
+
+  it('activates weekly reset window on Sunday evening and Monday morning only', () => {
+    // 2026-12-27 is Sunday, 2026-12-28 is Monday
+    const sunAfternoon = getWeeklyResetTarget('2026-12-27', new Date(2026, 11, 27, 14, 0));
+    expect(sunAfternoon.active).toBe(false);
+
+    const sunEvening = getWeeklyResetTarget('2026-12-27', new Date(2026, 11, 27, 19, 0));
+    expect(sunEvening.active).toBe(true);
+    expect(sunEvening.reviewWeekKey).toBe(getIsoWeekKey('2026-12-27'));
+    expect(sunEvening.nextWeekKey).toBe(getIsoWeekKey('2026-12-28'));
+
+    const monMorning = getWeeklyResetTarget('2026-12-28', new Date(2026, 11, 28, 9, 30));
+    expect(monMorning.active).toBe(true);
+    expect(monMorning.reviewWeekKey).toBe(getIsoWeekKey('2026-12-27'));
+    expect(monMorning.nextWeekKey).toBe(getIsoWeekKey('2026-12-28'));
+
+    const monEvening = getWeeklyResetTarget('2026-12-28', new Date(2026, 11, 28, 16, 0));
+    expect(monEvening.active).toBe(false);
+  });
+
+  it('detects prioritized friction signals and suppresses false positives', () => {
+    const signals = detectDailySignals({
+      date: '2026-12-27',
+      yesterdayDate: '2026-12-26',
+      dayPeriod: 'midday',
+      todayTier: 'empty',
+      top3Done: 0,
+      top3Total: 3,
+      todayFocusMins: 10,
+      phoneMins: 145,
+      openTasks: [
+        { id: 't1', title: 'Normal task', status: 'todo', rolloverCount: 1 },
+        { id: 't2', title: 'Chronic task', status: 'todo', rolloverCount: 4 },
+        { id: 't3', title: 'Done chronic', status: 'done', rolloverCount: 5 },
+      ],
+      sleepStats: {
+        avg3dHours: 5.4,
+        recentSleepDays: 3,
+        bedtimeDriftMins: 75,
+        bedtimeSampleCount: 4,
+      },
+      yesterdayNext: 'Ship weekly reset',
+      top3AlreadyHasNext: false,
+      missedYesterday: true,
+      yesterdayShutdownDone: false,
+      weeklyReset: {
+        active: true,
+        sealed: false,
+        reviewWeekKey: '2026-W52',
+        nextWeekKey: '2026-W53',
+      },
+    });
+
+    expect(signals.map((s) => s.kind)).toEqual([
+      'weekly_reset',
+      'first_move',
+      'phone_drift',
+      'stuck_task',
+      'sleep_drift',
+      'recovery',
+      'yesterday_unsealed',
+    ]);
+    expect(signals.find((s) => s.kind === 'stuck_task')?.taskId).toBe('t2');
+
+    // Suppress phone_drift once 1 Top 3 is done or >= 25m focus logged, and suppress weekly_reset when sealed
+    const suppressed = detectDailySignals({
+      date: '2026-12-27',
+      yesterdayDate: '2026-12-26',
+      dayPeriod: 'midday',
+      todayTier: 'showed_up',
+      top3Done: 1,
+      top3Total: 3,
+      todayFocusMins: 30,
+      phoneMins: 180,
+      openTasks: [{ id: 't1', title: 'Fresh', status: 'todo', rolloverCount: 2 }],
+      sleepStats: {
+        avg3dHours: 7.4,
+        recentSleepDays: 3,
+        bedtimeDriftMins: 20,
+        bedtimeSampleCount: 4,
+      },
+      yesterdayNext: '',
+      top3AlreadyHasNext: false,
+      missedYesterday: false,
+      yesterdayShutdownDone: true,
+      weeklyReset: {
+        active: true,
+        sealed: true,
+        reviewWeekKey: '2026-W52',
+        nextWeekKey: '2026-W53',
+      },
+    });
+    expect(suppressed).toEqual([]);
   });
 });

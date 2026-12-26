@@ -215,6 +215,84 @@ void main() {
       expect(dossier.canGraceEdit, isTrue);
       expect(dossier.dailyLog.reflectionWin, 'Shipped Flutter parity');
     });
+
+    test('TodayPayload and WeeklyResetPayload parse proactive signals, brief, and weekly reset', () {
+      final today = TodayPayload.fromJson({
+        'date': '2026-12-27',
+        'tomorrowDate': '2026-12-28',
+        'settings': {'userId': 'u1', 'dayResetHour': 4, 'weightUnit': 'kg'},
+        'dailyLog': {'date': '2026-12-27', 'shutdownDone': false},
+        'sleepTrend': {
+          'avg3dHours': 5.6,
+          'recentSleepDays': 3,
+          'bedtimeDriftMins': 72,
+          'bedtimeSampleCount': 4,
+        },
+        'morningBrief': {
+          'date': '2026-12-27',
+          'headline': '5.6h sleep avg — keep Top 3 lean.',
+          'advice': 'Start with one 25m focus block.',
+          'source': 'ai',
+          'suggestedTop3': [
+            {'title': 'Ship API update', 'taskId': 't1'},
+          ],
+        },
+        'signals': [
+          {
+            'id': 'stuck_task:t2',
+            'kind': 'stuck_task',
+            'priority': 40,
+            'label': 'Stuck Task · Rolled 4×',
+            'headline': 'Write memo',
+            'taskId': 't2',
+            'taskTitle': 'Write memo',
+            'rolloverCount': 4,
+          },
+        ],
+      });
+
+      expect(today.sleepTrend?.avg3dHours, 5.6);
+      expect(today.sleepTrend?.bedtimeDriftMins, 72);
+      expect(today.morningBrief?.source, 'ai');
+      expect(today.morningBrief?.suggestedTop3.first.taskId, 't1');
+      expect(today.signals.length, 1);
+      expect(today.signals.first.kind, 'stuck_task');
+      expect(today.signals.first.rolloverCount, 4);
+
+      final weekly = WeeklyResetPayload.fromJson({
+        'weekKey': '2026-W52',
+        'nextWeekKey': '2026-W53',
+        'fromDate': '2026-12-21',
+        'toDate': '2026-12-27',
+        'windowActive': true,
+        'sealed': false,
+        'aiSummary': 'Strong deep work week.',
+        'topWin': 'Shipped proactive OS',
+        'topBlocker': 'Late sleep',
+        'stats': {
+          'habitCompletionPct': 82,
+          'deepWorkHours': 14.5,
+          'tasksCompleted': 18,
+          'workoutsCompleted': 4,
+          'prsHit': 2,
+        },
+        'habitDropoffs': [
+          {'id': 'h1', 'name': 'Read 20m', 'pct': 43},
+        ],
+        'stuckTasks': [
+          {'id': 't2', 'title': 'Write memo', 'rolloverCount': 4},
+        ],
+        'nextWeekTargets': [
+          {'id': 'tg1', 'title': 'Release v2'},
+        ],
+      });
+
+      expect(weekly.weekKey, '2026-W52');
+      expect(weekly.habitCompletionPct, 82);
+      expect(weekly.habitDropoffs.first.name, 'Read 20m');
+      expect(weekly.stuckTasks.first.rolloverCount, 4);
+      expect(weekly.nextWeekTargets.first.title, 'Release v2');
+    });
   });
 
   testWidgets('Shadow Monarch widgets and SleepWindowChart render without error', (tester) async {

@@ -163,6 +163,12 @@ class ShutdownReminderReceiver : BroadcastReceiver() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
         val contentPi = PendingIntent.getActivity(context, NOTIF_ID, launchIntent, piFlags)
 
+        val voiceIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(FocusDriftReceiver.EXTRA_OPEN_VOICE_RITUAL, "evening_shutdown")
+        }
+        val voicePi = PendingIntent.getActivity(context, NOTIF_ID + 1, voiceIntent, piFlags)
+
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(context, CHANNEL_ID)
         } else {
@@ -170,12 +176,14 @@ class ShutdownReminderReceiver : BroadcastReceiver() {
             Notification.Builder(context)
         }
 
+        @Suppress("DEPRECATION")
         val notif = builder
             .setSmallIcon(R.drawable.ic_sleep_moon)
             .setContentTitle("Seal Today · 60s Shutdown")
             .setContentText("Close open loops, log vitals, and arm tomorrow's Top 3.")
             .setAutoCancel(true)
             .setContentIntent(contentPi)
+            .addAction(0, "Voice (60s)", voicePi)
             .build()
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

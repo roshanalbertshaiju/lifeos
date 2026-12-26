@@ -8,6 +8,7 @@ import type { AuthVariables } from '../middleware/auth.js';
 import {
   CoachServiceError,
   createCoachLiveSessionToken,
+  generateDailyMorningBrief,
   getCoachStatus,
   runCoachChat,
 } from '../services/geminiCoach.js';
@@ -60,6 +61,36 @@ coachRoutes.post('/coach/chat', async (c) => {
   }
 });
 
+coachRoutes.get('/coach/brief', async (c) => {
+  const userId = c.get('userId');
+  const rawDate = c.req.query('date');
+  const date = rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : undefined;
+  const forceRefresh = c.req.query('refresh') === '1';
+
+  const brief = await generateDailyMorningBrief({ userId, date, forceRefresh });
+  return c.json({ brief });
+});
+
+coachRoutes.post('/coach/brief/refresh', async (c) => {
+  const userId = c.get('userId');
+  let rawDate: string | undefined;
+  try {
+    const body = (await c.req.json()) as { date?: string };
+    if (body?.date && /^\d{4}-\d{2}-\d{2}$/.test(body.date)) {
+      rawDate = body.date;
+    }
+  } catch {
+    // Optional body
+  }
+
+  const brief = await generateDailyMorningBrief({
+    userId,
+    date: rawDate,
+    forceRefresh: true,
+  });
+  return c.json({ brief });
+});
+
 coachRoutes.post('/coach/live/token', async (c) => {
   const userId = c.get('userId');
   let body: unknown = {};
@@ -82,6 +113,7 @@ coachRoutes.post('/coach/live/token', async (c) => {
       userId,
       date: parsed.data.date,
       voice: parsed.data.voice,
+      ritualMode: parsed.data.ritualMode,
       history: parsed.data.history,
     });
     return c.json(result);

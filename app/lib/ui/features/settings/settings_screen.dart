@@ -491,6 +491,100 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       Divider(color: p.borderSubtle, height: 1),
                       const SizedBox(height: 14),
 
+                      // Afternoon Focus Drift Guardrail (Opt-in)
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Afternoon Focus Drift Guardrail',
+                                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: p.ink),
+                                ),
+                                Text(
+                                  'At most 1 quiet nudge if phone use spikes before deep work.',
+                                  style: TextStyle(fontSize: 12, color: p.inkMuted),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Switch.adaptive(
+                            value: c.focusDriftEnabled,
+                            activeTrackColor: p.signal,
+                            onChanged: (v) => unawaited(
+                              c.setFocusDriftReminder(
+                                enabled: v,
+                                dayResetHour: _settings?.dayResetHour ?? 4,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (c.focusDriftEnabled) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text('Check time & limit', style: TextStyle(fontSize: 12.5, color: p.inkMuted)),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                CarvedWell(
+                                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                                  onTap: () async {
+                                    final picked = await showTimePicker(
+                                      context: context,
+                                      initialTime: TimeOfDay(
+                                        hour: c.focusDriftHour,
+                                        minute: c.focusDriftMinute,
+                                      ),
+                                    );
+                                    if (picked != null) {
+                                      await c.setFocusDriftReminder(
+                                        enabled: true,
+                                        hour: picked.hour,
+                                        minute: picked.minute,
+                                        dayResetHour: _settings?.dayResetHour ?? 4,
+                                      );
+                                    }
+                                  },
+                                  child: Text(
+                                    '${c.focusDriftHour.toString().padLeft(2, '0')}:${c.focusDriftMinute.toString().padLeft(2, '0')}',
+                                    style: OsTheme.mono(context, size: 11.5, color: p.ink),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                CarvedWell(
+                                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                                  onTap: () {
+                                    const limits = [90, 120, 150, 180];
+                                    final idx = limits.indexOf(c.focusDriftLimitMins);
+                                    final next = limits[(idx + 1) % limits.length];
+                                    unawaited(
+                                      c.setFocusDriftReminder(
+                                        enabled: true,
+                                        limitMins: next,
+                                        dayResetHour: _settings?.dayResetHour ?? 4,
+                                      ),
+                                    );
+                                  },
+                                  child: Text(
+                                    '≥ ${c.focusDriftLimitMins ~/ 60}h${c.focusDriftLimitMins % 60 > 0 ? ' ${c.focusDriftLimitMins % 60}m' : ''}',
+                                    style: OsTheme.mono(context, size: 11.5, color: p.inkSecondary),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ],
+
+                      const SizedBox(height: 14),
+                      Divider(color: p.borderSubtle, height: 1),
+                      const SizedBox(height: 14),
+
                       // Zero-Tap Android UsageStatsManager Screen Time
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,

@@ -7,17 +7,22 @@ import {
   computeDayTier,
   computeHabitStreak,
   computeMomentumStats,
+  computeRecentSleepStats,
   dailyLogs,
+  detectDailySignals,
   diffDays,
   focusSessions,
+  getDayPeriod,
   getIsoWeekday,
   getLogicalDate,
+  getWeeklyResetTarget,
   habitLogs,
   habits,
   isoDateSchema,
   projects,
   tasks,
   upsertDailyLogSchema,
+  weeklyResets,
   workouts,
   type DayTier,
 } from '@daily-os/shared';
@@ -34,24 +39,33 @@ todayRoutes.get('/today', async (c) => {
 
   const rawDate = c.req.query('date');
   const hasValidDate = Boolean(rawDate && isoDateSchema.safeParse(rawDate).success);
+  const rawHour = c.req.query('hour');
+  const parsedHour = rawHour != null ? Number.parseInt(rawHour, 10) : Number.NaN;
+  const nowDate = new Date();
+  if (!Number.isNaN(parsedHour) && parsedHour >= 0 && parsedHour <= 23) {
+    nowDate.setHours(parsedHour);
+  }
 
   // If caller already supplied a valid date, fetch settings in parallel with everything else
   const settingsPromise = getOrCreateSettings(userId);
   const date = hasValidDate
     ? rawDate!
-    : getLogicalDate(new Date(), (await settingsPromise).dayResetHour);
+    : getLogicalDate(nowDate, (await settingsPromise).dayResetHour);
 
   const tomorrowDate = addDays(date, 1);
   const yesterdayDate = addDays(date, -1);
+  const recentLogsStart = addDays(date, -4);
   const horizonDate = addDays(date, 14);
   const streakLookbackStart = addDays(date, -60);
   const bw7dStart = addDays(date, -6);
   const weekday = getIsoWeekday(date);
+  const weeklyWindow = getWeeklyResetTarget(date, nowDate);
 
   const [
     settings,
     dailyLogRows,
-    yesterdayLogRows,
+    recentLogRows,
+    weeklyResetRows,
     activeSleepRows,
     activeHabits,
     recentHabitLogs,
@@ -69,11 +83,32 @@ todayRoutes.get('/today', async (c) => {
       .where(and(eq(dailyLogs.userId, userId), eq(dailyLogs.date, date))),
     db
       .select({
+        date: dailyLogs.date,
+        sleepStart: dailyLogs.sleepStart,
+        sleepEnd: dailyLogs.sleepEnd,
         reflectionNext: dailyLogs.reflectionNext,
         shutdownDone: dailyLogs.shutdownDone,
       })
       .from(dailyLogs)
-      .where(and(eq(dailyLogs.userId, userId), eq(dailyLogs.date, yesterdayDate))),
+      .where(
+        and(
+          eq(dailyLogs.userId, userId),
+          gte(dailyLogs.date, recentLogsStart),
+          lte(dailyLogs.date, date),
+        ),
+      ),
+    db
+      .select({
+        weekKey: weeklyResets.weekKey,
+        sealedAt: weeklyResets.sealedAt,
+      })
+      .from(weeklyResets)
+      .where(
+        and(
+          eq(weeklyResets.userId, userId),
+          eq(weeklyResets.weekKey, weeklyWindow.reviewWeekKey),
+        ),
+      ),
     db
       .select({
         date: dailyLogs.date,
@@ -179,6 +214,7 @@ todayRoutes.get('/today', async (c) => {
     reflectionBlocker: '',
     reflectionNext: '',
     shutdownDone: false,
+    morningBriefJson: null,
   };
 
   const dayHabitLogs = recentHabitLogs.filter((l) => l.date === date);
@@ -347,7 +383,50 @@ todayRoutes.get('/today', async (c) => {
     });
   }
   const momentum = computeMomentumStats(momentumDays, date);
-  const yesterdayLog = yesterdayLogRows[0];
+  const yesterdayLog = recentLogRows.find((r) => r.date === yesterdayDate);
+  const yesterdayNextText = yesterdayLog?.reflectionNext?.trim() ?? '';
+  const sleepTrend = computeRecentSleepStats(recentLogRows, date);
+  const weeklySealed = Boolean(weeklyResetRows[0]?.sealedAt);
+  const weeklyResetState = {
+    active: weeklyWindow.active,
+    sealed: weeklySealed,
+    reviewWeekKey: weeklyWindow.reviewWeekKey,
+    nextWeekKey: weeklyWindow.nextWeekKey,
+  };
+  const top3AlreadyHasNext = Boolean(
+    yesterdayNextText &&
+      top3.some((t) => t.title.trim().toLowerCase() === yesterdayNextText.toLowerCase()),
+  );
+  const morningBrief = dailyLog.morningBriefJson ?? null;
+  const signals = detectDailySignals({
+    date,
+    yesterdayDate,
+    dayPeriod: getDayPeriod(nowDate, settings.dayResetHour),
+    todayTier,
+    top3Done: todayScoreInput.top3Done,
+    top3Total: todayScoreInput.top3Total,
+    todayFocusMins,
+    phoneMins: dailyLog.phoneMinsManual,
+    openTasks: [...top3, ...todayTasks].map((t) => ({
+      id: t.id,
+      title: t.title,
+      status: t.status,
+      rolloverCount: t.rolloverCount,
+    })),
+    sleepStats: sleepTrend,
+    yesterdayNext: yesterdayNextText,
+    top3AlreadyHasNext,
+    missedYesterday: momentum.missedYesterday,
+    yesterdayShutdownDone: Boolean(yesterdayLog?.shutdownDone),
+    morningBrief: morningBrief
+      ? {
+          headline: morningBrief.headline,
+          advice: morningBrief.advice,
+          suggestedTop3: morningBrief.suggestedTop3,
+        }
+      : null,
+    weeklyReset: weeklyResetState,
+  });
 
   return c.json({
     date,
@@ -377,7 +456,11 @@ todayRoutes.get('/today', async (c) => {
       ...momentum,
       yesterdayShutdownDone: Boolean(yesterdayLog?.shutdownDone),
     },
-    yesterdayNext: yesterdayLog?.reflectionNext?.trim() ?? '',
+    yesterdayNext: yesterdayNextText,
+    sleepTrend,
+    morningBrief,
+    weeklyReset: weeklyResetState,
+    signals,
   });
 });
 

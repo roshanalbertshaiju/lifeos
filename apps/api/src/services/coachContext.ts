@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import {
   addDays,
   calculateSleepMinutes,
+  computeRecentSleepStats,
   diffDays,
   getIsoWeekday,
   getIsoWeekKey,
@@ -553,6 +554,37 @@ export async function buildDailyOsCoachContext(
       .map((n) => n.title);
     const targetsDone = periodTargets.filter((t) => t.completed).length;
 
+    // 6. Active friction signals (matches Daily Signal Strip thresholds)
+    const sleepStats = computeRecentSleepStats(recentLogs, date);
+    const activeFriction: string[] = [];
+    if (
+      todayLog?.phoneMinsManual != null &&
+      todayLog.phoneMinsManual >= 120 &&
+      top3Done === 0 &&
+      todayFocusMins < 25
+    ) {
+      activeFriction.push(`phone_drift(${todayLog.phoneMinsManual}m phone, 0 Top 3 done)`);
+    }
+    const stuckToday = [...top3, ...todayTasks]
+      .filter((t) => t.status === 'todo' && t.rolloverCount >= 3)
+      .sort((a, b) => b.rolloverCount - a.rolloverCount);
+    if (stuckToday.length > 0) {
+      activeFriction.push(
+        `stuck_tasks(${stuckToday
+          .slice(0, 3)
+          .map((t) => `"${t.title}" r${t.rolloverCount}`)
+          .join(', ')})`,
+      );
+    }
+    if (
+      (sleepStats.avg3dHours != null && sleepStats.avg3dHours < 6.0) ||
+      (sleepStats.bedtimeDriftMins != null && sleepStats.bedtimeDriftMins >= 60)
+    ) {
+      activeFriction.push(
+        `sleep_drift(3dAvg=${sleepStats.avg3dHours ?? '—'}h, drift=±${sleepStats.bedtimeDriftMins ?? 0}m)`,
+      );
+    }
+
     const sections: string[] = [
       `You are Daily OS Coach — a calm, sharp, high-agency personal performance assistant embedded inside Personal Daily OS.`,
       `Rules:
@@ -606,6 +638,7 @@ export async function buildDailyOsCoachContext(
           ]
         : []),
       `More (use get_daily_os_details for full info): projects=${activeProjects.length} | targets=${targetsDone}/${periodTargets.length} | workouts=${recentWorkouts.length} | reading=${readingTitles.length ? readingTitles.join(', ') : 'none'} | pinnedVault=${pinnedTitles.length ? pinnedTitles.join(', ') : 'none'} | scratchpad=${todayLog?.scratchpadMd?.trim() ? 'has notes' : 'empty'} | reflections=${reflectionCount}`,
+      ...(activeFriction.length > 0 ? [`ActiveFriction: ${activeFriction.join(' | ')}`] : []),
     ];
 
     const built: BuiltCoachContext = {

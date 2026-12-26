@@ -9,6 +9,7 @@ import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../shutdown/shutdown_sheet.dart';
 import '../sleep/sleep_sheets.dart';
+import '../weekly/weekly_reset_sheet.dart';
 import 'focus_zen_screen.dart';
 
 class TodayScreen extends StatefulWidget {
@@ -33,6 +34,7 @@ class _TodayScreenState extends State<TodayScreen> {
   String? _error;
 
   static const _kBriefDismissedDateKey = 'daily_os_brief_dismissed_date';
+  static const _kDismissedSignalsPrefix = 'daily_os_signals_dismissed_';
 
   final _weightCtrl = TextEditingController();
   final _quickTop3Ctrl = TextEditingController();
@@ -46,6 +48,11 @@ class _TodayScreenState extends State<TodayScreen> {
   bool _showRestHabits = false;
   bool _managingHabits = false;
   String? _dismissedBriefDate;
+  Set<String> _dismissedSignalIds = {};
+  int _activeSignalIdx = 0;
+  MorningBriefData? _lazyBrief;
+  bool _briefLoading = false;
+  String _briefFetchedForDate = '';
   bool _reflectionOpen = false;
   String _saveState = 'Saved';
   Timer? _debounce;
@@ -64,22 +71,127 @@ class _TodayScreenState extends State<TodayScreen> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final saved = prefs.getString(_kBriefDismissedDateKey);
-      if (mounted && saved != null) {
-        setState(() => _dismissedBriefDate = saved);
+      final targetDate = widget.controller.currentDate;
+      final dismissedList = prefs.getStringList('$_kDismissedSignalsPrefix$targetDate') ?? const [];
+      if (mounted) {
+        setState(() {
+          if (saved != null) _dismissedBriefDate = saved;
+          _dismissedSignalIds = dismissedList.toSet();
+        });
       }
     } catch (_) {
       // Non-fatal
     }
   }
 
-  Future<void> _dismissBriefForDate(String date) async {
-    setState(() => _dismissedBriefDate = date);
+  Future<void> _dismissSignal(String date, String signalId) async {
+    final next = {..._dismissedSignalIds, signalId};
+    setState(() {
+      _dismissedSignalIds = next;
+      _activeSignalIdx = 0;
+    });
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_kBriefDismissedDateKey, date);
+      await prefs.setStringList('$_kDismissedSignalsPrefix$date', next.toList());
     } catch (_) {
       // Non-fatal
     }
+  }
+
+  Future<void> _fetchMorningBrief(String date, {bool refresh = false}) async {
+    if (_briefLoading) return;
+    if (!refresh && _briefFetchedForDate == date) return;
+    _briefFetchedForDate = date;
+    if (mounted) setState(() => _briefLoading = true);
+    try {
+      final brief = await widget.controller.repo.getMorningBrief(date: date, refresh: refresh);
+      if (!mounted || widget.controller.currentDate != date) return;
+      setState(() {
+        _lazyBrief = brief;
+        _briefLoading = false;
+        if (_data != null && _data!.date == date) {
+          _data = _data!.copyWith(morningBrief: brief);
+        }
+      });
+    } catch (_) {
+      if (mounted) setState(() => _briefLoading = false);
+    }
+  }
+
+  Future<void> _showStuckTaskTriageSheet(TaskItem t) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final p = OsPalette.of(ctx);
+        return Padding(
+          padding: EdgeInsets.fromLTRB(12, 0, 12, MediaQuery.paddingOf(ctx).bottom + 16),
+          child: ObsidianCard(
+            variant: ObsidianSurfaceVariant.raised,
+            radius: 20,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SectionMonoLabel('Stuck Task · Rolled ${t.rolloverCount}×', color: p.inkDim),
+                const SizedBox(height: 6),
+                Text(t.title, style: OsTheme.display(ctx, size: 16)),
+                const SizedBox(height: 4),
+                Text(
+                  'Shrink it into one 15-min starter, move to Backlog, or drop it.',
+                  style: TextStyle(fontSize: 12.5, color: p.inkMuted),
+                ),
+                const SizedBox(height: 14),
+                PrimarySilverButton(
+                  label: 'Shrink with Coach',
+                  icon: Icons.auto_awesome_rounded,
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    widget.controller.requestCoachPrompt(
+                      'My task "${t.title}" has rolled over ${t.rolloverCount} times. Help me shrink it into one concrete 15-minute starter step, or decide if I should defer or drop it.',
+                    );
+                  },
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: CarvedWell(
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          unawaited(_optimisticTaskUpdate(t, {'scheduledDate': null, 'isTop3': false}));
+                        },
+                        child: Text(
+                          'Move to Backlog',
+                          textAlign: TextAlign.center,
+                          style: OsTheme.mono(ctx, size: 11.5, color: p.inkSecondary),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: CarvedWell(
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          unawaited(_optimisticTaskUpdate(t, {'status': 'dropped', 'isTop3': false}));
+                        },
+                        child: Text(
+                          'Drop Task',
+                          textAlign: TextAlign.center,
+                          style: OsTheme.mono(ctx, size: 11.5, color: p.inkMuted),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   @override
@@ -140,8 +252,21 @@ class _TodayScreenState extends State<TodayScreen> {
       if (res.dailyLog.shutdownDone) {
         unawaited(widget.controller.signals.markShutdownSealed(res.date));
       }
+      if (res.top3.any((t) => t.isDone) || res.todayFocusMins >= 25) {
+        unawaited(widget.controller.signals.markTodayProgressActive(res.date));
+      }
+      if (res.morningBrief != null) {
+        _lazyBrief = res.morningBrief;
+        _briefFetchedForDate = res.date;
+      } else {
+        unawaited(_fetchMorningBrief(res.date));
+      }
       if (dateChanged || (!silent && cached == null)) {
         _syncControllers(res);
+      }
+      if (dateChanged) {
+        _activeSignalIdx = 0;
+        unawaited(_loadBriefDismissed());
       }
       unawaited(_maybeSyncNativeScreenTime(res));
     } catch (e) {
@@ -332,6 +457,7 @@ class _TodayScreenState extends State<TodayScreen> {
   Future<void> _optimisticTaskUpdate(TaskItem task, Map<String, dynamic> patch) async {
     if (patch['status'] == 'done' && task.isTop3) {
       HapticFeedback.mediumImpact();
+      unawaited(widget.controller.signals.markTodayProgressActive(widget.controller.currentDate));
     } else if (patch['status'] == 'done') {
       HapticFeedback.lightImpact();
     } else {
@@ -1306,9 +1432,24 @@ class _TodayScreenState extends State<TodayScreen> {
                     children: [
                       GestureDetector(
                         onTap: _openManualSleepEditor,
-                        child: Text(
-                          DailyOsDate.formatHm(sleepMins),
-                          style: OsTheme.mono(context, size: 24, weight: FontWeight.w600),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              DailyOsDate.formatHm(sleepMins),
+                              style: OsTheme.mono(context, size: 24, weight: FontWeight.w600),
+                            ),
+                            if (data.sleepTrend != null &&
+                                ((data.sleepTrend!.avg3dHours != null && data.sleepTrend!.avg3dHours! < 6.0) ||
+                                    (data.sleepTrend!.bedtimeDriftMins != null &&
+                                        data.sleepTrend!.bedtimeDriftMins! >= 60)))
+                              Text(
+                                (data.sleepTrend!.avg3dHours != null && data.sleepTrend!.avg3dHours! < 6.0)
+                                    ? '3d avg ${data.sleepTrend!.avg3dHours}h'
+                                    : 'drift ±${data.sleepTrend!.bedtimeDriftMins}m',
+                                style: OsTheme.mono(context, size: 10, color: p.inkMuted),
+                              ),
+                          ],
                         ),
                       ),
                       if (isToday &&
@@ -2030,7 +2171,15 @@ class _TodayScreenState extends State<TodayScreen> {
               child: CarvedWell(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 borderColor: p.borderStrong,
-                child: Text('×${t.rolloverCount}', style: OsTheme.mono(context, size: 10)),
+                onTap: (t.rolloverCount >= 3 && !t.isDone) ? () => unawaited(_showStuckTaskTriageSheet(t)) : null,
+                child: Text(
+                  '×${t.rolloverCount}',
+                  style: OsTheme.mono(
+                    context,
+                    size: 10,
+                    color: (t.rolloverCount >= 3 && !t.isDone) ? p.ink : p.inkSecondary,
+                  ),
+                ),
               ),
             ),
           if (!t.isDone)
@@ -2425,6 +2574,16 @@ class _TodayScreenState extends State<TodayScreen> {
                           ),
                         ),
                       ),
+                      if (t.rolloverCount >= 3 && !t.isDone)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 4),
+                          child: CarvedWell(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            borderColor: p.borderStrong,
+                            onTap: () => unawaited(_showStuckTaskTriageSheet(t)),
+                            child: Text('×${t.rolloverCount}', style: OsTheme.mono(context, size: 10, color: p.ink)),
+                          ),
+                        ),
                       if (!t.isDone) ...[
                         IconButton(
                           visualDensity: VisualDensity.compact,
@@ -2598,22 +2757,85 @@ class _TodayScreenState extends State<TodayScreen> {
     String dailyTier,
     OsPalette p,
   ) {
-    if (_dismissedBriefDate == data.date) return const SizedBox.shrink();
-    final yesterdayNext = data.yesterdayNext.trim();
-    final alreadyInTop3 = yesterdayNext.isNotEmpty &&
-        data.top3.any((t) => t.title.toLowerCase() == yesterdayNext.toLowerCase());
-    final hasNext = yesterdayNext.isNotEmpty && !alreadyInTop3;
-    final showRecovery = (data.momentum?.missedYesterday ?? false) && dailyTier == 'empty';
-    final showYesterdayReview =
-        !(data.momentum?.yesterdayShutdownDone ?? true) && dayPeriod != 'evening';
-
-    if (!hasNext && !showRecovery && !showYesterdayReview) {
-      return const SizedBox.shrink();
-    }
-
     final yesterdayDate = data.yesterdayDate.isNotEmpty
         ? data.yesterdayDate
         : DailyOsDate.addDays(data.date, -1);
+
+    final canPinTop3 = data.top3.length < 3;
+    final top3Ids = data.top3.map((t) => t.id).toSet();
+    final top3Titles = data.top3.map((t) => t.title.trim().toLowerCase()).toSet();
+
+    final list = <DailySignalItem>[...data.signals];
+    final brief = data.morningBrief ?? (_lazyBrief?.date == data.date ? _lazyBrief : null);
+    if (brief != null &&
+        (dayPeriod != 'evening' || canPinTop3) &&
+        !list.any((s) => s.kind == 'morning_brief')) {
+      list.removeWhere((s) => s.kind == 'first_move');
+      list.add(
+        DailySignalItem(
+          id: 'morning_brief:${data.date}',
+          kind: 'morning_brief',
+          priority: 20,
+          label: brief.source == 'ai' ? 'Daily Brief · AI' : 'Daily Brief',
+          headline: brief.headline,
+          detail: brief.advice,
+          suggestedTop3: brief.suggestedTop3,
+        ),
+      );
+      list.sort((a, b) => a.priority.compareTo(b.priority));
+    }
+
+    if (list.isEmpty && _dismissedBriefDate != data.date) {
+      final yesterdayNext = data.yesterdayNext.trim();
+      final alreadyInTop3 = yesterdayNext.isNotEmpty &&
+          data.top3.any((t) => t.title.toLowerCase() == yesterdayNext.toLowerCase());
+      if (yesterdayNext.isNotEmpty && !alreadyInTop3) {
+        list.add(
+          DailySignalItem(
+            id: 'first_move:${data.date}',
+            kind: 'first_move',
+            priority: 22,
+            label: 'First Move From Last Night',
+            headline: yesterdayNext,
+            yesterdayNext: yesterdayNext,
+          ),
+        );
+      }
+      if ((data.momentum?.missedYesterday ?? false) && dailyTier == 'empty') {
+        list.add(
+          DailySignalItem(
+            id: 'recovery:${data.date}',
+            kind: 'recovery',
+            priority: 60,
+            label: 'Never Miss Twice',
+            headline: 'Fresh day — one priority or habit lights your momentum back up.',
+          ),
+        );
+      }
+      if (!(data.momentum?.yesterdayShutdownDone ?? true) && dayPeriod != 'evening') {
+        list.add(
+          DailySignalItem(
+            id: 'yesterday_unsealed:$yesterdayDate',
+            kind: 'yesterday_unsealed',
+            priority: 70,
+            label: 'Yesterday Unsealed · Grace Window',
+            headline: 'Forgot to log anything last night? Review before it seals.',
+            yesterdayDate: yesterdayDate,
+          ),
+        );
+      }
+    }
+
+    final visible = list.where((s) => !_dismissedSignalIds.contains(s.id)).toList();
+    if (visible.isEmpty) return const SizedBox.shrink();
+
+    final idx = _activeSignalIdx % visible.length;
+    final signal = visible[idx];
+    final filteredSuggestions = signal.suggestedTop3
+        .where((sug) =>
+            (sug.taskId == null || !top3Ids.contains(sug.taskId)) &&
+            !top3Titles.contains(sug.title.trim().toLowerCase()))
+        .toList();
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -2623,37 +2845,47 @@ class _TodayScreenState extends State<TodayScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      SectionMonoLabel(
-                        hasNext
-                            ? 'First Move From Last Night'
-                            : showRecovery
-                                ? 'Never Miss Twice'
-                                : 'Yesterday Unsealed · Grace Window',
-                        color: p.inkDim,
+                      Row(
+                        children: [
+                          Flexible(
+                            child: SectionMonoLabel(signal.label, color: p.inkDim),
+                          ),
+                          if (visible.length > 1) ...[
+                            const SizedBox(width: 8),
+                            CarvedWell(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              onTap: () => setState(() => _activeSignalIdx = (idx + 1) % visible.length),
+                              child: Text(
+                                '${idx + 1}/${visible.length} ›',
+                                style: OsTheme.mono(context, size: 10, color: p.inkMuted),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
-                      const SizedBox(height: 3),
+                      const SizedBox(height: 4),
                       Text(
-                        hasNext
-                            ? yesterdayNext
-                            : showRecovery
-                                ? 'Fresh day — one priority or habit lights your momentum back up.'
-                                : 'Forgot to log anything last night? Review before it seals.',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: hasNext ? FontWeight.w500 : FontWeight.w400,
-                          color: hasNext ? p.ink : p.inkSecondary,
-                        ),
+                        signal.headline,
+                        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: p.ink),
                       ),
+                      if (signal.detail != null && signal.detail!.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          signal.detail!,
+                          style: TextStyle(fontSize: 12, color: p.inkMuted, height: 1.35),
+                        ),
+                      ],
                     ],
                   ),
                 ),
                 GestureDetector(
-                  onTap: () => unawaited(_dismissBriefForDate(data.date)),
+                  onTap: () => unawaited(_dismissSignal(data.date, signal.id)),
                   child: Padding(
                     padding: const EdgeInsets.all(4),
                     child: Icon(Icons.close_rounded, size: 15, color: p.inkDim),
@@ -2661,59 +2893,205 @@ class _TodayScreenState extends State<TodayScreen> {
                 ),
               ],
             ),
-            if (hasNext || showYesterdayReview) ...[
-              const SizedBox(height: 10),
+
+            if (signal.kind == 'morning_brief' && canPinTop3 && filteredSuggestions.isNotEmpty) ...[
+              const SizedBox(height: 9),
               Wrap(
-                spacing: 8,
+                spacing: 6,
                 runSpacing: 6,
-                children: [
-                  if (hasNext && data.top3.length < 3)
-                    PrimarySilverButton(
-                      label: 'Pin #1',
-                      icon: Icons.add_rounded,
-                      compact: true,
-                      onPressed: () async {
-                        HapticFeedback.lightImpact();
+                children: filteredSuggestions.take(3).map((sug) {
+                  return CarvedWell(
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                    borderColor: p.borderStrong,
+                    onTap: () async {
+                      HapticFeedback.lightImpact();
+                      if (sug.taskId != null && sug.taskId!.isNotEmpty) {
+                        await widget.controller.repo.updateTask(sug.taskId!, {
+                          'scheduledDate': widget.controller.currentDate,
+                          'isTop3': true,
+                          'status': 'todo',
+                        });
+                      } else {
                         await widget.controller.repo.createTask({
-                          'title': yesterdayNext,
+                          'title': sug.title,
                           'listName': 'Inbox',
                           'scheduledDate': widget.controller.currentDate,
                           'isTop3': true,
                         });
-                        await _load(silent: true);
-                      },
+                      }
+                      await _load(silent: true);
+                    },
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.add_rounded, size: 13, color: p.signal),
+                        const SizedBox(width: 4),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 190),
+                          child: Text(
+                            sug.title,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 11.5, color: p.inkSecondary),
+                          ),
+                        ),
+                      ],
                     ),
-                  if (hasNext)
-                    CarvedWell(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        widget.controller.startFocus(
-                          label: yesterdayNext,
-                          pomodoroMins: data.settings.pomodoroMins,
-                        );
-                      },
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.play_arrow_rounded, size: 14, color: p.inkSecondary),
-                          const SizedBox(width: 4),
-                          Text('Focus', style: TextStyle(fontSize: 12, color: p.inkSecondary)),
-                        ],
-                      ),
-                    ),
-                  if (showYesterdayReview && widget.onReviewYesterday != null)
-                    CarvedWell(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                      onTap: () => widget.onReviewYesterday!(yesterdayDate),
-                      child: Text(
-                        'Review yesterday',
-                        style: OsTheme.mono(context, size: 11, color: p.inkSecondary),
-                      ),
-                    ),
-                ],
+                  );
+                }).toList(),
               ),
             ],
+
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                if (signal.kind == 'weekly_reset') ...[
+                  PrimarySilverButton(
+                    label: 'Seal Week',
+                    compact: true,
+                    onPressed: () => unawaited(showWeeklyResetSheet(context, controller: widget.controller)),
+                  ),
+                  CarvedWell(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                    onTap: () => widget.controller.requestVoiceRitual('weekly_reset'),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.graphic_eq_rounded, size: 13.5, color: p.inkSecondary),
+                        const SizedBox(width: 4),
+                        Text('Voice', style: TextStyle(fontSize: 12, color: p.inkSecondary)),
+                      ],
+                    ),
+                  ),
+                ],
+                if (signal.kind == 'morning_brief') ...[
+                  CarvedWell(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                    onTap: () => widget.controller.requestVoiceRitual('morning_brief'),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.graphic_eq_rounded, size: 13.5, color: p.inkSecondary),
+                        const SizedBox(width: 4),
+                        Text('Voice Brief', style: TextStyle(fontSize: 12, color: p.inkSecondary)),
+                      ],
+                    ),
+                  ),
+                  CarvedWell(
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+                    onTap: _briefLoading ? null : () => unawaited(_fetchMorningBrief(data.date, refresh: true)),
+                    child: Icon(Icons.refresh_rounded, size: 14, color: p.inkMuted),
+                  ),
+                ],
+                if (signal.kind == 'first_move' && canPinTop3 && (signal.yesterdayNext?.isNotEmpty ?? false))
+                  PrimarySilverButton(
+                    label: 'Pin #1',
+                    icon: Icons.add_rounded,
+                    compact: true,
+                    onPressed: () async {
+                      HapticFeedback.lightImpact();
+                      await widget.controller.repo.createTask({
+                        'title': signal.yesterdayNext!,
+                        'listName': 'Inbox',
+                        'scheduledDate': widget.controller.currentDate,
+                        'isTop3': true,
+                      });
+                      await _load(silent: true);
+                    },
+                  ),
+                if (signal.kind == 'first_move' && (signal.yesterdayNext?.isNotEmpty ?? false))
+                  CarvedWell(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      widget.controller.startFocus(
+                        label: signal.yesterdayNext!,
+                        pomodoroMins: data.settings.pomodoroMins,
+                      );
+                    },
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.play_arrow_rounded, size: 14, color: p.inkSecondary),
+                        const SizedBox(width: 4),
+                        Text('Focus', style: TextStyle(fontSize: 12, color: p.inkSecondary)),
+                      ],
+                    ),
+                  ),
+                if (signal.kind == 'phone_drift')
+                  PrimarySilverButton(
+                    label: 'Start 25m Focus',
+                    icon: Icons.play_arrow_rounded,
+                    compact: true,
+                    onPressed: () {
+                      HapticFeedback.lightImpact();
+                      widget.controller.startFocus(
+                        label: 'Deep Work Reset',
+                        pomodoroMins: data.settings.pomodoroMins,
+                      );
+                      unawaited(showFocusZenScreen(context, controller: widget.controller));
+                    },
+                  ),
+                if (signal.kind == 'stuck_task' && signal.taskId != null && signal.taskTitle != null) ...[
+                  PrimarySilverButton(
+                    label: 'Shrink',
+                    icon: Icons.auto_awesome_rounded,
+                    compact: true,
+                    onPressed: () => widget.controller.requestCoachPrompt(
+                      'My task "${signal.taskTitle}" has rolled over ${signal.rolloverCount ?? 3} times. Help me shrink it into one concrete 15-minute starter step, or decide if I should defer or drop it.',
+                    ),
+                  ),
+                  CarvedWell(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                    onTap: () async {
+                      await widget.controller.repo.updateTask(signal.taskId!, {
+                        'scheduledDate': null,
+                        'isTop3': false,
+                      });
+                      await _load(silent: true);
+                    },
+                    child: Text('Backlog', style: OsTheme.mono(context, size: 11, color: p.inkSecondary)),
+                  ),
+                  CarvedWell(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                    onTap: () async {
+                      await widget.controller.repo.updateTask(signal.taskId!, {
+                        'status': 'dropped',
+                        'isTop3': false,
+                      });
+                      await _load(silent: true);
+                    },
+                    child: Text('Drop', style: OsTheme.mono(context, size: 11, color: p.inkMuted)),
+                  ),
+                ],
+                if (signal.kind == 'sleep_drift')
+                  CarvedWell(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                    borderColor: p.borderStrong,
+                    onTap: () => widget.controller.requestCoachPrompt(
+                      'My recent sleep signal tripped (${signal.headline}). Help me adjust today\'s Top 3 scope and build a realistic wind-down plan tonight.',
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.auto_awesome_rounded, size: 13.5, color: p.ink),
+                        const SizedBox(width: 5),
+                        Text('Ask Coach', style: TextStyle(fontSize: 12, color: p.ink)),
+                      ],
+                    ),
+                  ),
+                if (signal.kind == 'yesterday_unsealed' && widget.onReviewYesterday != null)
+                  CarvedWell(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                    onTap: () => widget.onReviewYesterday!(signal.yesterdayDate ?? yesterdayDate),
+                    child: Text(
+                      'Review yesterday',
+                      style: OsTheme.mono(context, size: 11, color: p.inkSecondary),
+                    ),
+                  ),
+              ],
+            ),
           ],
         ),
       ),

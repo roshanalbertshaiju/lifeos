@@ -152,7 +152,13 @@ class FocusTimerController extends ChangeNotifier {
 /// active logical date, isolated Focus Timer, and cross-tab refresh trigger.
 class AppController extends ChangeNotifier {
   AppController({required this.repo, this.supabaseEnabled = false}) {
-    focusTimer = FocusTimerController(repo: repo, onSessionLogged: bumpRevision);
+    focusTimer = FocusTimerController(
+      repo: repo,
+      onSessionLogged: () {
+        unawaited(signals.markTodayProgressActive(_currentDate));
+        bumpRevision();
+      },
+    );
     sleep = SleepSessionController(repo: repo, onDataMutated: bumpRevision);
   }
 
@@ -163,6 +169,10 @@ class AppController extends ChangeNotifier {
   static const _prefShutdownReminder = 'daily_os_shutdown_reminder_enabled';
   static const _prefShutdownHour = 'daily_os_shutdown_reminder_hour';
   static const _prefShutdownMinute = 'daily_os_shutdown_reminder_minute';
+  static const _prefFocusDriftEnabled = 'daily_os_focus_drift_enabled';
+  static const _prefFocusDriftHour = 'daily_os_focus_drift_hour';
+  static const _prefFocusDriftMinute = 'daily_os_focus_drift_minute';
+  static const _prefFocusDriftLimit = 'daily_os_focus_drift_limit_mins';
   static const _prefAutoScreenTime = 'daily_os_auto_screen_time';
   static const _prefLastWaterCup = 'daily_os_last_water_cup_ml';
 
@@ -175,18 +185,60 @@ class AppController extends ChangeNotifier {
   bool _shutdownReminderEnabled = false;
   int _shutdownReminderHour = 21;
   int _shutdownReminderMinute = 30;
+  bool _focusDriftEnabled = false;
+  int _focusDriftHour = 15;
+  int _focusDriftMinute = 0;
+  int _focusDriftLimitMins = 120;
   bool _autoScreenTimeEnabled = true;
   bool _hasUsageAccess = false;
   int _quickWaterCupMl = 250;
   int _shutdownPromptTick = 0;
+  int _focusDriftPromptTick = 0;
+  int _voiceRitualTick = 0;
+  String? _pendingVoiceRitual;
+  String? _pendingCoachPrompt;
+  int _coachPromptTick = 0;
 
   bool get shutdownReminderEnabled => _shutdownReminderEnabled;
   int get shutdownReminderHour => _shutdownReminderHour;
   int get shutdownReminderMinute => _shutdownReminderMinute;
+  bool get focusDriftEnabled => _focusDriftEnabled;
+  int get focusDriftHour => _focusDriftHour;
+  int get focusDriftMinute => _focusDriftMinute;
+  int get focusDriftLimitMins => _focusDriftLimitMins;
   bool get autoScreenTimeEnabled => _autoScreenTimeEnabled;
   bool get hasUsageAccess => _hasUsageAccess;
   int get quickWaterCupMl => _quickWaterCupMl;
   int get shutdownPromptTick => _shutdownPromptTick;
+  int get focusDriftPromptTick => _focusDriftPromptTick;
+  int get voiceRitualTick => _voiceRitualTick;
+  String? get pendingVoiceRitual => _pendingVoiceRitual;
+  int get coachPromptTick => _coachPromptTick;
+  String? get pendingCoachPrompt => _pendingCoachPrompt;
+
+  void requestCoachPrompt(String prompt) {
+    _pendingCoachPrompt = prompt;
+    _coachPromptTick++;
+    notifyListeners();
+  }
+
+  String? consumePendingCoachPrompt() {
+    final p = _pendingCoachPrompt;
+    _pendingCoachPrompt = null;
+    return p;
+  }
+
+  void requestVoiceRitual(String mode) {
+    _pendingVoiceRitual = mode;
+    _voiceRitualTick++;
+    notifyListeners();
+  }
+
+  String? consumePendingVoiceRitualMode() {
+    final m = _pendingVoiceRitual;
+    _pendingVoiceRitual = null;
+    return m;
+  }
 
   /// Narrow notifier for MaterialApp root (theme / boot / sign-in gate only).
   final ValueNotifier<({bool initialized, ThemeMode themeMode, bool requiresSignIn})> appShellState =
@@ -276,24 +328,57 @@ class AppController extends ChangeNotifier {
     _shutdownReminderEnabled = prefs.getBool(_prefShutdownReminder) ?? false;
     _shutdownReminderHour = prefs.getInt(_prefShutdownHour) ?? 21;
     _shutdownReminderMinute = prefs.getInt(_prefShutdownMinute) ?? 30;
+    _focusDriftEnabled = prefs.getBool(_prefFocusDriftEnabled) ?? false;
+    _focusDriftHour = prefs.getInt(_prefFocusDriftHour) ?? 15;
+    _focusDriftMinute = prefs.getInt(_prefFocusDriftMinute) ?? 0;
+    _focusDriftLimitMins = (prefs.getInt(_prefFocusDriftLimit) ?? 120).clamp(30, 600);
     _autoScreenTimeEnabled = prefs.getBool(_prefAutoScreenTime) ?? true;
     _quickWaterCupMl = (prefs.getInt(_prefLastWaterCup) ?? 250).clamp(50, 1500);
 
-    signals.setShutdownTapHandler(() {
-      _shutdownPromptTick++;
-      notifyListeners();
-    });
+    signals.setSignalTapHandlers(
+      onShutdownTap: () {
+        _shutdownPromptTick++;
+        notifyListeners();
+      },
+      onFocusDriftTap: () {
+        _focusDriftPromptTick++;
+        notifyListeners();
+      },
+      onVoiceRitualTap: (mode) {
+        _pendingVoiceRitual = mode;
+        _voiceRitualTick++;
+        notifyListeners();
+      },
+    );
     _hasUsageAccess = await signals.hasUsageAccess();
     if (await signals.consumePendingOpenShutdown()) {
       _shutdownPromptTick++;
     }
-    // Re-arm daily evening Shutdown alarm on app start so phone reboots never silently drop it
+    if (await signals.consumePendingOpenFocusZen()) {
+      _focusDriftPromptTick++;
+    }
+    final pendingRitual = await signals.consumePendingVoiceRitual();
+    if (pendingRitual != null && pendingRitual.isNotEmpty) {
+      _pendingVoiceRitual = pendingRitual;
+      _voiceRitualTick++;
+    }
+    // Re-arm daily evening Shutdown & Focus Drift alarms on app start so reboots never drop them
     if (_shutdownReminderEnabled) {
       unawaited(
         signals.scheduleShutdownReminder(
           enabled: true,
           hour: _shutdownReminderHour,
           minute: _shutdownReminderMinute,
+        ),
+      );
+    }
+    if (_focusDriftEnabled) {
+      unawaited(
+        signals.scheduleFocusDriftReminder(
+          enabled: true,
+          hour: _focusDriftHour,
+          minute: _focusDriftMinute,
+          limitMins: _focusDriftLimitMins,
         ),
       );
     }
@@ -464,6 +549,32 @@ class AppController extends ChangeNotifier {
       enabled: _shutdownReminderEnabled,
       hour: _shutdownReminderHour,
       minute: _shutdownReminderMinute,
+      dayResetHour: dayResetHour,
+    );
+  }
+
+  Future<void> setFocusDriftReminder({
+    required bool enabled,
+    int? hour,
+    int? minute,
+    int? limitMins,
+    int dayResetHour = 4,
+  }) async {
+    _focusDriftEnabled = enabled;
+    if (hour != null) _focusDriftHour = hour.clamp(0, 23);
+    if (minute != null) _focusDriftMinute = minute.clamp(0, 59);
+    if (limitMins != null) _focusDriftLimitMins = limitMins.clamp(30, 600);
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_prefFocusDriftEnabled, _focusDriftEnabled);
+    await prefs.setInt(_prefFocusDriftHour, _focusDriftHour);
+    await prefs.setInt(_prefFocusDriftMinute, _focusDriftMinute);
+    await prefs.setInt(_prefFocusDriftLimit, _focusDriftLimitMins);
+    await signals.scheduleFocusDriftReminder(
+      enabled: _focusDriftEnabled,
+      hour: _focusDriftHour,
+      minute: _focusDriftMinute,
+      limitMins: _focusDriftLimitMins,
       dayResetHour: dayResetHour,
     );
   }

@@ -398,7 +398,8 @@ class DailyOsRepository {
   }
 
   Future<TodayPayload> getToday(String date) async {
-    final json = await _api.getJson('/today?date=${Uri.encodeQueryComponent(date)}');
+    final hour = DateTime.now().hour;
+    final json = await _api.getJson('/today?date=${Uri.encodeQueryComponent(date)}&hour=$hour');
     final payload = TodayPayload.fromJson(json);
     _todayMemoryCache[date] = payload;
     unawaited(_persistTodayJson(date, json));
@@ -670,9 +671,34 @@ class DailyOsRepository {
     return CoachChatReply.fromJson(json);
   }
 
+  Future<MorningBriefData> getMorningBrief({String? date, bool refresh = false}) async {
+    final params = <String>[];
+    if (date != null && date.isNotEmpty) {
+      params.add('date=${Uri.encodeQueryComponent(date)}');
+    }
+    if (refresh) params.add('refresh=1');
+    final qs = params.isEmpty ? '' : '?${params.join('&')}';
+    final json = await _api.getJson('/coach/brief$qs');
+    return MorningBriefData.fromJson((json['brief'] as Map<String, dynamic>?) ?? const {});
+  }
+
+  Future<WeeklyResetPayload> getWeeklyReset({String? date}) async {
+    final hour = DateTime.now().hour;
+    final qs = date != null && date.isNotEmpty
+        ? '?date=${Uri.encodeQueryComponent(date)}&hour=$hour'
+        : '?hour=$hour';
+    final json = await _api.getJson('/weekly-reset$qs');
+    return WeeklyResetPayload.fromJson(json);
+  }
+
+  Future<void> commitWeeklyReset(Map<String, dynamic> payload) async {
+    await _api.postJson('/weekly-reset/commit', payload);
+  }
+
   Future<CoachLiveToken> createCoachLiveToken({
     String? date,
     String voice = 'Kore',
+    String ritualMode = 'freeform',
     List<Map<String, String>> history = const [],
   }) async {
     final json = await _api.postJson(
@@ -680,6 +706,7 @@ class DailyOsRepository {
       {
         'date': ?date,
         'voice': voice,
+        'ritualMode': ritualMode,
         if (history.isNotEmpty) 'history': history,
       },
       timeout: const Duration(seconds: 20),

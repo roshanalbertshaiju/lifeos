@@ -411,6 +411,219 @@ class DailyMomentum {
   }
 }
 
+class MorningBriefSuggestion {
+  const MorningBriefSuggestion({required this.title, this.taskId});
+  final String title;
+  final String? taskId;
+
+  factory MorningBriefSuggestion.fromJson(Map<String, dynamic> json) {
+    return MorningBriefSuggestion(
+      title: (json['title'] ?? '').toString(),
+      taskId: json['taskId']?.toString(),
+    );
+  }
+}
+
+class MorningBriefData {
+  const MorningBriefData({
+    required this.date,
+    required this.headline,
+    required this.advice,
+    required this.suggestedTop3,
+    this.source = 'heuristic',
+  });
+
+  final String date;
+  final String headline;
+  final String advice;
+  final List<MorningBriefSuggestion> suggestedTop3;
+  final String source;
+
+  factory MorningBriefData.fromJson(Map<String, dynamic> json) {
+    return MorningBriefData(
+      date: (json['date'] ?? '').toString(),
+      headline: (json['headline'] ?? '').toString(),
+      advice: (json['advice'] ?? '').toString(),
+      suggestedTop3: ((json['suggestedTop3'] as List<dynamic>?) ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(MorningBriefSuggestion.fromJson)
+          .toList(),
+      source: (json['source'] ?? 'heuristic').toString(),
+    );
+  }
+}
+
+class SleepTrendStats {
+  const SleepTrendStats({
+    this.avg3dHours,
+    this.recentSleepDays = 0,
+    this.bedtimeDriftMins,
+    this.bedtimeSampleCount = 0,
+  });
+
+  final double? avg3dHours;
+  final int recentSleepDays;
+  final int? bedtimeDriftMins;
+  final int bedtimeSampleCount;
+
+  factory SleepTrendStats.fromJson(Map<String, dynamic> json) {
+    return SleepTrendStats(
+      avg3dHours: _asDouble(json['avg3dHours']),
+      recentSleepDays: _asInt(json['recentSleepDays']) ?? 0,
+      bedtimeDriftMins: _asInt(json['bedtimeDriftMins']),
+      bedtimeSampleCount: _asInt(json['bedtimeSampleCount']) ?? 0,
+    );
+  }
+}
+
+class DailySignalItem {
+  const DailySignalItem({
+    required this.id,
+    required this.kind,
+    required this.priority,
+    required this.label,
+    required this.headline,
+    this.detail,
+    this.taskId,
+    this.taskTitle,
+    this.rolloverCount,
+    this.phoneMins,
+    this.avgSleepHours,
+    this.bedtimeDriftMins,
+    this.weekKey,
+    this.nextWeekKey,
+    this.yesterdayDate,
+    this.yesterdayNext,
+    this.suggestedTop3 = const [],
+  });
+
+  final String id;
+  final String kind;
+  final int priority;
+  final String label;
+  final String headline;
+  final String? detail;
+  final String? taskId;
+  final String? taskTitle;
+  final int? rolloverCount;
+  final int? phoneMins;
+  final double? avgSleepHours;
+  final int? bedtimeDriftMins;
+  final String? weekKey;
+  final String? nextWeekKey;
+  final String? yesterdayDate;
+  final String? yesterdayNext;
+  final List<MorningBriefSuggestion> suggestedTop3;
+
+  factory DailySignalItem.fromJson(Map<String, dynamic> json) {
+    return DailySignalItem(
+      id: (json['id'] ?? '').toString(),
+      kind: (json['kind'] ?? '').toString(),
+      priority: _asInt(json['priority']) ?? 50,
+      label: (json['label'] ?? '').toString(),
+      headline: (json['headline'] ?? '').toString(),
+      detail: json['detail']?.toString(),
+      taskId: json['taskId']?.toString(),
+      taskTitle: json['taskTitle']?.toString(),
+      rolloverCount: _asInt(json['rolloverCount']),
+      phoneMins: _asInt(json['phoneMins']),
+      avgSleepHours: _asDouble(json['avgSleepHours']),
+      bedtimeDriftMins: _asInt(json['bedtimeDriftMins']),
+      weekKey: json['weekKey']?.toString(),
+      nextWeekKey: json['nextWeekKey']?.toString(),
+      yesterdayDate: json['yesterdayDate']?.toString(),
+      yesterdayNext: json['yesterdayNext']?.toString(),
+      suggestedTop3: ((json['suggestedTop3'] as List<dynamic>?) ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(MorningBriefSuggestion.fromJson)
+          .toList(),
+    );
+  }
+}
+
+class WeeklyResetPayload {
+  const WeeklyResetPayload({
+    required this.weekKey,
+    required this.nextWeekKey,
+    required this.fromDate,
+    required this.toDate,
+    required this.windowActive,
+    required this.sealed,
+    required this.aiSummary,
+    required this.topWin,
+    required this.topBlocker,
+    required this.habitCompletionPct,
+    required this.deepWorkHours,
+    required this.tasksCompleted,
+    required this.workoutsCompleted,
+    required this.prsHit,
+    required this.habitDropoffs,
+    required this.stuckTasks,
+    required this.nextWeekTargets,
+  });
+
+  final String weekKey;
+  final String nextWeekKey;
+  final String fromDate;
+  final String toDate;
+  final bool windowActive;
+  final bool sealed;
+  final String aiSummary;
+  final String topWin;
+  final String topBlocker;
+  final int habitCompletionPct;
+  final double deepWorkHours;
+  final int tasksCompleted;
+  final int workoutsCompleted;
+  final int prsHit;
+  final List<({String id, String name, int pct})> habitDropoffs;
+  final List<({String id, String title, int rolloverCount})> stuckTasks;
+  final List<({String id, String title})> nextWeekTargets;
+
+  factory WeeklyResetPayload.fromJson(Map<String, dynamic> json) {
+    final stats = (json['stats'] as Map<String, dynamic>?) ?? const {};
+    return WeeklyResetPayload(
+      weekKey: (json['weekKey'] ?? '').toString(),
+      nextWeekKey: (json['nextWeekKey'] ?? '').toString(),
+      fromDate: (json['fromDate'] ?? '').toString(),
+      toDate: (json['toDate'] ?? '').toString(),
+      windowActive: (json['windowActive'] ?? false) as bool,
+      sealed: (json['sealed'] ?? false) as bool,
+      aiSummary: (json['aiSummary'] ?? '').toString(),
+      topWin: (json['topWin'] ?? '').toString(),
+      topBlocker: (json['topBlocker'] ?? '').toString(),
+      habitCompletionPct: _asInt(stats['habitCompletionPct']) ?? 0,
+      deepWorkHours: _asDouble(stats['deepWorkHours']) ?? 0,
+      tasksCompleted: _asInt(stats['tasksCompleted']) ?? 0,
+      workoutsCompleted: _asInt(stats['workoutsCompleted']) ?? 0,
+      prsHit: _asInt(stats['prsHit']) ?? 0,
+      habitDropoffs: ((json['habitDropoffs'] as List<dynamic>?) ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map((e) => (
+                id: (e['id'] ?? '').toString(),
+                name: (e['name'] ?? '').toString(),
+                pct: _asInt(e['pct']) ?? 0,
+              ))
+          .toList(),
+      stuckTasks: ((json['stuckTasks'] as List<dynamic>?) ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map((e) => (
+                id: (e['id'] ?? '').toString(),
+                title: (e['title'] ?? '').toString(),
+                rolloverCount: _asInt(e['rolloverCount']) ?? 0,
+              ))
+          .toList(),
+      nextWeekTargets: ((json['nextWeekTargets'] as List<dynamic>?) ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map((e) => (
+                id: (e['id'] ?? '').toString(),
+                title: (e['title'] ?? '').toString(),
+              ))
+          .toList(),
+    );
+  }
+}
+
 class TodayPayload {
   const TodayPayload({
     required this.date,
@@ -433,6 +646,9 @@ class TodayPayload {
     this.dailyTier = 'empty',
     this.momentum,
     this.yesterdayNext = '',
+    this.sleepTrend,
+    this.morningBrief,
+    this.signals = const [],
   });
 
   final String date;
@@ -455,6 +671,9 @@ class TodayPayload {
   final String dailyTier;
   final DailyMomentum? momentum;
   final String yesterdayNext;
+  final SleepTrendStats? sleepTrend;
+  final MorningBriefData? morningBrief;
+  final List<DailySignalItem> signals;
 
   TodayPayload copyWith({
     UserSettings? settings,
@@ -471,6 +690,9 @@ class TodayPayload {
     String? dailyTier,
     DailyMomentum? momentum,
     String? yesterdayNext,
+    SleepTrendStats? sleepTrend,
+    MorningBriefData? morningBrief,
+    List<DailySignalItem>? signals,
   }) {
     return TodayPayload(
       date: date,
@@ -493,6 +715,9 @@ class TodayPayload {
       dailyTier: dailyTier ?? this.dailyTier,
       momentum: momentum ?? this.momentum,
       yesterdayNext: yesterdayNext ?? this.yesterdayNext,
+      sleepTrend: sleepTrend ?? this.sleepTrend,
+      morningBrief: morningBrief ?? this.morningBrief,
+      signals: signals ?? this.signals,
     );
   }
 
@@ -536,6 +761,16 @@ class TodayPayload {
           ? DailyMomentum.fromJson(json['momentum'] as Map<String, dynamic>)
           : null,
       yesterdayNext: (json['yesterdayNext'] ?? '') as String,
+      sleepTrend: json['sleepTrend'] is Map<String, dynamic>
+          ? SleepTrendStats.fromJson(json['sleepTrend'] as Map<String, dynamic>)
+          : null,
+      morningBrief: json['morningBrief'] is Map<String, dynamic>
+          ? MorningBriefData.fromJson(json['morningBrief'] as Map<String, dynamic>)
+          : null,
+      signals: ((json['signals'] as List<dynamic>?) ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(DailySignalItem.fromJson)
+          .toList(),
     );
   }
 }

@@ -653,3 +653,330 @@ export function getRemainingDayMinutes(now: Date = new Date(), dayResetHour = 4)
   }
   return Math.max(0, Math.round((reset.getTime() - now.getTime()) / 60_000));
 }
+
+export interface RecentSleepLogInput {
+  date: string;
+  sleepStart: string | Date | null | undefined;
+  sleepEnd: string | Date | null | undefined;
+}
+
+export interface RecentSleepStats {
+  avg3dHours: number | null;
+  recentSleepDays: number;
+  bedtimeDriftMins: number | null;
+  bedtimeSampleCount: number;
+}
+
+function toIsoMaybe(val: string | Date | null | undefined): string | null {
+  if (!val) return null;
+  return val instanceof Date ? val.toISOString() : val;
+}
+
+/**
+ * Computes recent 3-day average sleep duration and 5-day average absolute bedtime deviation (mins).
+ * Uses wall-clock UTC hours matching `toWallClockUtcIso` and `insights.ts`.
+ */
+export function computeRecentSleepStats(
+  logs: ReadonlyArray<RecentSleepLogInput>,
+  referenceDate: string,
+): RecentSleepStats {
+  const min3d = addDays(referenceDate, -2);
+  const min5d = addDays(referenceDate, -4);
+
+  const sleep3dHours: number[] = [];
+  const bedtimes5d: number[] = [];
+
+  for (const log of logs) {
+    if (log.date > referenceDate || log.date < min5d) continue;
+    const startIso = toIsoMaybe(log.sleepStart);
+    const endIso = toIsoMaybe(log.sleepEnd);
+
+    if (log.date >= min3d) {
+      const mins = calculateSleepMinutes(startIso, endIso);
+      if (mins != null && mins > 0) {
+        sleep3dHours.push(mins / 60);
+      }
+    }
+
+    if (startIso) {
+      const d = new Date(startIso);
+      if (!Number.isNaN(d.getTime())) {
+        const h = d.getUTCHours() + d.getUTCMinutes() / 60;
+        bedtimes5d.push(h < 12 ? h + 24 : h);
+      }
+    }
+  }
+
+  const avg3dHours =
+    sleep3dHours.length >= 2
+      ? Math.round((sleep3dHours.reduce((a, b) => a + b, 0) / sleep3dHours.length) * 10) / 10
+      : null;
+
+  let bedtimeDriftMins: number | null = null;
+  if (bedtimes5d.length >= 3) {
+    const mean = bedtimes5d.reduce((a, b) => a + b, 0) / bedtimes5d.length;
+    const avgAbsDev = bedtimes5d.reduce((a, b) => a + Math.abs(b - mean), 0) / bedtimes5d.length;
+    bedtimeDriftMins = Math.round(avgAbsDev * 60);
+  }
+
+  return {
+    avg3dHours,
+    recentSleepDays: sleep3dHours.length,
+    bedtimeDriftMins,
+    bedtimeSampleCount: bedtimes5d.length,
+  };
+}
+
+export interface WeeklyResetWindow {
+  active: boolean;
+  reviewWeekKey: string;
+  nextWeekKey: string;
+  reviewEndDate: string;
+}
+
+/**
+ * Determines whether the proactive Weekly Reset ("Seal the Week") window is open:
+ * - Sunday evening (>= 17:00 local): reviews current week, arms next week (Mon..Sun).
+ * - Monday morning (< 14:00 local): reviews just-finished week, arms current week.
+ */
+export function getWeeklyResetTarget(
+  logicalDate: string,
+  now: Date = new Date(),
+): WeeklyResetWindow {
+  const weekday = getIsoWeekday(logicalDate);
+  const hour = now.getHours();
+
+  if (weekday === 7) {
+    return {
+      active: hour >= 17,
+      reviewWeekKey: getIsoWeekKey(logicalDate),
+      nextWeekKey: getIsoWeekKey(addDays(logicalDate, 1)),
+      reviewEndDate: logicalDate,
+    };
+  }
+
+  if (weekday === 1) {
+    const prevSunday = addDays(logicalDate, -1);
+    return {
+      active: hour < 14,
+      reviewWeekKey: getIsoWeekKey(prevSunday),
+      nextWeekKey: getIsoWeekKey(logicalDate),
+      reviewEndDate: prevSunday,
+    };
+  }
+
+  return {
+    active: false,
+    reviewWeekKey: getIsoWeekKey(logicalDate),
+    nextWeekKey: getIsoWeekKey(addDays(logicalDate, 7)),
+    reviewEndDate: logicalDate,
+  };
+}
+
+export type DailySignalKind =
+  | 'weekly_reset'
+  | 'morning_brief'
+  | 'first_move'
+  | 'phone_drift'
+  | 'stuck_task'
+  | 'sleep_drift'
+  | 'recovery'
+  | 'yesterday_unsealed';
+
+export interface DailySignal {
+  id: string;
+  kind: DailySignalKind;
+  priority: number;
+  label: string;
+  headline: string;
+  detail?: string;
+  taskId?: string;
+  taskTitle?: string;
+  rolloverCount?: number;
+  phoneMins?: number;
+  avgSleepHours?: number | null;
+  bedtimeDriftMins?: number | null;
+  weekKey?: string;
+  nextWeekKey?: string;
+  yesterdayDate?: string;
+  yesterdayNext?: string;
+  suggestedTop3?: Array<{ title: string; taskId?: string | null }>;
+}
+
+export interface DetectDailySignalsInput {
+  date: string;
+  yesterdayDate: string;
+  dayPeriod: DayPeriod;
+  todayTier: DayTier;
+  top3Done: number;
+  top3Total: number;
+  todayFocusMins: number;
+  phoneMins: number | null;
+  openTasks: ReadonlyArray<{
+    id: string;
+    title: string;
+    status: string;
+    rolloverCount: number;
+  }>;
+  sleepStats: RecentSleepStats;
+  yesterdayNext: string;
+  top3AlreadyHasNext: boolean;
+  missedYesterday: boolean;
+  yesterdayShutdownDone: boolean;
+  morningBrief?: {
+    headline: string;
+    advice: string;
+    suggestedTop3: Array<{ title: string; taskId?: string | null }>;
+  } | null;
+  weeklyReset?: {
+    active: boolean;
+    sealed: boolean;
+    reviewWeekKey: string;
+    nextWeekKey: string;
+  } | null;
+  thresholds?: {
+    phoneDriftMins?: number;
+    stuckRolloverCount?: number;
+    lowSleepHours?: number;
+    bedtimeDriftMins?: number;
+  };
+}
+
+/**
+ * Priority-ordered proactive signal detector for the single-slot Daily Signal Strip.
+ * Pure, deterministic, anti-guilt — emits only when real thresholds cross.
+ */
+export function detectDailySignals(input: DetectDailySignalsInput): DailySignal[] {
+  const phoneLimit = input.thresholds?.phoneDriftMins ?? 120;
+  const rolloverLimit = input.thresholds?.stuckRolloverCount ?? 3;
+  const lowSleepLimit = input.thresholds?.lowSleepHours ?? 6.0;
+  const driftLimit = input.thresholds?.bedtimeDriftMins ?? 60;
+
+  const signals: DailySignal[] = [];
+
+  // 1. Proactive Weekly Reset (Sunday evening / Monday morning until sealed)
+  if (input.weeklyReset?.active && !input.weeklyReset.sealed) {
+    signals.push({
+      id: `weekly_reset:${input.weeklyReset.reviewWeekKey}`,
+      kind: 'weekly_reset',
+      priority: 10,
+      label: `Weekly Reset · ${input.weeklyReset.reviewWeekKey}`,
+      headline: 'Seal last week & arm next week’s targets',
+      detail: '2-minute review of wins, habit drop-offs, stuck tasks, and next week’s focus.',
+      weekKey: input.weeklyReset.reviewWeekKey,
+      nextWeekKey: input.weeklyReset.nextWeekKey,
+    });
+  }
+
+  // 2. Morning Brief (AI-synthesized) OR First Move from last night
+  if (input.morningBrief && (input.dayPeriod !== 'evening' || input.top3Total < 3)) {
+    signals.push({
+      id: `morning_brief:${input.date}`,
+      kind: 'morning_brief',
+      priority: 20,
+      label: 'Daily Brief',
+      headline: input.morningBrief.headline,
+      detail: input.morningBrief.advice,
+      suggestedTop3: input.morningBrief.suggestedTop3,
+    });
+  } else if (input.yesterdayNext.trim() && !input.top3AlreadyHasNext) {
+    signals.push({
+      id: `first_move:${input.date}`,
+      kind: 'first_move',
+      priority: 22,
+      label: 'First Move From Last Night',
+      headline: input.yesterdayNext.trim(),
+      yesterdayNext: input.yesterdayNext.trim(),
+    });
+  }
+
+  // 3. Phone vs. Focus Drift
+  if (
+    input.phoneMins != null &&
+    input.phoneMins >= phoneLimit &&
+    input.top3Done === 0 &&
+    input.todayFocusMins < 25
+  ) {
+    const h = Math.floor(input.phoneMins / 60);
+    const m = input.phoneMins % 60;
+    const phoneLabel = h > 0 ? (m > 0 ? `${h}h ${m}m` : `${h}h`) : `${m}m`;
+    signals.push({
+      id: `phone_drift:${input.date}`,
+      kind: 'phone_drift',
+      priority: 30,
+      label: 'Focus Drift Detected',
+      headline: `${phoneLabel} on phone · 0/${Math.max(input.top3Total, 3)} Top 3 started`,
+      detail: 'Reset the loop with a single distraction-free sprint.',
+      phoneMins: input.phoneMins,
+    });
+  }
+
+  // 4. Stuck Task Detector (highest rolloverCount >= 3 among open tasks)
+  const stuckCandidates = input.openTasks
+    .filter((t) => t.status === 'todo' && t.rolloverCount >= rolloverLimit)
+    .sort((a, b) => b.rolloverCount - a.rolloverCount);
+  const topStuck = stuckCandidates[0];
+  if (topStuck) {
+    signals.push({
+      id: `stuck_task:${topStuck.id}`,
+      kind: 'stuck_task',
+      priority: 40,
+      label: `Stuck Task · Rolled ${topStuck.rolloverCount}×`,
+      headline: topStuck.title,
+      detail: 'Shrink it into a 15-min starter, move to Backlog, or drop it.',
+      taskId: topStuck.id,
+      taskTitle: topStuck.title,
+      rolloverCount: topStuck.rolloverCount,
+    });
+  }
+
+  // 5. Sleep / Bedtime Drift Detector
+  const hasLowSleep =
+    input.sleepStats.avg3dHours != null && input.sleepStats.avg3dHours < lowSleepLimit;
+  const hasBedDrift =
+    input.sleepStats.bedtimeDriftMins != null && input.sleepStats.bedtimeDriftMins >= driftLimit;
+  if (hasLowSleep || hasBedDrift) {
+    const parts: string[] = [];
+    if (hasLowSleep && input.sleepStats.avg3dHours != null) {
+      parts.push(`3d sleep avg ${input.sleepStats.avg3dHours}h`);
+    }
+    if (hasBedDrift && input.sleepStats.bedtimeDriftMins != null) {
+      parts.push(`bedtime drift ±${input.sleepStats.bedtimeDriftMins}m`);
+    }
+    signals.push({
+      id: `sleep_drift:${input.date}`,
+      kind: 'sleep_drift',
+      priority: 50,
+      label: 'Recovery Signal',
+      headline: `${parts.join(' · ')} — protect today’s bandwidth`,
+      detail: 'Keep Top 3 lean and lock in an earlier evening wind-down.',
+      avgSleepHours: input.sleepStats.avg3dHours,
+      bedtimeDriftMins: input.sleepStats.bedtimeDriftMins,
+    });
+  }
+
+  // 6. Anti-Guilt Recovery ("Never Miss Twice")
+  if (input.missedYesterday && input.todayTier === 'empty') {
+    signals.push({
+      id: `recovery:${input.date}`,
+      kind: 'recovery',
+      priority: 60,
+      label: 'Never Miss Twice',
+      headline: 'Fresh day — one priority or habit lights your momentum back up.',
+    });
+  }
+
+  // 7. Yesterday Unsealed Grace Window
+  if (!input.yesterdayShutdownDone && input.dayPeriod !== 'evening') {
+    signals.push({
+      id: `yesterday_unsealed:${input.yesterdayDate}`,
+      kind: 'yesterday_unsealed',
+      priority: 70,
+      label: 'Yesterday Unsealed · 1-Day Grace Window',
+      headline: 'Forgot to log anything last night? Review yesterday before it seals.',
+      yesterdayDate: input.yesterdayDate,
+    });
+  }
+
+  return signals.sort((a, b) => a.priority - b.priority);
+}
