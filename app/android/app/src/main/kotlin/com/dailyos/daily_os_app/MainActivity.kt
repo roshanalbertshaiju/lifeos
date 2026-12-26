@@ -1,33 +1,43 @@
 package com.dailyos.daily_os_app
 
 import android.Manifest
+import android.app.AppOpsManager
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Process
+import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.util.Calendar
 
 class MainActivity : FlutterActivity() {
 
     companion object {
         private const val SLEEP_CHANNEL = "com.dailyos.daily_os_app/sleep_watch"
+        private const val SIGNALS_CHANNEL = "com.dailyos.daily_os_app/device_signals"
         private const val REQ_POST_NOTIFICATIONS = 4109
     }
 
     private var sleepChannel: MethodChannel? = null
+    private var signalsChannel: MethodChannel? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         captureWakeIntent(intent, notifyFlutter = false)
+        captureShutdownIntent(intent, notifyFlutter = false)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         captureWakeIntent(intent, notifyFlutter = true)
+        captureShutdownIntent(intent, notifyFlutter = true)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -72,6 +82,181 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        }
+
+        signalsChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SIGNALS_CHANNEL).apply {
+            setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "hasUsageAccess" -> result.success(hasUsageStatsAccess())
+
+                    "openUsageAccessSettings" -> {
+                        try {
+                            val i = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
+                                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                            }
+                            startActivity(i)
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
+
+                    "getTodayScreenTimeMins" -> {
+                        val resetHour = (call.argument<Number>("dayResetHour"))?.toInt() ?: 4
+                        result.success(queryTodayScreenTimeMins(resetHour))
+                    }
+
+                    "scheduleShutdownReminder" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        val hour = (call.argument<Number>("hour"))?.toInt() ?: 21
+                        val minute = (call.argument<Number>("minute"))?.toInt() ?: 30
+                        val resetHour = (call.argument<Number>("dayResetHour"))?.toInt() ?: 4
+                        if (enabled &&
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_POST_NOTIFICATIONS)
+                        }
+                        ShutdownReminderReceiver.schedule(
+                            context = this@MainActivity,
+                            enabled = enabled,
+                            hour = hour,
+                            minute = minute,
+                            dayResetHour = resetHour,
+                        )
+                        result.success(true)
+                    }
+
+                    "markShutdownSealed" -> {
+                        val date = call.argument<String>("date") ?: ""
+                        if (date.isNotEmpty()) {
+                            ShutdownReminderReceiver.markSealedDate(this@MainActivity, date)
+                        }
+                        result.success(true)
+                    }
+
+                    "consumePendingOpenShutdown" -> {
+                        val prefs = getSharedPreferences(ShutdownReminderReceiver.PREFS_NAME, Context.MODE_PRIVATE)
+                        val pending = prefs.getBoolean(ShutdownReminderReceiver.KEY_PENDING_OPEN, false)
+                        if (pending) {
+                            prefs.edit().putBoolean(ShutdownReminderReceiver.KEY_PENDING_OPEN, false).apply()
+                        }
+                        result.success(pending)
+                    }
+
+                    else -> result.notImplemented()
+                }
+            }
+        }
+    }
+
+    private fun hasUsageStatsAccess(): Boolean {
+        return try {
+            val appOps = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                appOps.unsafeCheckOpNoThrow(
+                    AppOpsManager.OPSTR_GET_USAGE_STATS,
+                    Process.myUid(),
+                    packageName,
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                appOps.checkOpNoThrow(
+                    AppOpsManager.OPSTR_GET_USAGE_STATS,
+                    Process.myUid(),
+                    packageName,
+                )
+            }
+            mode == AppOpsManager.MODE_ALLOWED
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun queryTodayScreenTimeMins(dayResetHour: Int): Int? {
+        if (!hasUsageStatsAccess()) return null
+        return try {
+            val usm = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+            val nowMs = System.currentTimeMillis()
+            val startCal = Calendar.getInstance().apply {
+                if (get(Calendar.HOUR_OF_DAY) < dayResetHour) {
+                    add(Calendar.DAY_OF_YEAR, -1)
+                }
+                set(Calendar.HOUR_OF_DAY, dayResetHour)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            val startMs = startCal.timeInMillis
+
+            val events = usm.queryEvents(startMs, nowMs)
+            val event = UsageEvents.Event()
+            val activeStart = mutableMapOf<String, Long>()
+            var totalMs = 0L
+
+            while (events.hasNextEvent()) {
+                events.getNextEvent(event)
+                val pkg = event.packageName ?: continue
+                if (pkg == "com.android.systemui" || pkg.contains("launcher")) continue
+
+                val type = event.eventType
+                val isResume = type == UsageEvents.Event.ACTIVITY_RESUMED ||
+                    @Suppress("DEPRECATION") (type == UsageEvents.Event.MOVE_TO_FOREGROUND)
+                val isPause = type == UsageEvents.Event.ACTIVITY_PAUSED ||
+                    type == UsageEvents.Event.ACTIVITY_STOPPED ||
+                    @Suppress("DEPRECATION") (type == UsageEvents.Event.MOVE_TO_BACKGROUND)
+
+                if (isResume) {
+                    activeStart[pkg] = event.timeStamp
+                } else if (isPause) {
+                    val started = activeStart.remove(pkg)
+                    if (started != null && event.timeStamp > started) {
+                        val delta = (event.timeStamp - started).coerceAtMost(4 * 60 * 60_000L)
+                        totalMs += delta
+                    }
+                }
+            }
+
+            // Include currently foreground app session up to now
+            for ((_, started) in activeStart) {
+                if (nowMs > started) {
+                    totalMs += (nowMs - started).coerceAtMost(4 * 60 * 60_000L)
+                }
+            }
+
+            val mins = (totalMs / 60_000L).toInt().coerceIn(0, 1440)
+            if (mins > 0) {
+                mins
+            } else {
+                // Fallback to aggregated daily stats if event stream was trimmed by OEM
+                val agg = usm.queryAndAggregateUsageStats(startMs, nowMs)
+                var aggMs = 0L
+                for ((pkg, stats) in agg) {
+                    if (pkg == "com.android.systemui" || pkg.contains("launcher")) continue
+                    aggMs += stats.totalTimeInForeground
+                }
+                (aggMs / 60_000L).toInt().coerceIn(0, 1440)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun captureShutdownIntent(intent: Intent?, notifyFlutter: Boolean) {
+        if (intent == null) return
+        val openShutdown = intent.getBooleanExtra(ShutdownReminderReceiver.EXTRA_OPEN_SHUTDOWN, false)
+        if (!openShutdown) return
+
+        intent.removeExtra(ShutdownReminderReceiver.EXTRA_OPEN_SHUTDOWN)
+        ShutdownReminderReceiver.cancelNotification(this)
+
+        if (notifyFlutter && signalsChannel != null) {
+            signalsChannel?.invokeMethod("onShutdownNotificationTapped", true)
+        } else {
+            getSharedPreferences(ShutdownReminderReceiver.PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(ShutdownReminderReceiver.KEY_PENDING_OPEN, true)
+                .apply()
         }
     }
 

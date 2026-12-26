@@ -5,11 +5,14 @@ import '../../core/app_controller.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../coach/coach_screen.dart';
+import '../insights/day_dossier_sheet.dart';
 import '../insights/insights_screen.dart';
 import '../library/library_vault_screen.dart';
 import '../settings/settings_screen.dart';
+import '../shutdown/shutdown_sheet.dart';
 import '../sleep/sleep_sheets.dart';
 import '../tasks/tasks_projects_screen.dart';
+import '../today/focus_zen_screen.dart';
 import '../today/today_screen.dart';
 import '../workouts/workout_screen.dart';
 
@@ -27,16 +30,23 @@ class _DailyOsShellState extends State<DailyOsShell> with WidgetsBindingObserver
   // Lazily instantiate tabs on first visit so cold start mounts only TodayScreen
   final Set<int> _visitedTabs = {0};
   bool _wakeSheetOpen = false;
+  bool _shutdownSheetOpen = false;
   int _lastHandledWakeTick = 0;
+  int _lastHandledShutdownTick = 0;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _lastHandledWakeTick = widget.controller.sleep.wakePromptRequestTick;
+    _lastHandledShutdownTick = widget.controller.shutdownPromptTick;
     widget.controller.sleep.addListener(_onSleepChange);
+    widget.controller.addListener(_onControllerSignals);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_checkWakePromptOnEntry());
+      if (widget.controller.shutdownPromptTick > 0) {
+        unawaited(_presentShutdownFromReminder());
+      }
     });
   }
 
@@ -44,6 +54,7 @@ class _DailyOsShellState extends State<DailyOsShell> with WidgetsBindingObserver
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     widget.controller.sleep.removeListener(_onSleepChange);
+    widget.controller.removeListener(_onControllerSignals);
     super.dispose();
   }
 
@@ -51,8 +62,49 @@ class _DailyOsShellState extends State<DailyOsShell> with WidgetsBindingObserver
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       widget.controller.syncLogicalTodayIfStale();
+      unawaited(widget.controller.refreshUsageAccess());
       unawaited(_checkWakePromptOnEntry());
     }
+  }
+
+  void _onControllerSignals() {
+    final tick = widget.controller.shutdownPromptTick;
+    if (tick != _lastHandledShutdownTick) {
+      _lastHandledShutdownTick = tick;
+      unawaited(_presentShutdownFromReminder());
+    }
+  }
+
+  Future<void> _presentShutdownFromReminder() async {
+    if (!mounted || _shutdownSheetOpen) return;
+    _shutdownSheetOpen = true;
+    try {
+      final date = widget.controller.currentDate;
+      final todayData = widget.controller.repo.getMemoryToday(date) ??
+          await widget.controller.repo.getToday(date);
+      if (!mounted) return;
+      _selectTab(0);
+      await showShutdownSheet(context, controller: widget.controller, todayData: todayData);
+    } catch (_) {
+      // Ignore if offline before initial load
+    } finally {
+      _shutdownSheetOpen = false;
+    }
+  }
+
+  void _openDayDossier(String date, {bool openGraceEdit = false}) {
+    _selectTab(4);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(
+        showDayDossierSheet(
+          context,
+          controller: widget.controller,
+          date: date,
+          initialGraceEdit: openGraceEdit,
+        ),
+      );
+    });
   }
 
   void _onSleepChange() {
@@ -256,7 +308,11 @@ class _DailyOsShellState extends State<DailyOsShell> with WidgetsBindingObserver
     final isWide = MediaQuery.of(context).size.width >= 860;
 
     final pages = [
-      TodayScreen(controller: widget.controller, onOpenSettings: _openSettings),
+      TodayScreen(
+        controller: widget.controller,
+        onOpenSettings: _openSettings,
+        onReviewYesterday: (yesterdayDate) => _openDayDossier(yesterdayDate, openGraceEdit: true),
+      ),
       _visitedTabs.contains(1)
           ? TasksProjectsScreen(controller: widget.controller)
           : const SizedBox.shrink(),
@@ -266,10 +322,7 @@ class _DailyOsShellState extends State<DailyOsShell> with WidgetsBindingObserver
       _visitedTabs.contains(3)
           ? LibraryVaultScreen(
               controller: widget.controller,
-              onJumpToDate: (date) {
-                widget.controller.setDate(date);
-                _selectTab(0);
-              },
+              onJumpToDate: (date) => _openDayDossier(date),
             )
           : const SizedBox.shrink(),
       _visitedTabs.contains(4)
@@ -329,6 +382,12 @@ class _DailyOsShellState extends State<DailyOsShell> with WidgetsBindingObserver
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                       onTap: () => unawaited(c.logFocusSession()),
                       child: Text('Log', style: OsTheme.mono(context, size: 11, color: p.inkSecondary)),
+                    ),
+                    const SizedBox(width: 6),
+                    CarvedWell(
+                      padding: const EdgeInsets.all(5),
+                      onTap: () => unawaited(showFocusZenScreen(context, controller: c)),
+                      child: Icon(Icons.open_in_full_rounded, size: 13, color: p.inkSecondary),
                     ),
                   ],
                 ),

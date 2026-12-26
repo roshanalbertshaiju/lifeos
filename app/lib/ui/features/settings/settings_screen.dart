@@ -26,6 +26,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.initState();
     _urlCtrl = TextEditingController(text: widget.controller.repo.client.baseUrl);
     unawaited(_loadSettings());
+    unawaited(widget.controller.refreshUsageAccess());
   }
 
   @override
@@ -365,6 +366,131 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ],
                 ),
               ),
+
+              // Android Native Signals & Evening Trigger Card
+              if (c.signals.isAndroid) ...[
+                const SizedBox(height: 14),
+                ObsidianCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const SectionMonoLabel('Android Signals & Reminders'),
+                      const SizedBox(height: 12),
+
+                      // Single Quiet Evening Shutdown Reminder
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Evening Shutdown Nudge',
+                                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: p.ink),
+                                ),
+                                Text(
+                                  'Single quiet reminder if today isn\'t sealed yet.',
+                                  style: TextStyle(fontSize: 12, color: p.inkMuted),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Switch.adaptive(
+                            value: c.shutdownReminderEnabled,
+                            activeTrackColor: p.signal,
+                            onChanged: (v) => unawaited(
+                              c.setShutdownReminder(
+                                enabled: v,
+                                dayResetHour: _settings?.dayResetHour ?? 4,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (c.shutdownReminderEnabled) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text('Reminder time', style: TextStyle(fontSize: 12.5, color: p.inkMuted)),
+                            CarvedWell(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              onTap: () async {
+                                final picked = await showTimePicker(
+                                  context: context,
+                                  initialTime: TimeOfDay(
+                                    hour: c.shutdownReminderHour,
+                                    minute: c.shutdownReminderMinute,
+                                  ),
+                                );
+                                if (picked != null) {
+                                  await c.setShutdownReminder(
+                                    enabled: true,
+                                    hour: picked.hour,
+                                    minute: picked.minute,
+                                    dayResetHour: _settings?.dayResetHour ?? 4,
+                                  );
+                                }
+                              },
+                              child: Text(
+                                '${c.shutdownReminderHour.toString().padLeft(2, '0')}:${c.shutdownReminderMinute.toString().padLeft(2, '0')}',
+                                style: OsTheme.mono(context, size: 12, color: p.ink),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+
+                      const SizedBox(height: 14),
+                      Divider(color: p.borderSubtle, height: 1),
+                      const SizedBox(height: 14),
+
+                      // Zero-Tap Android UsageStatsManager Screen Time
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Auto Screen Time Sync',
+                                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: p.ink),
+                                ),
+                                Text(
+                                  c.hasUsageAccess
+                                      ? 'Usage Access granted · auto-syncs daily phone time.'
+                                      : 'Grant Android Usage Access for zero-tap logging.',
+                                  style: TextStyle(fontSize: 12, color: p.inkMuted),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (c.hasUsageAccess)
+                            Switch.adaptive(
+                              value: c.autoScreenTimeEnabled,
+                              activeTrackColor: p.signal,
+                              onChanged: (v) => unawaited(c.setAutoScreenTimeEnabled(v)),
+                            )
+                          else
+                            CarvedWell(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              borderColor: p.borderStrong,
+                              onTap: () async {
+                                await c.signals.openUsageAccessSettings();
+                              },
+                              child: Text(
+                                'Grant →',
+                                style: OsTheme.mono(context, size: 11, color: p.ink),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ],
           );
         },

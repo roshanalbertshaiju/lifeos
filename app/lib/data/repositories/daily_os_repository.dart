@@ -46,6 +46,93 @@ class DailyOsDate {
     return '${h}h ${m.toString().padLeft(2, '0')}m';
   }
 
+  /// Compact hours/minutes label for zero-math screen time & focus readouts (e.g., 0m, 45m, 1h 30m).
+  static String formatCompactHm(int? mins) {
+    if (mins == null || mins <= 0) return '0m';
+    final h = mins ~/ 60;
+    final m = mins % 60;
+    if (h == 0) return '${m}m';
+    return m == 0 ? '${h}h' : '${h}h ${m}m';
+  }
+
+  /// Unified Daily Signal score (0..100) mirroring `@daily-os/shared`.
+  static int computeDailyScore({
+    required int top3Done,
+    required int top3Total,
+    required int habitsDone,
+    required int habitsTotal,
+    required bool sleepLogged,
+    required int waterMl,
+    required int waterTargetMl,
+    required bool shutdownDone,
+  }) {
+    final hasTop3 = top3Total > 0;
+    final hasHabits = habitsTotal > 0;
+    final target = waterTargetMl > 0 ? waterTargetMl : 2500;
+    final waterRatio = (waterMl / target).clamp(0.0, 1.0);
+    final vitalsRatio = ((sleepLogged ? 1.0 : 0.0) + waterRatio) / 2.0;
+    final top3Ratio = hasTop3 ? (top3Done / top3Total).clamp(0.0, 1.0) : 0.0;
+    final habitsRatio = hasHabits ? (habitsDone / habitsTotal).clamp(0.0, 1.0) : 0.0;
+    final shutdownRatio = shutdownDone ? 1.0 : 0.0;
+
+    var wTop3 = 40.0;
+    var wHabits = 35.0;
+    var wVitals = 15.0;
+    var wShutdown = 10.0;
+
+    if (!hasTop3 && hasHabits) {
+      wTop3 = 0;
+      wHabits = 60;
+      wVitals = 25;
+      wShutdown = 15;
+    } else if (hasTop3 && !hasHabits) {
+      wTop3 = 60;
+      wHabits = 0;
+      wVitals = 25;
+      wShutdown = 15;
+    } else if (!hasTop3 && !hasHabits) {
+      wTop3 = 0;
+      wHabits = 0;
+      wVitals = 70;
+      wShutdown = 30;
+    }
+
+    final raw =
+        top3Ratio * wTop3 + habitsRatio * wHabits + vitalsRatio * wVitals + shutdownRatio * wShutdown;
+    return raw.round().clamp(0, 100);
+  }
+
+  static String computeDayTier({
+    required int score,
+    required int top3Done,
+    required int habitsDone,
+    required int habitsTotal,
+    required bool shutdownDone,
+    int focusMins = 0,
+  }) {
+    if (score >= 95 && shutdownDone) return 'full_sweep';
+    if (score >= 75) return 'strong';
+    final showedUp = top3Done >= 1 ||
+        (habitsTotal > 0 && habitsDone / habitsTotal >= 0.5) ||
+        shutdownDone ||
+        focusMins >= 15;
+    return showedUp ? 'showed_up' : 'empty';
+  }
+
+  static String dayPeriod(DateTime now, {int dayResetHour = 4}) {
+    if (now.hour >= 18 || now.hour < dayResetHour) return 'evening';
+    if (now.hour >= 12) return 'midday';
+    return 'morning';
+  }
+
+  static int remainingDayMinutes(DateTime now, {int dayResetHour = 4}) {
+    var reset = DateTime(now.year, now.month, now.day, dayResetHour);
+    if (now.hour >= dayResetHour) {
+      reset = reset.add(const Duration(days: 1));
+    }
+    return reset.difference(now).inMinutes.clamp(0, 1440);
+  }
+
   /// Formats water volume cleanly (e.g., 0 -> "0 ml", 750 -> "750 ml", 1250 -> "1.25L", 2500 -> "2.5L").
   static String formatWater(int? ml) {
     if (ml == null || ml <= 0) return '0 ml';
@@ -488,6 +575,19 @@ class DailyOsRepository {
         : '?range=$range';
     final json = await _api.getJson('/insights$qs');
     return InsightsPayload.fromJson(json);
+  }
+
+  Future<CalendarPayload> getCalendar({String? month}) async {
+    final qs = month != null && month.isNotEmpty
+        ? '?month=${Uri.encodeQueryComponent(month)}'
+        : '';
+    final json = await _api.getJson('/calendar$qs');
+    return CalendarPayload.fromJson(json);
+  }
+
+  Future<DayDossierPayload> getDayDossier(String date) async {
+    final json = await _api.getJson('/day/${Uri.encodeComponent(date)}');
+    return DayDossierPayload.fromJson(json);
   }
 
   Future<CoachStatus> getCoachStatus() async {

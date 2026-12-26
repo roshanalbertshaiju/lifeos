@@ -6,6 +6,7 @@ import 'package:daily_os_app/ui/core/theme.dart';
 import 'package:daily_os_app/ui/core/widgets.dart';
 import 'package:daily_os_app/ui/features/insights/monochrome_charts.dart';
 import 'package:daily_os_app/ui/features/sleep/sleep_sheets.dart';
+import 'package:daily_os_app/ui/features/today/focus_zen_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -138,6 +139,78 @@ void main() {
       expect(payload.sleepSeries.single.bedtimeHour, 23.58);
       expect(payload.weeklyReview.prsHit, 2);
     });
+
+    test('computes unified daily score, anti-guilt tiers, day period, and parses Calendar/Dossier payloads', () {
+      final score = DailyOsDate.computeDailyScore(
+        top3Done: 3,
+        top3Total: 3,
+        habitsDone: 4,
+        habitsTotal: 4,
+        sleepLogged: true,
+        waterMl: 2500,
+        waterTargetMl: 2500,
+        shutdownDone: true,
+      );
+      expect(score, 100);
+      expect(
+        DailyOsDate.computeDayTier(
+          score: score,
+          top3Done: 3,
+          habitsDone: 4,
+          habitsTotal: 4,
+          shutdownDone: true,
+        ),
+        'full_sweep',
+      );
+      expect(DailyOsDate.formatCompactHm(0), '0m');
+      expect(DailyOsDate.formatCompactHm(45), '45m');
+      expect(DailyOsDate.formatCompactHm(90), '1h 30m');
+      expect(DailyOsDate.dayPeriod(DateTime(2026, 12, 26, 9, 0)), 'morning');
+      expect(DailyOsDate.dayPeriod(DateTime(2026, 12, 26, 14, 0)), 'midday');
+      expect(DailyOsDate.dayPeriod(DateTime(2026, 12, 26, 20, 0)), 'evening');
+
+      final cal = CalendarPayload.fromJson({
+        'month': '2026-12',
+        'today': '2026-12-26',
+        'yesterday': '2026-12-25',
+        'days': [
+          {
+            'date': '2026-12-25',
+            'score': 96,
+            'tier': 'full_sweep',
+            'top3Done': 3,
+            'top3Total': 3,
+            'habitsDone': 5,
+            'habitsTotal': 5,
+            'waterHit': true,
+            'shutdownDone': true,
+            'isGraceEditable': true,
+          },
+        ],
+        'summary': {
+          'activeStreak': 7,
+          'momentum14dPct': 86,
+          'fullSweepCount': 4,
+          'monthAvgScore': 84,
+        },
+      });
+      expect(cal.summary.activeStreak, 7);
+      expect(cal.days.single.isGraceEditable, isTrue);
+
+      final dossier = DayDossierPayload.fromJson({
+        'date': '2026-12-25',
+        'logicalToday': '2026-12-26',
+        'isToday': false,
+        'canGraceEdit': true,
+        'score': 96,
+        'tier': 'full_sweep',
+        'settings': {'weightUnit': 'kg', 'waterTargetMl': 2500},
+        'dailyLog': {'date': '2026-12-25', 'reflectionWin': 'Shipped Flutter parity'},
+        'focusMins': 95,
+      });
+      expect(dossier.canGraceEdit, isTrue);
+      expect(dossier.dailyLog.reflectionWin, 'Shipped Flutter parity');
+    });
   });
 
   testWidgets('Shadow Monarch widgets and SleepWindowChart render without error', (tester) async {
@@ -238,5 +311,23 @@ void main() {
     await tester.tap(find.text('Good'));
     await tester.pump();
     expect(find.text('Log Sleep ✓'), findsOneWidget);
+  });
+
+  testWidgets('FocusZenScreen renders active focus session with Log & Mark Done', (tester) async {
+    final controller = AppController(repo: DailyOsRepository(apiClient: ApiClient()));
+    addTearDown(controller.dispose);
+    controller.startFocus(taskId: 't-1', label: 'Deep Architecture', pomodoroMins: 25);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: OsTheme.build(OsPalette.dark),
+        home: FocusZenScreen(controller: controller),
+      ),
+    );
+
+    expect(find.text('Deep Architecture'), findsOneWidget);
+    expect(find.text('Log & Mark Done'), findsOneWidget);
+    expect(find.text('Pause'), findsOneWidget);
+    controller.discardFocus();
   });
 }

@@ -8,16 +8,19 @@ import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../shutdown/shutdown_sheet.dart';
 import '../sleep/sleep_sheets.dart';
+import 'focus_zen_screen.dart';
 
 class TodayScreen extends StatefulWidget {
   const TodayScreen({
     super.key,
     required this.controller,
     required this.onOpenSettings,
+    this.onReviewYesterday,
   });
 
   final AppController controller;
   final VoidCallback onOpenSettings;
+  final ValueChanged<String>? onReviewYesterday;
 
   @override
   State<TodayScreen> createState() => _TodayScreenState();
@@ -38,7 +41,9 @@ class _TodayScreenState extends State<TodayScreen> {
   final _nextCtrl = TextEditingController();
 
   final Set<String> _collapsedGroups = {};
-  bool _reflectionOpen = true;
+  bool _showRestHabits = false;
+  bool _briefDismissed = false;
+  bool _reflectionOpen = false;
   String _saveState = 'Saved';
   Timer? _debounce;
   String _loadedDate = '';
@@ -107,9 +112,13 @@ class _TodayScreenState extends State<TodayScreen> {
         _error = null;
       });
       widget.controller.sleep.syncFromServerToday(res);
+      if (res.dailyLog.shutdownDone) {
+        unawaited(widget.controller.signals.markShutdownSealed(res.date));
+      }
       if (dateChanged || (!silent && cached == null)) {
         _syncControllers(res);
       }
+      unawaited(_maybeSyncNativeScreenTime(res));
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -119,6 +128,20 @@ class _TodayScreenState extends State<TodayScreen> {
     }
   }
 
+  Future<void> _maybeSyncNativeScreenTime(TodayPayload d) async {
+    final synced = await widget.controller.syncNativeScreenTime(
+      date: d.date,
+      currentLoggedMins: d.dailyLog.phoneMinsManual,
+      dayResetHour: d.settings.dayResetHour,
+    );
+    if (!mounted || synced == null || synced == d.dailyLog.phoneMinsManual) return;
+    final cur = _data;
+    if (cur == null || cur.date != d.date) return;
+    final updated = cur.copyWith(dailyLog: cur.dailyLog.copyWith(phoneMinsManual: synced));
+    setState(() => _data = updated);
+    widget.controller.repo.putMemoryToday(updated);
+  }
+
   void _syncControllers(TodayPayload d) {
     _phoneCtrl.text = d.dailyLog.phoneMinsManual?.toString() ?? '';
     _weightCtrl.text = d.dailyLog.bodyweightKg?.toString() ?? '';
@@ -126,6 +149,11 @@ class _TodayScreenState extends State<TodayScreen> {
     _winCtrl.text = d.dailyLog.reflectionWin;
     _blockCtrl.text = d.dailyLog.reflectionBlocker;
     _nextCtrl.text = d.dailyLog.reflectionNext;
+    final hasReflection = d.dailyLog.reflectionWin.trim().isNotEmpty ||
+        d.dailyLog.reflectionBlocker.trim().isNotEmpty ||
+        d.dailyLog.reflectionNext.trim().isNotEmpty;
+    final period = DailyOsDate.dayPeriod(DateTime.now(), dayResetHour: d.settings.dayResetHour);
+    _reflectionOpen = period == 'evening' || hasReflection;
   }
 
   Future<void> _patchDailyLog(Map<String, dynamic> patch) async {
@@ -210,12 +238,12 @@ class _TodayScreenState extends State<TodayScreen> {
   }
 
   Future<void> _tapHabit(HabitWithLog h) async {
-    HapticFeedback.selectionClick();
     final date = widget.controller.currentDate;
+    final wasDone = h.log?.completed ?? false;
     final bool nextCompleted;
     final double nextValue;
     if (h.type == 'binary') {
-      nextCompleted = !(h.log?.completed ?? false);
+      nextCompleted = !wasDone;
       nextValue = nextCompleted ? h.targetValue : 0;
     } else {
       final step = h.targetValue >= 30 ? 15.0 : 1.0;
@@ -223,12 +251,21 @@ class _TodayScreenState extends State<TodayScreen> {
       nextValue = cur >= h.targetValue ? 0.0 : (cur + step).clamp(0.0, h.targetValue * 2);
       nextCompleted = nextValue >= h.targetValue;
     }
+    if (nextCompleted && !wasDone) {
+      HapticFeedback.lightImpact();
+    } else {
+      HapticFeedback.selectionClick();
+    }
 
     final prev = _data;
     if (prev != null) {
       final updatedHabits = prev.habits.map((item) {
         if (item.id != h.id) return item;
+        final nextStreak = nextCompleted && !wasDone
+            ? item.streak + 1
+            : (!nextCompleted && wasDone ? (item.streak - 1).clamp(0, 9999) : item.streak);
         return item.copyWith(
+          streak: nextStreak,
           log: HabitLogEntry(
             id: item.log?.id ?? 'optimistic-${h.id}',
             value: nextValue,
@@ -257,7 +294,13 @@ class _TodayScreenState extends State<TodayScreen> {
   }
 
   Future<void> _optimisticTaskUpdate(TaskItem task, Map<String, dynamic> patch) async {
-    HapticFeedback.selectionClick();
+    if (patch['status'] == 'done' && task.isTop3) {
+      HapticFeedback.mediumImpact();
+    } else if (patch['status'] == 'done') {
+      HapticFeedback.lightImpact();
+    } else {
+      HapticFeedback.selectionClick();
+    }
     final prev = _data;
     if (prev != null) {
       TaskItem apply(TaskItem t) {
@@ -451,15 +494,38 @@ class _TodayScreenState extends State<TodayScreen> {
     }
 
     final data = _data!;
-    final logicalToday = DailyOsDate.logicalDate(DateTime.now(), resetHour: data.settings.dayResetHour);
-    final isToday = date == logicalToday;
+    final isToday = true;
+    final dayPeriod = DailyOsDate.dayPeriod(DateTime.now(), dayResetHour: data.settings.dayResetHour);
+    final remMins = DailyOsDate.remainingDayMinutes(DateTime.now(), dayResetHour: data.settings.dayResetHour);
+    final remHrs = (remMins / 60).ceil().clamp(1, 24);
 
     final top3Done = data.top3.where((t) => t.isDone).length;
     final scheduledHabits = data.habits.where((h) => h.isScheduledToday).toList();
     final habitsDone = scheduledHabits.where((h) => h.log?.completed ?? false).length;
-    final totalUnits = data.top3.length + scheduledHabits.length;
-    final doneUnits = top3Done + habitsDone;
-    final dailyPct = totalUnits > 0 ? doneUnits / totalUnits : 0.0;
+    final sleepMins = DailyOsDate.sleepMinutes(data.dailyLog.sleepStart, data.dailyLog.sleepEnd);
+    final dailyScoreInt = DailyOsDate.computeDailyScore(
+      top3Done: top3Done,
+      top3Total: data.top3.length,
+      habitsDone: habitsDone,
+      habitsTotal: scheduledHabits.length,
+      sleepLogged: sleepMins != null && sleepMins > 0,
+      waterMl: data.dailyLog.waterMl ?? 0,
+      waterTargetMl: data.settings.waterTargetMl,
+      shutdownDone: data.dailyLog.shutdownDone,
+    );
+    final dailyTier = DailyOsDate.computeDayTier(
+      score: dailyScoreInt,
+      top3Done: top3Done,
+      habitsDone: habitsDone,
+      habitsTotal: scheduledHabits.length,
+      shutdownDone: data.dailyLog.shutdownDone,
+      focusMins: data.todayFocusMins,
+    );
+    final dailyPct = dailyScoreInt / 100.0;
+    final highlightShutdown = !data.dailyLog.shutdownDone &&
+        (dayPeriod == 'evening' || (data.top3.isNotEmpty && top3Done == data.top3.length));
+    final streak = data.momentum?.activeStreak ?? 0;
+    final momentum14d = data.momentum?.momentum14dPct ?? 0;
 
     return RefreshIndicator(
       color: p.signal,
@@ -467,7 +533,7 @@ class _TodayScreenState extends State<TodayScreen> {
       onRefresh: () => _load(silent: true),
       child: CustomScrollView(
         slivers: [
-          // Sticky Top Header with Date Stepper, Daily Completion Meter & Shutdown Trigger
+          // Sticky Top Header (Locked strictly to Today — zero date steppers)
           SliverAppBar(
             pinned: true,
             toolbarHeight: 62,
@@ -475,32 +541,39 @@ class _TodayScreenState extends State<TodayScreen> {
             titleSpacing: 16,
             title: Row(
               children: [
-                CarvedWell(
-                  padding: const EdgeInsets.all(6),
-                  onTap: () => widget.controller.setDate(DailyOsDate.addDays(date, -1)),
-                  child: Icon(Icons.chevron_left_rounded, size: 18, color: p.inkMuted),
-                ),
-                const SizedBox(width: 8),
                 Flexible(
                   child: Text(
                     DailyOsDate.readable(date),
                     overflow: TextOverflow.ellipsis,
-                    style: OsTheme.display(context, size: 17),
+                    style: OsTheme.display(context, size: 17.5),
                   ),
                 ),
-                const SizedBox(width: 8),
-                CarvedWell(
-                  padding: const EdgeInsets.all(6),
-                  onTap: () => widget.controller.setDate(DailyOsDate.addDays(date, 1)),
-                  child: Icon(Icons.chevron_right_rounded, size: 18, color: p.inkMuted),
-                ),
-                if (!isToday) ...[
-                  const SizedBox(width: 6),
+                if (streak > 0 || momentum14d > 0) ...[
+                  const SizedBox(width: 8),
                   CarvedWell(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                    borderColor: p.borderStrong,
-                    onTap: () => widget.controller.setDate(logicalToday),
-                    child: Text('Today', style: OsTheme.mono(context, size: 11)),
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.local_fire_department_rounded,
+                          size: 12,
+                          color: streak > 0 ? p.signal : p.inkDim,
+                        ),
+                        const SizedBox(width: 3),
+                        Text(
+                          '${streak}d · $momentum14d%',
+                          style: OsTheme.mono(context, size: 10.5, color: p.inkSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                if (dayPeriod == 'evening' && !data.dailyLog.shutdownDone) ...[
+                  const SizedBox(width: 7),
+                  Text(
+                    '${remHrs}h left',
+                    style: OsTheme.mono(context, size: 10, color: p.inkDim),
                   ),
                 ],
               ],
@@ -518,15 +591,26 @@ class _TodayScreenState extends State<TodayScreen> {
                             children: [
                               Icon(Icons.check_rounded, size: 14, color: p.ink),
                               const SizedBox(width: 4),
-                              Text('Done', style: OsTheme.mono(context, size: 11, color: p.inkSecondary)),
+                              Text('Sealed', style: OsTheme.mono(context, size: 11, color: p.inkSecondary)),
                             ],
                           ),
                         )
-                      : PrimarySilverButton(
-                          label: 'Shutdown',
-                          compact: true,
-                          onPressed: () => showShutdownSheet(context, controller: widget.controller, todayData: data),
-                        ),
+                      : highlightShutdown
+                          ? PrimarySilverButton(
+                              label: 'Shutdown',
+                              compact: true,
+                              onPressed: () =>
+                                  showShutdownSheet(context, controller: widget.controller, todayData: data),
+                            )
+                          : CarvedWell(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                              onTap: () =>
+                                  showShutdownSheet(context, controller: widget.controller, todayData: data),
+                              child: Text(
+                                'Shutdown',
+                                style: OsTheme.mono(context, size: 11, color: p.inkSecondary),
+                              ),
+                            ),
                 ),
               ),
               Padding(
@@ -550,7 +634,10 @@ class _TodayScreenState extends State<TodayScreen> {
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 110),
             sliver: SliverList.list(
               children: [
-                // Upcoming Deadlines Strip + Daily % Pill
+                // Morning Brief / Recovery / Yesterday Grace Strip
+                _buildMorningBrief(context, data, dayPeriod, dailyTier, p),
+
+                // Upcoming Deadlines Strip + Daily Signal % Pill
                 Row(
                   children: [
                     CarvedWell(
@@ -678,6 +765,9 @@ class _TodayScreenState extends State<TodayScreen> {
                 void submit() {
                   if (!isValid) return;
                   HapticFeedback.mediumImpact();
+                  if (mode == 'add' && parsed >= 50 && parsed <= 1500) {
+                    unawaited(widget.controller.setQuickWaterCupMl(parsed));
+                  }
                   unawaited(_patchDailyLog({'waterMl': projectedMl}));
                   Navigator.of(dialogCtx).pop();
                 }
@@ -1149,143 +1239,340 @@ class _TodayScreenState extends State<TodayScreen> {
         ),
         const SizedBox(height: 10),
 
-        // Water & Hydration Monolith — tap to open modal with backdrop overlay
-        GestureDetector(
-          onTap: () {
-            HapticFeedback.selectionClick();
-            unawaited(openWaterModal());
-          },
-          child: ObsidianCard(
-            padding: const EdgeInsets.all(14),
-            child: Row(
-              children: [
-                HydrationRingGauge(progress: waterPct, size: 54),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        // Water & Hydration Monolith — 1-tap quick-pour button + tap card for artisanal modal
+        Builder(
+          builder: (context) {
+            final blue = p.isDark
+                ? HydrationRingGauge.waterBlue
+                : HydrationRingGauge.waterBlueLightMode;
+            final quickCup = widget.controller.quickWaterCupMl;
+            return GestureDetector(
+              onTap: () {
+                HapticFeedback.selectionClick();
+                unawaited(openWaterModal());
+              },
+              child: ObsidianCard(
+                padding: const EdgeInsets.all(14),
+                child: Row(
+                  children: [
+                    HydrationRingGauge(progress: waterPct, size: 54),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const SectionMonoLabel('Water'),
-                          Text(
-                            '${(waterPct * 100).round()}%',
-                            style: OsTheme.mono(
-                              context,
-                              size: 11,
-                              weight: FontWeight.w600,
-                              color: p.isDark
-                                  ? HydrationRingGauge.waterBlue
-                                  : HydrationRingGauge.waterBlueLightMode,
-                            ),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Row(
+                                children: [
+                                  const SectionMonoLabel('Water'),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    '${(waterPct * 100).round()}%',
+                                    style: OsTheme.mono(
+                                      context,
+                                      size: 11,
+                                      weight: FontWeight.w600,
+                                      color: blue,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              CarvedWell(
+                                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                                borderColor: blue.withValues(alpha: 0.35),
+                                onTap: () {
+                                  final nextMl = (waterMl + quickCup).clamp(0, 20000);
+                                  if (waterMl < waterTarget && nextMl >= waterTarget) {
+                                    HapticFeedback.mediumImpact();
+                                  } else {
+                                    HapticFeedback.selectionClick();
+                                  }
+                                  unawaited(_patchDailyLog({'waterMl': nextMl}));
+                                },
+                                child: Text(
+                                  '+${quickCup}ml',
+                                  style: OsTheme.mono(
+                                    context,
+                                    size: 11,
+                                    weight: FontWeight.w600,
+                                    color: blue,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 5),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.baseline,
+                            textBaseline: TextBaseline.alphabetic,
+                            children: [
+                              Text(
+                                DailyOsDate.formatWater(waterMl),
+                                style: OsTheme.mono(context, size: 20, weight: FontWeight.w600),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                'of ${DailyOsDate.formatWater(waterTarget)}',
+                                style: OsTheme.mono(context, size: 11, color: p.inkDim),
+                              ),
+                            ],
                           ),
                         ],
                       ),
-                      const SizedBox(height: 5),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.baseline,
-                        textBaseline: TextBaseline.alphabetic,
-                        children: [
-                          Text(
-                            DailyOsDate.formatWater(waterMl),
-                            style: OsTheme.mono(context, size: 20, weight: FontWeight.w600),
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            'of ${DailyOsDate.formatWater(waterTarget)}',
-                            style: OsTheme.mono(context, size: 11, color: p.inkDim),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
-          ),
+              ),
+            );
+          },
         ),
         const SizedBox(height: 10),
 
-        // Phone & Weight Row
-        Row(
-          children: [
-            Expanded(
-              child: ObsidianCard(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const SectionMonoLabel('Phone'),
-                    const SizedBox(height: 8),
-                    CarvedWell(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _phoneCtrl,
-                              keyboardType: TextInputType.number,
-                              style: OsTheme.mono(context, size: 17, weight: FontWeight.w600),
-                              decoration: InputDecoration(
-                                isDense: true,
-                                border: InputBorder.none,
-                                hintText: '0',
-                                hintStyle: OsTheme.mono(context, size: 17, color: p.inkDim),
+        // Zero-Math Phone Screen Time & 1-Tap Anchored Weight Row
+        Builder(
+          builder: (context) {
+            final phoneMins = log.phoneMinsManual ?? 0;
+            final totalBattle = data.todayFocusMins + phoneMins;
+            final focusShare = totalBattle > 0 ? (data.todayFocusMins / totalBattle).clamp(0.0, 1.0) : 0.0;
+            final loggedBwToday = log.bodyweightKg != null;
+            final bwAnchor = log.bodyweightKg ?? data.latestBodyweightKg;
+            final bwDelta7d = (loggedBwToday && data.bodyweight7dAvg != null)
+                ? ((log.bodyweightKg! - data.bodyweight7dAvg!) * 10).round() / 10
+                : null;
+            final c = widget.controller;
+
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Phone Screen Time (zero mental math + Android Auto Sync badge)
+                Expanded(
+                  child: ObsidianCard(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const SectionMonoLabel('Phone'),
+                            if (c.signals.isAndroid && !c.hasUsageAccess)
+                              GestureDetector(
+                                onTap: () => unawaited(c.signals.openUsageAccessSettings()),
+                                child: Text(
+                                  'Auto →',
+                                  style: OsTheme.mono(context, size: 9.5, color: p.inkSecondary),
+                                ),
+                              )
+                            else if (phoneMins > 0)
+                              GestureDetector(
+                                onTap: () {
+                                  HapticFeedback.selectionClick();
+                                  unawaited(_patchDailyLog({'phoneMinsManual': 0}));
+                                },
+                                child: Icon(Icons.refresh_rounded, size: 13, color: p.inkDim),
+                              )
+                            else if (c.signals.isAndroid && c.hasUsageAccess && c.autoScreenTimeEnabled)
+                              Text('auto', style: OsTheme.mono(context, size: 9.5, color: p.inkDim)),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          DailyOsDate.formatCompactHm(phoneMins),
+                          style: OsTheme.mono(
+                            context,
+                            size: 19,
+                            weight: FontWeight.w600,
+                            color: phoneMins > 0 ? p.ink : p.inkDim,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            for (final opt in const [(15, '+15m'), (30, '+30m'), (60, '+1h')]) ...[
+                              Expanded(
+                                child: CarvedWell(
+                                  padding: const EdgeInsets.symmetric(vertical: 5),
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    final next = (phoneMins + opt.$1).clamp(0, 1440);
+                                    unawaited(_patchDailyLog({'phoneMinsManual': next}));
+                                  },
+                                  child: Center(
+                                    child: Text(
+                                      opt.$2,
+                                      style: OsTheme.mono(context, size: 9.5, color: p.inkSecondary),
+                                    ),
+                                  ),
+                                ),
                               ),
-                              onSubmitted: (v) {
-                                final n = int.tryParse(v.trim());
-                                unawaited(_patchDailyLog({'phoneMinsManual': n}));
-                              },
+                              if (opt.$1 != 60) const SizedBox(width: 4),
+                            ],
+                          ],
+                        ),
+                        if (totalBattle > 0) ...[
+                          const SizedBox(height: 8),
+                          MonochromeProgressBar(value: focusShare, height: 3),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+
+                // Weight (1-Tap Smart Anchor to last weight + 7D delta)
+                Expanded(
+                  child: ObsidianCard(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const SectionMonoLabel('Weight'),
+                            if (bwDelta7d != null)
+                              Text(
+                                '${bwDelta7d > 0 ? '+$bwDelta7d' : (bwDelta7d == 0 ? '±0' : '$bwDelta7d')} 7d',
+                                style: OsTheme.mono(context, size: 9.5, color: p.inkDim),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        if (bwAnchor == null)
+                          CarvedWell(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    controller: _weightCtrl,
+                                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                    style: OsTheme.mono(context, size: 17, weight: FontWeight.w600),
+                                    decoration: InputDecoration(
+                                      isDense: true,
+                                      border: InputBorder.none,
+                                      hintText: '—',
+                                      hintStyle: OsTheme.mono(context, size: 17, color: p.inkDim),
+                                    ),
+                                    onSubmitted: (v) {
+                                      final n = double.tryParse(v.trim());
+                                      if (n != null) unawaited(_patchDailyLog({'bodyweightKg': n}));
+                                    },
+                                  ),
+                                ),
+                                Text(data.settings.weightUnit, style: OsTheme.mono(context, size: 10, color: p.inkDim)),
+                              ],
+                            ),
+                          )
+                        else if (loggedBwToday) ...[
+                          GestureDetector(
+                            onTap: () => _openWeightInputDialog(log.bodyweightKg!, data.settings.weightUnit),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.baseline,
+                              textBaseline: TextBaseline.alphabetic,
+                              children: [
+                                Text(
+                                  '${log.bodyweightKg}',
+                                  style: OsTheme.mono(context, size: 19, weight: FontWeight.w600),
+                                ),
+                                const SizedBox(width: 4),
+                                Text(data.settings.weightUnit, style: OsTheme.mono(context, size: 10, color: p.inkDim)),
+                              ],
                             ),
                           ),
-                          Text('min', style: OsTheme.mono(context, size: 10, color: p.inkDim)),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: ObsidianCard(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const SectionMonoLabel('Weight'),
-                    const SizedBox(height: 8),
-                    CarvedWell(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _weightCtrl,
-                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                              style: OsTheme.mono(context, size: 17, weight: FontWeight.w600),
-                              decoration: InputDecoration(
-                                isDense: true,
-                                border: InputBorder.none,
-                                hintText: data.latestBodyweightKg?.toString() ?? '—',
-                                hintStyle: OsTheme.mono(context, size: 17, color: p.inkDim),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: CarvedWell(
+                                  padding: const EdgeInsets.symmetric(vertical: 5),
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    final next = ((log.bodyweightKg! - 0.1) * 10).round() / 10;
+                                    unawaited(_patchDailyLog({'bodyweightKg': next}));
+                                  },
+                                  child: Center(
+                                    child: Text('-0.1', style: OsTheme.mono(context, size: 10, color: p.inkMuted)),
+                                  ),
+                                ),
                               ),
-                              onSubmitted: (v) {
-                                final n = double.tryParse(v.trim());
-                                unawaited(_patchDailyLog({'bodyweightKg': n}));
-                              },
+                              const SizedBox(width: 4),
+                              Expanded(
+                                child: CarvedWell(
+                                  padding: const EdgeInsets.symmetric(vertical: 5),
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    final next = ((log.bodyweightKg! + 0.1) * 10).round() / 10;
+                                    unawaited(_patchDailyLog({'bodyweightKg': next}));
+                                  },
+                                  child: Center(
+                                    child: Text('+0.1', style: OsTheme.mono(context, size: 10, color: p.inkMuted)),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ] else ...[
+                          CarvedWell(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            borderColor: p.borderStrong,
+                            onTap: () {
+                              HapticFeedback.lightImpact();
+                              unawaited(_patchDailyLog({'bodyweightKg': bwAnchor}));
+                            },
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  '$bwAnchor',
+                                  style: OsTheme.mono(context, size: 16, weight: FontWeight.w600),
+                                ),
+                                Icon(Icons.check_rounded, size: 15, color: p.signal),
+                              ],
                             ),
                           ),
-                          Text(data.settings.weightUnit, style: OsTheme.mono(context, size: 10, color: p.inkDim)),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: CarvedWell(
+                                  padding: const EdgeInsets.symmetric(vertical: 4),
+                                  onTap: () {
+                                    HapticFeedback.lightImpact();
+                                    final next = ((bwAnchor - 0.1) * 10).round() / 10;
+                                    unawaited(_patchDailyLog({'bodyweightKg': next}));
+                                  },
+                                  child: Center(
+                                    child: Text('-0.1', style: OsTheme.mono(context, size: 10, color: p.inkSecondary)),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Expanded(
+                                child: CarvedWell(
+                                  padding: const EdgeInsets.symmetric(vertical: 4),
+                                  onTap: () {
+                                    HapticFeedback.lightImpact();
+                                    final next = ((bwAnchor + 0.1) * 10).round() / 10;
+                                    unawaited(_patchDailyLog({'bodyweightKg': next}));
+                                  },
+                                  child: Center(
+                                    child: Text('+0.1', style: OsTheme.mono(context, size: 10, color: p.inkSecondary)),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ],
-                      ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
-              ),
-            ),
-          ],
+              ],
+            );
+          },
         ),
       ],
     );
@@ -1428,11 +1715,12 @@ class _TodayScreenState extends State<TodayScreen> {
                           const SizedBox(width: 8),
                           Text(clock, style: OsTheme.mono(context, size: 15, weight: FontWeight.w600)),
                           const SizedBox(width: 8),
-                          if (!c.focusActive)
+                          if (!c.focusActive) ...[
                             PrimarySilverButton(
                               label: 'Start',
                               compact: true,
                               onPressed: () {
+                                HapticFeedback.selectionClick();
                                 final firstTodo = data.top3.where((t) => !t.isDone).firstOrNull;
                                 c.startFocus(
                                   taskId: firstTodo?.id,
@@ -1441,19 +1729,48 @@ class _TodayScreenState extends State<TodayScreen> {
                                   pomodoroMins: data.settings.pomodoroMins,
                                 );
                               },
-                            )
-                          else ...[
+                            ),
+                            const SizedBox(width: 6),
+                            CarvedWell(
+                              padding: const EdgeInsets.all(6),
+                              onTap: () {
+                                HapticFeedback.lightImpact();
+                                final firstTodo = data.top3.where((t) => !t.isDone).firstOrNull;
+                                c.startFocus(
+                                  taskId: firstTodo?.id,
+                                  projectId: firstTodo?.projectId,
+                                  label: firstTodo?.title ?? 'Deep Work',
+                                  pomodoroMins: data.settings.pomodoroMins,
+                                );
+                                unawaited(showFocusZenScreen(context, controller: c));
+                              },
+                              child: Icon(Icons.open_in_full_rounded, size: 14, color: p.inkMuted),
+                            ),
+                          ] else ...[
                             PrimarySilverButton(
                               label: c.focusRunning ? 'Pause' : 'Resume',
                               compact: true,
-                              onPressed: c.toggleFocusPause,
+                              onPressed: () {
+                                HapticFeedback.selectionClick();
+                                c.toggleFocusPause();
+                              },
                             ),
                             const SizedBox(width: 6),
                             CarvedWell(
                               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                               borderColor: p.borderStrong,
-                              onTap: c.focusLogging ? null : () => unawaited(c.logFocusSession()),
+                              onTap: c.focusLogging
+                                  ? null
+                                  : () {
+                                      HapticFeedback.mediumImpact();
+                                      unawaited(c.logFocusSession());
+                                    },
                               child: Text('Log', style: OsTheme.mono(context, size: 11, color: p.inkSecondary)),
+                            ),
+                            const SizedBox(width: 4),
+                            GestureDetector(
+                              onTap: () => unawaited(showFocusZenScreen(context, controller: c)),
+                              child: Icon(Icons.open_in_full_rounded, size: 16, color: p.inkSecondary),
                             ),
                             const SizedBox(width: 4),
                             GestureDetector(
@@ -1540,8 +1857,18 @@ class _TodayScreenState extends State<TodayScreen> {
 
   Widget _buildHabitStacks(BuildContext context, TodayPayload data, OsPalette p) {
     final grouped = <String, List<HabitWithLog>>{};
+    final restHabits = <HabitWithLog>[];
     for (final h in data.habits) {
+      final isRest = !h.isScheduledToday && !(h.log?.completed ?? false);
+      if (isRest) {
+        restHabits.add(h);
+        continue;
+      }
       grouped.putIfAbsent(h.groupName, () => []).add(h);
+    }
+    // Zero-scan sort: open scheduled habits floated first, completed settled below
+    for (final list in grouped.values) {
+      list.sort((a, b) => (a.log?.completed ?? false ? 1 : 0).compareTo(b.log?.completed ?? false ? 1 : 0));
     }
     final scheduled = data.habits.where((h) => h.isScheduledToday).toList();
     final doneCount = scheduled.where((h) => h.log?.completed ?? false).length;
@@ -1637,6 +1964,42 @@ class _TodayScreenState extends State<TodayScreen> {
               },
             ),
           ],
+
+          if (restHabits.isNotEmpty) ...[
+            Divider(color: p.borderSubtle, height: 1),
+            const SizedBox(height: 8),
+            GestureDetector(
+              onTap: () => setState(() => _showRestHabits = !_showRestHabits),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        _showRestHabits ? Icons.keyboard_arrow_down_rounded : Icons.chevron_right_rounded,
+                        size: 15,
+                        color: p.inkDim,
+                      ),
+                      const SizedBox(width: 4),
+                      SectionMonoLabel(
+                        '${restHabits.length} rest ${restHabits.length == 1 ? 'habit' : 'habits'} today',
+                        color: p.inkDim,
+                      ),
+                    ],
+                  ),
+                  Text('optional', style: OsTheme.mono(context, size: 10, color: p.inkDim)),
+                ],
+              ),
+            ),
+            if (_showRestHabits) ...[
+              const SizedBox(height: 8),
+              for (final h in restHabits)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: _buildHabitRow(context, h, p),
+                ),
+            ],
+          ],
         ],
       ),
     );
@@ -1681,6 +2044,20 @@ class _TodayScreenState extends State<TodayScreen> {
                   ),
                 ),
               ),
+              if (h.streak >= 2) ...[
+                CarvedWell(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.local_fire_department_rounded, size: 10, color: p.inkSecondary),
+                      const SizedBox(width: 2),
+                      Text('${h.streak}d', style: OsTheme.mono(context, size: 9.5, color: p.inkSecondary)),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
               Text(
                 rightLabel,
                 style: OsTheme.mono(
@@ -1965,5 +2342,169 @@ class _TodayScreenState extends State<TodayScreen> {
         ],
       ),
     );
+  }
+
+  Widget _buildMorningBrief(
+    BuildContext context,
+    TodayPayload data,
+    String dayPeriod,
+    String dailyTier,
+    OsPalette p,
+  ) {
+    if (_briefDismissed) return const SizedBox.shrink();
+    final yesterdayNext = data.yesterdayNext.trim();
+    final alreadyInTop3 = yesterdayNext.isNotEmpty &&
+        data.top3.any((t) => t.title.toLowerCase() == yesterdayNext.toLowerCase());
+    final hasNext = yesterdayNext.isNotEmpty && !alreadyInTop3;
+    final showRecovery = (data.momentum?.missedYesterday ?? false) && dailyTier == 'empty';
+    final showYesterdayReview =
+        !(data.momentum?.yesterdayShutdownDone ?? true) && dayPeriod != 'evening';
+
+    if (!hasNext && !showRecovery && !showYesterdayReview) {
+      return const SizedBox.shrink();
+    }
+
+    final yesterdayDate = data.yesterdayDate.isNotEmpty
+        ? data.yesterdayDate
+        : DailyOsDate.addDays(data.date, -1);
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: ObsidianCard(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SectionMonoLabel(
+                        hasNext
+                            ? 'First Move From Last Night'
+                            : showRecovery
+                                ? 'Never Miss Twice'
+                                : 'Yesterday Unsealed · Grace Window',
+                        color: p.inkDim,
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        hasNext
+                            ? yesterdayNext
+                            : showRecovery
+                                ? 'Fresh day — one priority or habit lights your momentum back up.'
+                                : 'Forgot to log anything last night? Review before it seals.',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: hasNext ? FontWeight.w500 : FontWeight.w400,
+                          color: hasNext ? p.ink : p.inkSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                GestureDetector(
+                  onTap: () => setState(() => _briefDismissed = true),
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Icon(Icons.close_rounded, size: 15, color: p.inkDim),
+                  ),
+                ),
+              ],
+            ),
+            if (hasNext || showYesterdayReview) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  if (hasNext && data.top3.length < 3)
+                    PrimarySilverButton(
+                      label: 'Pin #1',
+                      icon: Icons.add_rounded,
+                      compact: true,
+                      onPressed: () async {
+                        HapticFeedback.lightImpact();
+                        await widget.controller.repo.createTask({
+                          'title': yesterdayNext,
+                          'listName': 'Inbox',
+                          'scheduledDate': widget.controller.currentDate,
+                          'isTop3': true,
+                        });
+                        await _load(silent: true);
+                      },
+                    ),
+                  if (hasNext)
+                    CarvedWell(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        widget.controller.startFocus(
+                          label: yesterdayNext,
+                          pomodoroMins: data.settings.pomodoroMins,
+                        );
+                      },
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.play_arrow_rounded, size: 14, color: p.inkSecondary),
+                          const SizedBox(width: 4),
+                          Text('Focus', style: TextStyle(fontSize: 12, color: p.inkSecondary)),
+                        ],
+                      ),
+                    ),
+                  if (showYesterdayReview && widget.onReviewYesterday != null)
+                    CarvedWell(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                      onTap: () => widget.onReviewYesterday!(yesterdayDate),
+                      child: Text(
+                        'Review yesterday',
+                        style: OsTheme.mono(context, size: 11, color: p.inkSecondary),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openWeightInputDialog(double current, String unit) async {
+    final ctrl = TextEditingController(text: current.toString());
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Edit Weight ($unit)', style: OsTheme.display(ctx, size: 16)),
+          content: CarvedWell(
+            child: TextField(
+              controller: ctrl,
+              autofocus: true,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              style: OsTheme.mono(ctx, size: 18, weight: FontWeight.w600),
+              decoration: const InputDecoration(border: InputBorder.none, isDense: true),
+              onSubmitted: (_) => Navigator.pop(ctx, true),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            PrimarySilverButton(label: 'Save', compact: true, onPressed: () => Navigator.pop(ctx, true)),
+          ],
+        ),
+      );
+      if (ok == true) {
+        final parsed = double.tryParse(ctrl.text.trim());
+        if (parsed != null && parsed >= 20 && parsed <= 350) {
+          final rounded = (parsed * 10).round() / 10;
+          await _patchDailyLog({'bodyweightKg': rounded});
+        }
+      }
+    } finally {
+      ctrl.dispose();
+    }
   }
 }
