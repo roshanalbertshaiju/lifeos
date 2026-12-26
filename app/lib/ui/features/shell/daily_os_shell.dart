@@ -4,6 +4,7 @@ import '../../../data/repositories/daily_os_repository.dart';
 import '../../core/app_controller.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../coach/coach_screen.dart';
 import '../insights/insights_screen.dart';
 import '../library/library_vault_screen.dart';
 import '../settings/settings_screen.dart';
@@ -102,6 +103,7 @@ class _DailyOsShellState extends State<DailyOsShell> with WidgetsBindingObserver
     (label: 'Gym', icon: Icons.fitness_center_rounded),
     (label: 'Vault', icon: Icons.menu_book_rounded),
     (label: 'Stats', icon: Icons.bar_chart_rounded),
+    (label: 'Coach', icon: Icons.auto_awesome_rounded),
   ];
 
   void _openSettings() {
@@ -273,6 +275,9 @@ class _DailyOsShellState extends State<DailyOsShell> with WidgetsBindingObserver
       _visitedTabs.contains(4)
           ? InsightsScreen(controller: widget.controller)
           : const SizedBox.shrink(),
+      _visitedTabs.contains(5)
+          ? CoachScreen(controller: widget.controller)
+          : const SizedBox.shrink(),
     ];
 
     final body = Stack(
@@ -436,14 +441,16 @@ class _DailyOsShellState extends State<DailyOsShell> with WidgetsBindingObserver
 
     return Scaffold(
       body: SafeArea(bottom: false, child: body),
-      floatingActionButton: FloatingActionButton.small(
-        onPressed: _openQuickCapture,
-        backgroundColor: p.chromeTop,
-        foregroundColor: p.chromeInk,
-        elevation: 6,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        child: const Icon(Icons.add_rounded, size: 22),
-      ),
+      floatingActionButton: _tabIndex == 5
+          ? null
+          : FloatingActionButton.small(
+              onPressed: _openQuickCapture,
+              backgroundColor: p.chromeTop,
+              foregroundColor: p.chromeInk,
+              elevation: 6,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              child: const Icon(Icons.add_rounded, size: 22),
+            ),
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
           color: p.sidebar,

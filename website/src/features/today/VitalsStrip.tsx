@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { Minus, Moon, Sun } from 'lucide-react';
+import { ChevronDown, Moon, Plus, Sun } from 'lucide-react';
 import {
   addDays,
   calculateSleepMinutes,
@@ -58,21 +58,21 @@ const HYDRATION_DROP_PATH =
   'M 32 17.5 C 32 17.5 22.5 28.5 22.5 35.8 C 22.5 41.2 26.75 45.5 32 45.5 C 37.25 45.5 41.5 41.2 41.5 35.8 C 41.5 28.5 32 17.5 32 17.5 Z';
 const HYDRATION_RING_RADIUS = 27;
 const HYDRATION_RING_CIRCUMFERENCE = 2 * Math.PI * HYDRATION_RING_RADIUS;
+const WATER_BLUE = '#38BDF8';
+const WATER_BLUE_DEEP = '#0EA5E9';
+const WATER_BLUE_LIGHT = '#7DD3FC';
 
-function HydrationRingGauge({ ratio, onQuickAdd }: { ratio: number; onQuickAdd: () => void }) {
+function HydrationRingGauge({ ratio }: { ratio: number }) {
   const clipId = useId();
+  const gradId = useId();
   const clamped = Math.max(0, Math.min(1, ratio));
   const dashOffset = HYDRATION_RING_CIRCUMFERENCE * (1 - clamped);
   const liquidHeight = 28 * clamped;
   const liquidY = 45.5 - liquidHeight;
 
   return (
-    <button
-      type="button"
-      onClick={onQuickAdd}
-      title="Tap to add 250 ml"
-      aria-label="Add 250 ml water"
-      className="os-snap relative shrink-0 w-[52px] h-[52px] rounded-full flex items-center justify-center cursor-pointer group"
+    <div
+      className="relative shrink-0 w-[52px] h-[52px] rounded-full flex items-center justify-center"
       style={{
         background: 'var(--os-well-bg)',
         boxShadow: 'inset 0 2px 6px rgba(0, 0, 0, 0.55)',
@@ -87,6 +87,11 @@ function HydrationRingGauge({ ratio, onQuickAdd }: { ratio: number; onQuickAdd: 
           <clipPath id={clipId}>
             <path d={HYDRATION_DROP_PATH} />
           </clipPath>
+          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={WATER_BLUE_LIGHT} />
+            <stop offset="55%" stopColor={WATER_BLUE} />
+            <stop offset="100%" stopColor={WATER_BLUE_DEEP} />
+          </linearGradient>
         </defs>
 
         {/* Outer recessed circular track */}
@@ -95,18 +100,17 @@ function HydrationRingGauge({ ratio, onQuickAdd }: { ratio: number; onQuickAdd: 
           cy="32"
           r={HYDRATION_RING_RADIUS}
           fill="none"
-          stroke="var(--os-border-strong)"
-          strokeOpacity="0.45"
+          stroke="rgba(56, 189, 248, 0.16)"
           strokeWidth="4"
         />
 
-        {/* Animated clockwise hydration progress arc */}
+        {/* Animated clockwise blue hydration progress arc */}
         <circle
           cx="32"
           cy="32"
           r={HYDRATION_RING_RADIUS}
           fill="none"
-          stroke="var(--os-signal)"
+          stroke={`url(#${gradId})`}
           strokeWidth="4"
           strokeLinecap="round"
           strokeDasharray={HYDRATION_RING_CIRCUMFERENCE}
@@ -116,44 +120,44 @@ function HydrationRingGauge({ ratio, onQuickAdd }: { ratio: number; onQuickAdd: 
             transition: 'stroke-dashoffset 420ms cubic-bezier(0.22, 1, 0.36, 1)',
             filter:
               clamped > 0
-                ? `drop-shadow(0 0 ${clamped >= 1 ? 6 : 4}px rgba(255, 255, 255, ${clamped >= 1 ? 0.42 : 0.22}))`
+                ? `drop-shadow(0 0 ${clamped >= 1 ? 7 : 4}px rgba(56, 189, 248, ${clamped >= 1 ? 0.58 : 0.36}))`
                 : 'none',
           }}
         />
 
-        {/* Water drop interior fill rising with hydration ratio */}
+        {/* Blue water drop interior fill rising with hydration ratio */}
         <g clipPath={`url(#${clipId})`}>
           <rect
             x="20"
             y={liquidY}
             width="24"
             height={liquidHeight + 2}
-            fill="var(--os-signal)"
-            fillOpacity={clamped >= 1 ? 0.92 : 0.72}
+            fill={`url(#${gradId})`}
+            fillOpacity={clamped >= 1 ? 0.96 : 0.85}
             style={{ transition: 'y 420ms cubic-bezier(0.22, 1, 0.36, 1), height 420ms cubic-bezier(0.22, 1, 0.36, 1)' }}
           />
         </g>
 
-        {/* Crisp water drop silhouette */}
+        {/* Crisp hydro-blue water drop silhouette */}
         <path
           d={HYDRATION_DROP_PATH}
           fill="none"
-          stroke={clamped >= 1 ? 'var(--os-signal)' : 'var(--os-ink-secondary)'}
+          stroke={clamped > 0 ? WATER_BLUE_LIGHT : 'rgba(56, 189, 248, 0.55)'}
           strokeWidth="1.65"
           strokeLinejoin="round"
         />
 
-        {/* Delicate specular glint on left belly of the drop */}
+        {/* Specular highlight on left belly of the drop */}
         <path
           d="M 26.5 35.4 C 26.5 38.2 28.0 40.3 30.0 41.2"
           fill="none"
-          stroke="var(--os-canvas)"
-          strokeOpacity={clamped > 0.35 ? 0.45 : 0.0}
+          stroke="#FFFFFF"
+          strokeOpacity={clamped > 0.3 ? 0.55 : 0.18}
           strokeWidth="1.4"
           strokeLinecap="round"
         />
       </svg>
-    </button>
+    </div>
   );
 }
 
@@ -181,6 +185,8 @@ export function VitalsStrip({
   const [editingSleep, setEditingSleep] = useState(false);
   const [bedDraft, setBedDraft] = useState(() => toInputTime(dailyLog.sleepStart, '23:30'));
   const [wakeDraft, setWakeDraft] = useState(() => toInputTime(dailyLog.sleepEnd, '07:00'));
+  const [waterExpanded, setWaterExpanded] = useState(false);
+  const [waterAmountInput, setWaterAmountInput] = useState('');
 
   useEffect(() => {
     setPhoneInput(dailyLog.phoneMinsManual != null ? String(dailyLog.phoneMinsManual) : '');
@@ -480,85 +486,118 @@ export function VitalsStrip({
         </label>
       </ObsidianTile>
 
-      {/* Water & Hydration (3 cols desktop, 1 col mobile) */}
+      {/* Water & Hydration (3 cols desktop, 1 col mobile — click to expand custom logger) */}
       {(() => {
         const waterMl = dailyLog.waterMl ?? 0;
         const target = waterTargetMl > 0 ? waterTargetMl : 2500;
         const ratio = Math.min(1, waterMl / target);
         const pct = Math.round(ratio * 100);
-        const adjustWater = (delta: number) => {
-          const next = Math.max(0, Math.min(20000, waterMl + delta));
+
+        const commitWater = (mode: 'add' | 'set') => {
+          const parsed = Number.parseInt(waterAmountInput.trim(), 10);
+          if (Number.isNaN(parsed) || parsed < 0) return;
+          if (mode === 'add' && parsed === 0) return;
+          const next =
+            mode === 'add'
+              ? Math.max(0, Math.min(20000, waterMl + parsed))
+              : Math.max(0, Math.min(20000, parsed));
           onPatchDailyLog({ waterMl: next });
+          setWaterAmountInput('');
+          setWaterExpanded(false);
         };
 
         return (
-          <ObsidianTile className="p-3.5 sm:p-4 col-span-1 lg:col-span-3 flex flex-col justify-between gap-2.5">
-            <div className="flex items-center justify-between gap-1">
-              <span
-                className="os-mono text-[11px] uppercase tracking-[0.08em]"
-                style={{ color: 'var(--os-ink-muted)' }}
-              >
-                Water
-              </span>
-              <span
-                className="os-mono text-[10.5px]"
-                style={{ color: pct >= 100 ? 'var(--os-ink)' : 'var(--os-ink-dim)' }}
-              >
-                {pct}%
-              </span>
-            </div>
-
-            <div className="flex items-center gap-3">
-              <HydrationRingGauge ratio={ratio} onQuickAdd={() => adjustWater(250)} />
-
-              <div className="flex-1 min-w-0 flex flex-col gap-1.5">
-                <div className="flex items-baseline gap-1 min-w-0">
-                  <span
-                    className="os-display os-mono text-[15px] leading-none truncate"
-                    style={{ color: 'var(--os-ink)' }}
-                  >
-                    {formatWaterVolume(waterMl)}
-                  </span>
-                  <span
-                    className="os-mono text-[10px] shrink-0"
+          <ObsidianTile className="p-3.5 sm:p-4 col-span-1 lg:col-span-3 flex flex-col justify-between gap-2.5 transition-all">
+            <button
+              type="button"
+              onClick={() => setWaterExpanded((v) => !v)}
+              aria-expanded={waterExpanded}
+              className="w-full text-left flex flex-col gap-2.5 cursor-pointer group"
+            >
+              <div className="flex items-center justify-between gap-1 w-full">
+                <span
+                  className="os-mono text-[11px] uppercase tracking-[0.08em]"
+                  style={{ color: 'var(--os-ink-muted)' }}
+                >
+                  Water
+                </span>
+                <span className="os-mono text-[10.5px] flex items-center gap-1" style={{ color: WATER_BLUE }}>
+                  <span>{pct}%</span>
+                  <ChevronDown
+                    className={`w-3 h-3 transition-transform duration-200 ${waterExpanded ? 'rotate-180' : ''}`}
                     style={{ color: 'var(--os-ink-dim)' }}
-                  >
-                    / {formatWaterVolume(target)}
-                  </span>
-                </div>
+                  />
+                </span>
+              </div>
 
-                <div className="flex items-center gap-1">
-                  {waterMl > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => adjustWater(-250)}
-                      aria-label="Subtract 250 ml water"
-                      title="-250 ml"
-                      className="os-snap p-1 well well-interactive cursor-pointer shrink-0"
-                      style={{ color: 'var(--os-ink-dim)' }}
-                    >
-                      <Minus className="w-2.5 h-2.5" />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => adjustWater(250)}
-                    className="os-snap os-mono text-[10.5px] flex-1 py-1 well well-interactive cursor-pointer text-center"
-                    style={{ color: 'var(--os-ink-secondary)' }}
-                  >
-                    +250
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => adjustWater(500)}
-                    className="os-snap os-mono text-[10.5px] flex-1 py-1 well well-interactive cursor-pointer text-center"
-                    style={{ color: 'var(--os-ink)', borderColor: 'var(--os-border-strong)' }}
-                  >
-                    +500
-                  </button>
+              <div className="flex items-center gap-3 w-full">
+                <HydrationRingGauge ratio={ratio} />
+
+                <div className="flex-1 min-w-0 flex flex-col gap-1">
+                  <div className="os-display os-mono text-[17px] leading-none truncate" style={{ color: 'var(--os-ink)' }}>
+                    {formatWaterVolume(waterMl)}
+                  </div>
+                  <div className="os-mono text-[10.5px]" style={{ color: 'var(--os-ink-dim)' }}>
+                    of {formatWaterVolume(target)}
+                  </div>
                 </div>
               </div>
-            </div>
+            </button>
+
+            {waterExpanded && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  commitWater('add');
+                }}
+                className="pt-2.5 space-y-2"
+                style={{ borderTop: '1px solid var(--os-border-subtle)' }}
+              >
+                <label className="well well-interactive px-2.5 py-1.5 flex items-baseline justify-between gap-1.5 cursor-text">
+                  <input
+                    type="number"
+                    min={0}
+                    max={20000}
+                    autoFocus
+                    value={waterAmountInput}
+                    onChange={(e) => setWaterAmountInput(e.target.value)}
+                    placeholder="300"
+                    aria-label="Custom water amount in ml"
+                    className="os-mono text-sm font-semibold w-full min-w-0 bg-transparent focus:outline-none"
+                    style={{ color: 'var(--os-ink)' }}
+                  />
+                  <span className="os-mono text-[10.5px] shrink-0" style={{ color: 'var(--os-ink-dim)' }}>
+                    ml
+                  </span>
+                </label>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="submit"
+                    disabled={!waterAmountInput.trim() || Number.parseInt(waterAmountInput.trim(), 10) <= 0}
+                    className="os-snap os-mono text-[11px] font-semibold flex-1 py-1.5 rounded-[8px] cursor-pointer flex items-center justify-center gap-1 disabled:opacity-40"
+                    style={{
+                      background: `linear-gradient(180deg, ${WATER_BLUE}, ${WATER_BLUE_DEEP})`,
+                      color: '#06131C',
+                      boxShadow: '0 4px 12px -4px rgba(56, 189, 248, 0.5)',
+                    }}
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Add</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!waterAmountInput.trim() || Number.parseInt(waterAmountInput.trim(), 10) < 0}
+                    onClick={() => commitWater('set')}
+                    title="Replace today's total with this amount"
+                    className="os-snap os-mono text-[10.5px] px-2.5 py-1.5 well well-interactive cursor-pointer disabled:opacity-40"
+                    style={{ color: 'var(--os-ink-secondary)' }}
+                  >
+                    Set
+                  </button>
+                </div>
+              </form>
+            )}
           </ObsidianTile>
         );
       })()}

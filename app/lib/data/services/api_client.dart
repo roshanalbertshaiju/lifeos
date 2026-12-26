@@ -69,14 +69,18 @@ class ApiClient {
     return _decode(res);
   }
 
-  Future<Map<String, dynamic>> postJson(String path, Map<String, dynamic> body) async {
+  Future<Map<String, dynamic>> postJson(
+    String path,
+    Map<String, dynamic> body, {
+    Duration? timeout,
+  }) async {
     final res = await _client
         .post(
           Uri.parse('$_baseUrl$path'),
           headers: await _headers(jsonBody: true),
           body: jsonEncode(body),
         )
-        .timeout(_requestTimeout);
+        .timeout(timeout ?? _requestTimeout);
     return _decode(res);
   }
 

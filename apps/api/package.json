@@ -16,6 +16,7 @@
   "dependencies": {
     "@daily-os/shared": "workspace:*",
     "@electric-sql/pglite": "^0.2.17",
+    "@google/genai": "^3.12.0",
     "@hono/node-server": "^1.13.8",
     "@supabase/supabase-js": "^2.49.1",
     "dotenv": "^16.4.7",

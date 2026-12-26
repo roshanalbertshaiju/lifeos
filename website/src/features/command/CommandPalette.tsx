@@ -131,6 +131,7 @@ export function CommandPalette({
     { label: 'Go to Workout Tracker', hint: 'Gym Logger', run: () => { onNavigate('workout'); onClose(); } },
     { label: 'Go to Library & Vault', hint: 'Knowledge', run: () => { onNavigate('library'); onClose(); } },
     { label: 'Go to Insights & Review', hint: 'Analytics', run: () => { onNavigate('insights'); onClose(); } },
+    { label: 'Open Gemini Daily OS Coach', hint: 'AI Coach', run: () => { onNavigate('coach'); onClose(); } },
     { label: 'Start 60-Second Shutdown Ritual', hint: 'End of day', run: () => { onClose(); onOpenShutdown(); } },
     { label: `Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Mode`, hint: 'Theme', run: () => { toggleTheme(); onClose(); } },
   ];

@@ -387,7 +387,7 @@ class SectionMonoLabel extends StatelessWidget {
   }
 }
 
-/// Circular monochrome hydration ring with a filling water drop centerpiece.
+/// Circular hydro-blue hydration ring with a liquid-filling water drop centerpiece.
 class HydrationRingGauge extends StatelessWidget {
   const HydrationRingGauge({
     super.key,
@@ -395,6 +395,11 @@ class HydrationRingGauge extends StatelessWidget {
     this.size = 56,
     this.onTap,
   });
+
+  static const Color waterBlue = Color(0xFF38BDF8);
+  static const Color waterBlueDeep = Color(0xFF0EA5E9);
+  static const Color waterBlueLight = Color(0xFF7DD3FC);
+  static const Color waterBlueLightMode = Color(0xFF0284C7);
 
   final double progress; // 0.0 .. 1.0
   final double size;
@@ -404,6 +409,12 @@ class HydrationRingGauge extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = OsPalette.of(context);
     final clamped = progress.clamp(0.0, 1.0);
+    final primaryBlue = p.isDark ? waterBlue : waterBlueLightMode;
+    final deepBlue = p.isDark ? waterBlueDeep : const Color(0xFF0369A1);
+    final outlineBlue = p.isDark
+        ? (clamped > 0 ? waterBlueLight : waterBlue.withValues(alpha: 0.55))
+        : (clamped > 0 ? waterBlueLightMode : waterBlueLightMode.withValues(alpha: 0.55));
+
     final gauge = TweenAnimationBuilder<double>(
       tween: Tween<double>(end: clamped),
       duration: const Duration(milliseconds: 380),
@@ -419,10 +430,10 @@ class HydrationRingGauge extends StatelessWidget {
           child: CustomPaint(
             painter: _HydrationRingPainter(
               progress: animated,
-              trackColor: p.borderStrong.withValues(alpha: 0.45),
-              signalColor: p.signal,
-              outlineColor: animated >= 1.0 ? p.signal : p.inkSecondary,
-              glintColor: p.canvas,
+              trackColor: primaryBlue.withValues(alpha: 0.16),
+              signalColor: primaryBlue,
+              deepColor: deepBlue,
+              outlineColor: outlineBlue,
               isDark: p.isDark,
             ),
           ),
@@ -440,16 +451,16 @@ class _HydrationRingPainter extends CustomPainter {
     required this.progress,
     required this.trackColor,
     required this.signalColor,
+    required this.deepColor,
     required this.outlineColor,
-    required this.glintColor,
     required this.isDark,
   });
 
   final double progress;
   final Color trackColor;
   final Color signalColor;
+  final Color deepColor;
   final Color outlineColor;
-  final Color glintColor;
   final bool isDark;
 
   @override
@@ -467,23 +478,27 @@ class _HydrationRingPainter extends CustomPainter {
       ..strokeWidth = strokeW;
     canvas.drawCircle(center, radius, trackPaint);
 
-    // 2. Clockwise progress arc
+    // 2. Clockwise hydro-blue progress arc
     if (progress > 0.001) {
       final rect = Rect.fromCircle(center: center, radius: radius);
       final sweep = 2 * math.pi * progress;
 
       if (isDark) {
         final glowPaint = Paint()
-          ..color = signalColor.withValues(alpha: progress >= 1.0 ? 0.34 : 0.18)
+          ..color = signalColor.withValues(alpha: progress >= 1.0 ? 0.48 : 0.28)
           ..style = PaintingStyle.stroke
           ..strokeWidth = strokeW + 2.5
           ..strokeCap = StrokeCap.round
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.5);
         canvas.drawArc(rect, -math.pi / 2, sweep, false, glowPaint);
       }
 
       final arcPaint = Paint()
-        ..color = signalColor
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [HydrationRingGauge.waterBlueLight, signalColor, deepColor],
+        ).createShader(rect)
         ..style = PaintingStyle.stroke
         ..strokeWidth = strokeW
         ..strokeCap = StrokeCap.round;
@@ -506,17 +521,23 @@ class _HydrationRingPainter extends CustomPainter {
       canvas.clipPath(dropPath);
       final liquidHeight = (28.0 * progress) * s;
       final liquidTop = (45.5 * s) - liquidHeight;
+      final fillRect = Rect.fromLTWH(20 * s, liquidTop, 24 * s, liquidHeight + (2 * s));
       final fillPaint = Paint()
-        ..color = signalColor.withValues(alpha: progress >= 1.0 ? 0.92 : 0.74)
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            HydrationRingGauge.waterBlueLight.withValues(alpha: 0.95),
+            signalColor.withValues(alpha: 0.9),
+            deepColor,
+          ],
+        ).createShader(fillRect)
         ..style = PaintingStyle.fill;
-      canvas.drawRect(
-        Rect.fromLTWH(20 * s, liquidTop, 24 * s, liquidHeight + (2 * s)),
-        fillPaint,
-      );
+      canvas.drawRect(fillRect, fillPaint);
       canvas.restore();
     }
 
-    // Crisp drop outline
+    // Crisp hydro-blue drop outline
     final outlinePaint = Paint()
       ..color = outlineColor
       ..style = PaintingStyle.stroke
@@ -524,18 +545,16 @@ class _HydrationRingPainter extends CustomPainter {
       ..strokeJoin = StrokeJoin.round;
     canvas.drawPath(dropPath, outlinePaint);
 
-    // Subtle specular glint when liquid covers lower belly
-    if (progress > 0.35) {
-      final glintPath = Path()
-        ..moveTo(26.5 * s, 35.4 * s)
-        ..cubicTo(26.5 * s, 38.2 * s, 28.0 * s, 40.3 * s, 30.0 * s, 41.2 * s);
-      final glintPaint = Paint()
-        ..color = glintColor.withValues(alpha: 0.45)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.4 * s
-        ..strokeCap = StrokeCap.round;
-      canvas.drawPath(glintPath, glintPaint);
-    }
+    // Specular glint on left belly of drop
+    final glintPath = Path()
+      ..moveTo(26.5 * s, 35.4 * s)
+      ..cubicTo(26.5 * s, 38.2 * s, 28.0 * s, 40.3 * s, 30.0 * s, 41.2 * s);
+    final glintPaint = Paint()
+      ..color = Colors.white.withValues(alpha: progress > 0.3 ? 0.55 : 0.18)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.4 * s
+      ..strokeCap = StrokeCap.round;
+    canvas.drawPath(glintPath, glintPaint);
   }
 
   @override
@@ -543,6 +562,7 @@ class _HydrationRingPainter extends CustomPainter {
     return oldDelegate.progress != progress ||
         oldDelegate.trackColor != trackColor ||
         oldDelegate.signalColor != signalColor ||
+        oldDelegate.deepColor != deepColor ||
         oldDelegate.outlineColor != outlineColor ||
         oldDelegate.isDark != isDark;
   }

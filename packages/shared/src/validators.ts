@@ -242,6 +242,18 @@ export const finishWorkoutSchema = z.object({
   notes: z.string().max(1000).optional(),
 });
 
+export const coachMessageSchema = z.object({
+  role: z.enum(['user', 'assistant']),
+  content: z.string().trim().min(1).max(12000),
+});
+
+export const coachChatRequestSchema = z.object({
+  message: z.string().trim().min(1).max(4000),
+  date: isoDateSchema.optional(),
+  history: z.array(coachMessageSchema).max(20).optional().default([]),
+  previousInteractionId: z.string().max(240).nullable().optional(),
+});
+
 export type UpdateSettingsInput = z.input<typeof updateSettingsSchema>;
 export type UpsertDailyLogInput = z.input<typeof upsertDailyLogSchema>;
 export type CreateHabitInput = z.input<typeof createHabitSchema>;
@@ -267,3 +279,5 @@ export type StartWorkoutInput = z.input<typeof startWorkoutSchema>;
 export type UpdateWorkoutInput = z.input<typeof updateWorkoutSchema>;
 export type UpsertWorkoutSetInput = z.input<typeof upsertWorkoutSetSchema>;
 export type FinishWorkoutInput = z.input<typeof finishWorkoutSchema>;
+export type CoachMessageInput = z.input<typeof coachMessageSchema>;
+export type CoachChatRequestInput = z.input<typeof coachChatRequestSchema>;

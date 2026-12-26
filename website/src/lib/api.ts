@@ -1,4 +1,5 @@
 import type {
+  CoachChatRequestInput,
   CreateExerciseInput,
   CreateFocusSessionInput,
   CreateHabitInput,
@@ -363,6 +364,34 @@ export interface InsightsPayloadDto {
   };
 }
 
+export interface CoachStatusDto {
+  configured: boolean;
+  model: string;
+  mode: 'interactions' | 'unconfigured';
+  suggestedPrompts: string[];
+}
+
+export interface CoachContextSummaryDto {
+  top3Total: number;
+  top3Done: number;
+  habitsScheduled: number;
+  habitsDone: number;
+  todayFocusMins: number;
+  sleepHours: number | null;
+  recentWorkouts: number;
+  pinnedNotes: number;
+}
+
+export interface CoachChatResponseDto {
+  reply: string;
+  model: string;
+  mode: 'interactions';
+  interactionId: string | null;
+  contextDate: string;
+  contextSummary: CoachContextSummaryDto;
+  suggestedFollowUps: string[];
+}
+
 async function apiFetch<T>(
   path: string,
   init?: RequestInit & { offlineFallback?: () => T },
@@ -423,6 +452,7 @@ export const api = {
       ok: boolean;
       driver: 'pglite' | 'postgres';
       authMode: string;
+      aiConfigured?: boolean;
       supabaseUrl?: string | null;
       supabasePublishableKey?: string | null;
     }>('/health'),
@@ -718,6 +748,15 @@ export const api = {
     if (exerciseId) params.set('exerciseId', exerciseId);
     return apiFetch<InsightsPayloadDto>(`/insights?${params.toString()}`);
   },
+
+  // Gemini Daily OS Coach
+  getCoachStatus: () => apiFetch<CoachStatusDto>('/coach/status'),
+
+  sendCoachMessage: (payload: CoachChatRequestInput) =>
+    apiFetch<CoachChatResponseDto>('/coach/chat', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   // Export All Data (.zip containing data.json + Markdown folders)
   downloadExportArchive: async () => {

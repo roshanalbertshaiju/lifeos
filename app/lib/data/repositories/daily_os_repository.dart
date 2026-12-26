@@ -489,4 +489,28 @@ class DailyOsRepository {
     final json = await _api.getJson('/insights$qs');
     return InsightsPayload.fromJson(json);
   }
+
+  Future<CoachStatus> getCoachStatus() async {
+    final json = await _api.getJson('/coach/status');
+    return CoachStatus.fromJson(json);
+  }
+
+  Future<CoachChatReply> sendCoachMessage({
+    required String message,
+    String? date,
+    List<Map<String, String>> history = const [],
+    String? previousInteractionId,
+  }) async {
+    final json = await _api.postJson(
+      '/coach/chat',
+      {
+        'message': message,
+        'date': ?date,
+        if (history.isNotEmpty) 'history': history,
+        'previousInteractionId': ?previousInteractionId,
+      },
+      timeout: const Duration(seconds: 90),
+    );
+    return CoachChatReply.fromJson(json);
+  }
 }

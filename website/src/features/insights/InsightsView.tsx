@@ -757,7 +757,7 @@ export function InsightsView() {
                 />
                 <ReferenceLine
                   y={data.hydration.targetMl}
-                  stroke="rgba(255, 255, 255, 0.35)"
+                  stroke="rgba(56, 189, 248, 0.45)"
                   strokeDasharray="4 4"
                 />
                 <Bar dataKey="waterMl" name="Water" radius={[4, 4, 0, 0]} isAnimationActive={false}>
@@ -766,8 +766,8 @@ export function InsightsView() {
                     return (
                       <Cell
                         key={entry.date}
-                        fill={hit ? '#F2F2F5' : '#7C7C88'}
-                        fillOpacity={entry.waterMl ? (hit ? 0.92 : 0.55) : 0.15}
+                        fill={hit ? '#38BDF8' : '#0EA5E9'}
+                        fillOpacity={entry.waterMl ? (hit ? 0.94 : 0.58) : 0.14}
                       />
                     );
                   })}

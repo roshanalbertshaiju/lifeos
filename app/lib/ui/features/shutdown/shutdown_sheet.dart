@@ -32,7 +32,7 @@ class _ShutdownSheetContentState extends State<_ShutdownSheetContent> {
   int _step = 1;
   late final Map<String, String> _triage;
   late final TextEditingController _phoneCtrl;
-  int _waterMl = 0;
+  late final TextEditingController _waterCtrl;
   late final List<String> _selectedTop3Ids;
   final List<String> _newTop3Titles = [];
   final TextEditingController _newTop3Ctrl = TextEditingController();
@@ -54,7 +54,9 @@ class _ShutdownSheetContentState extends State<_ShutdownSheetContent> {
     _phoneCtrl = TextEditingController(
       text: widget.todayData.dailyLog.phoneMinsManual?.toString() ?? '',
     );
-    _waterMl = widget.todayData.dailyLog.waterMl ?? 0;
+    _waterCtrl = TextEditingController(
+      text: widget.todayData.dailyLog.waterMl?.toString() ?? '',
+    );
     _selectedTop3Ids = widget.todayData.tomorrowTop3.map((t) => t.id).toList();
     final now = DateTime.now();
     _bedtimeLocal = DateTime(now.year, now.month, now.day, now.hour, now.minute);
@@ -63,6 +65,7 @@ class _ShutdownSheetContentState extends State<_ShutdownSheetContent> {
   @override
   void dispose() {
     _phoneCtrl.dispose();
+    _waterCtrl.dispose();
     _newTop3Ctrl.dispose();
     super.dispose();
   }
@@ -83,6 +86,7 @@ class _ShutdownSheetContentState extends State<_ShutdownSheetContent> {
     setState(() => _saving = true);
     try {
       final parsedPhone = int.tryParse(_phoneCtrl.text.trim());
+      final parsedWater = int.tryParse(_waterCtrl.text.trim());
       final bedtimeToSave = _markGoingToSleep
           ? (_bedPreset == 'now' ? DateTime.now() : _bedtimeLocal)
           : null;
@@ -94,7 +98,7 @@ class _ShutdownSheetContentState extends State<_ShutdownSheetContent> {
             .toList(),
         'dailyLogPatch': {
           'phoneMinsManual': ?parsedPhone,
-          'waterMl': _waterMl,
+          'waterMl': ?parsedWater,
         },
         'tomorrowTop3Ids': _selectedTop3Ids,
         'tomorrowNewTop3Titles': _newTop3Titles,
@@ -332,46 +336,28 @@ class _ShutdownSheetContentState extends State<_ShutdownSheetContent> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const SectionMonoLabel('Water'),
+                        const SectionMonoLabel('Water (ml)'),
                         Text(
-                          '${DailyOsDate.formatWater(_waterMl)} / ${DailyOsDate.formatWater(widget.todayData.settings.waterTargetMl)}',
-                          style: OsTheme.mono(context, size: 10.5, weight: FontWeight.w600),
+                          DailyOsDate.formatWater(widget.todayData.settings.waterTargetMl),
+                          style: OsTheme.mono(
+                            context,
+                            size: 10.5,
+                            color: HydrationRingGauge.waterBlue,
+                          ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        for (final opt in const [('-250', -250), ('+250', 250), ('+500', 500)]) ...[
-                          Expanded(
-                            child: GestureDetector(
-                              onTap: () => setState(() {
-                                _waterMl = (_waterMl + opt.$2).clamp(0, 20000);
-                              }),
-                              child: Container(
-                                height: 28,
-                                alignment: Alignment.center,
-                                decoration: BoxDecoration(
-                                  color: opt.$2 > 0 ? p.insetActive : p.canvas,
-                                  borderRadius: BorderRadius.circular(6),
-                                  border: Border.all(
-                                    color: opt.$2 == 500 ? p.borderStrong : p.border,
-                                  ),
-                                ),
-                                child: Text(
-                                  opt.$1,
-                                  style: OsTheme.mono(
-                                    context,
-                                    size: 10.5,
-                                    color: opt.$2 > 0 ? p.ink : p.inkDim,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                          if (opt.$1 != '+500') const SizedBox(width: 4),
-                        ],
-                      ],
+                    const SizedBox(height: 6),
+                    TextField(
+                      controller: _waterCtrl,
+                      keyboardType: TextInputType.number,
+                      style: OsTheme.mono(context, size: 18, weight: FontWeight.w600),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        border: InputBorder.none,
+                        hintText: '2500',
+                        hintStyle: OsTheme.mono(context, size: 18, color: p.inkDim),
+                      ),
                     ),
                   ],
                 ),

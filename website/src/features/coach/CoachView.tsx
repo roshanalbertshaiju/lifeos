@@ -1,0 +1,576 @@
+import { useEffect, useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  BookmarkPlus,
+  Check,
+  Copy,
+  CornerDownLeft,
+  Loader2,
+  RotateCcw,
+  Sparkles,
+} from 'lucide-react';
+import { api, type CoachContextSummaryDto } from '@/lib/api';
+import { ObsidianTile } from '@/components/ObsidianTile';
+
+interface CoachViewProps {
+  currentDate: string;
+}
+
+interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: string;
+  savedToVault?: boolean;
+}
+
+function renderInlineMarkdown(text: string) {
+  const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return tokens.map((tok, i) => {
+    if (tok.startsWith('**') && tok.endsWith('**') && tok.length > 4) {
+      return (
+        <strong key={i} className="font-semibold" style={{ color: 'var(--os-ink)' }}>
+          {tok.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (tok.startsWith('`') && tok.endsWith('`') && tok.length > 2) {
+      return (
+        <code
+          key={i}
+          className="os-mono text-[12px] px-1.5 py-0.5 rounded"
+          style={{
+            background: 'var(--os-well-bg)',
+            border: '1px solid var(--os-border-subtle)',
+            color: 'var(--os-ink)',
+          }}
+        >
+          {tok.slice(1, -1)}
+        </code>
+      );
+    }
+    return <span key={i}>{tok}</span>;
+  });
+}
+
+function CoachMarkdown({ text }: { text: string }) {
+  const lines = text.split(/\r?\n/);
+  return (
+    <div className="space-y-1.5 text-[13.5px] leading-relaxed" style={{ color: 'var(--os-ink-secondary)' }}>
+      {lines.map((rawLine, idx) => {
+        const line = rawLine.trim();
+        if (!line) return <div key={idx} className="h-1.5" />;
+
+        if (line.startsWith('### ')) {
+          return (
+            <h4
+              key={idx}
+              className="os-mono text-[11px] uppercase tracking-[0.08em] pt-2 font-semibold"
+              style={{ color: 'var(--os-ink)' }}
+            >
+              {renderInlineMarkdown(line.slice(4))}
+            </h4>
+          );
+        }
+        if (line.startsWith('## ')) {
+          return (
+            <h3
+              key={idx}
+              className="os-display text-[14.5px] pt-2"
+              style={{ color: 'var(--os-ink)' }}
+            >
+              {renderInlineMarkdown(line.slice(3))}
+            </h3>
+          );
+        }
+        if (/^[-*•]\s+/.test(line)) {
+          return (
+            <div key={idx} className="flex items-start gap-2.5 pl-1">
+              <span
+                className="w-1.5 h-1.5 rounded-full mt-[8px] shrink-0"
+                style={{ background: 'var(--os-signal)', opacity: 0.75 }}
+              />
+              <div className="flex-1">{renderInlineMarkdown(line.replace(/^[-*•]\s+/, ''))}</div>
+            </div>
+          );
+        }
+        const numMatch = /^(\d+)\.\s+(.*)$/.exec(line);
+        if (numMatch) {
+          return (
+            <div key={idx} className="flex items-start gap-2.5 pl-1">
+              <span
+                className="os-mono text-[11px] mt-[2px] shrink-0 min-w-[16px]"
+                style={{ color: 'var(--os-ink-dim)' }}
+              >
+                {numMatch[1]}.
+              </span>
+              <div className="flex-1">{renderInlineMarkdown(numMatch[2] ?? '')}</div>
+            </div>
+          );
+        }
+        return <p key={idx}>{renderInlineMarkdown(line)}</p>;
+      })}
+    </div>
+  );
+}
+
+export function CoachView({ currentDate }: CoachViewProps) {
+  const queryClient = useQueryClient();
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [input, setInput] = useState('');
+  const [interactionId, setInteractionId] = useState<string | null>(null);
+  const [contextSummary, setContextSummary] = useState<CoachContextSummaryDto | null>(null);
+  const [followUps, setFollowUps] = useState<string[]>([]);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const endRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const statusQuery = useQuery({
+    queryKey: ['coach-status'],
+    queryFn: api.getCoachStatus,
+    staleTime: 60_000,
+  });
+
+  const todayQuery = useQuery({
+    queryKey: ['today', currentDate],
+    queryFn: () => api.getToday(currentDate),
+    staleTime: 30_000,
+  });
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages.length]);
+
+  const chatMutation = useMutation({
+    mutationFn: api.sendCoachMessage,
+    onSuccess: (res) => {
+      setErrorMsg(null);
+      setInteractionId(res.interactionId);
+      setContextSummary(res.contextSummary);
+      setFollowUps(res.suggestedFollowUps);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: crypto.randomUUID(),
+          role: 'assistant',
+          content: res.reply,
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+    },
+    onError: (err) => {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to reach Gemini Coach.');
+    },
+  });
+
+  const saveVaultMutation = useMutation({
+    mutationFn: async (msg: ChatMessage) => {
+      const firstLine = msg.content
+        .split(/\r?\n/)
+        .map((l) => l.replace(/^#+\s*/, '').replace(/^[-*•]\s*/, '').replace(/\*\*/g, '').trim())
+        .find((l) => l.length > 0);
+      const title = firstLine ? `Coach · ${firstLine.slice(0, 64)}` : `Coach Note · ${currentDate}`;
+      await api.createVaultNote({
+        title,
+        contentMd: msg.content,
+        tags: ['coach', 'gemini'],
+        pinned: false,
+      });
+      return msg.id;
+    },
+    onSuccess: (savedId) => {
+      setMessages((prev) =>
+        prev.map((m) => (m.id === savedId ? { ...m, savedToVault: true } : m)),
+      );
+      void queryClient.invalidateQueries({ queryKey: ['vault'] });
+    },
+  });
+
+  const sendMessage = (raw: string) => {
+    const clean = raw.trim();
+    if (!clean || chatMutation.isPending) return;
+
+    const historyPayload = messages.slice(-12).map((m) => ({
+      role: m.role,
+      content: m.content,
+    }));
+
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: crypto.randomUUID(),
+        role: 'user',
+        content: clean,
+        createdAt: new Date().toISOString(),
+      },
+    ]);
+    setInput('');
+    setErrorMsg(null);
+
+    chatMutation.mutate({
+      message: clean,
+      date: currentDate,
+      history: historyPayload,
+      previousInteractionId: interactionId,
+    });
+  };
+
+  const resetChat = () => {
+    setMessages([]);
+    setInteractionId(null);
+    setFollowUps([]);
+    setErrorMsg(null);
+    textareaRef.current?.focus();
+  };
+
+  const handleCopy = async (msg: ChatMessage) => {
+    try {
+      await navigator.clipboard.writeText(msg.content);
+      setCopiedId(msg.id);
+      window.setTimeout(() => setCopiedId((cur) => (cur === msg.id ? null : cur)), 1600);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  // Derive live telemetry pills from the latest Coach response OR the Today query
+  const todayData = todayQuery.data;
+  const top3Done =
+    contextSummary?.top3Done ??
+    (todayData ? todayData.top3.filter((t) => t.status === 'done').length : null);
+  const top3Total = contextSummary?.top3Total ?? (todayData ? todayData.top3.length : null);
+  const habitsDone =
+    contextSummary?.habitsDone ??
+    (todayData
+      ? todayData.habits.filter((h) => h.isScheduledToday && h.log?.completed).length
+      : null);
+  const habitsScheduled =
+    contextSummary?.habitsScheduled ??
+    (todayData ? todayData.habits.filter((h) => h.isScheduledToday).length : null);
+  const focusMins = contextSummary?.todayFocusMins ?? todayData?.todayFocusMins ?? null;
+
+  const isConfigured = statusQuery.data?.configured ?? true;
+  const modelName = statusQuery.data?.model || 'gemini-4-hydrogen';
+  const starterPrompts = statusQuery.data?.suggestedPrompts ?? [
+    'Plan my next 2 hours based on today’s Top 3 and energy',
+    'Review my week: habits, deep work, and biggest blind spots',
+    'Help me triage my overdue and rolled-over tasks',
+    'Analyze my recent workouts and suggest today’s training focus',
+  ];
+
+  return (
+    <div className="flex flex-col min-h-[calc(100vh-4rem)] md:min-h-screen">
+      {/* Sticky Header */}
+      <header
+        style={{
+          borderBottom: '1px solid var(--os-border)',
+          background: 'var(--os-header)',
+          boxShadow: '0 8px 24px -16px rgba(0, 0, 0, 0.85)',
+        }}
+        className="sticky top-0 z-20 px-4 sm:px-6 lg:px-7 py-3.5"
+      >
+        <div className="max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <span
+              className="w-8 h-8 rounded-[10px] flex items-center justify-center shrink-0"
+              style={{
+                background: 'var(--os-tile-raised)',
+                border: '1px solid var(--os-border-strong)',
+                boxShadow: 'var(--os-item-shadow)',
+              }}
+            >
+              <Sparkles className="w-4 h-4" style={{ color: 'var(--os-ink)' }} />
+            </span>
+            <div>
+              <h1 className="os-display text-[17px] leading-tight" style={{ color: 'var(--os-ink)' }}>
+                Daily OS Coach
+              </h1>
+              <div className="flex items-center gap-2 mt-0.5">
+                <span
+                  className="w-1.5 h-1.5 rounded-full"
+                  style={{
+                    background: isConfigured ? 'var(--os-signal)' : 'var(--os-ink-dim)',
+                    opacity: isConfigured ? 0.9 : 0.4,
+                  }}
+                />
+                <span className="os-mono text-[11px]" style={{ color: 'var(--os-ink-muted)' }}>
+                  Gemini · {modelName} · {currentDate}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {messages.length > 0 && (
+              <button
+                type="button"
+                onClick={resetChat}
+                className="os-snap px-3 py-1.5 text-xs well well-interactive cursor-pointer flex items-center gap-1.5"
+                style={{ color: 'var(--os-ink-secondary)' }}
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>New Chat</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Main Column */}
+      <div className="flex-1 flex flex-col max-w-4xl w-full mx-auto px-4 sm:px-6 lg:px-7 py-5 gap-4">
+        {/* Live Grounded Telemetry Strip */}
+        <ObsidianTile variant="quiet" className="px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span
+              className="os-mono uppercase tracking-[0.09em]"
+              style={{ color: 'var(--os-ink-dim)' }}
+            >
+              Live Context Synced
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {top3Total !== null && (
+                <span className="os-mono px-2 py-0.5 well" style={{ color: 'var(--os-ink-secondary)' }}>
+                  Top 3: {top3Done}/{top3Total}
+                </span>
+              )}
+              {habitsScheduled !== null && (
+                <span className="os-mono px-2 py-0.5 well" style={{ color: 'var(--os-ink-secondary)' }}>
+                  Habits: {habitsDone}/{habitsScheduled}
+                </span>
+              )}
+              {focusMins !== null && (
+                <span className="os-mono px-2 py-0.5 well" style={{ color: 'var(--os-ink-secondary)' }}>
+                  Focus: {focusMins}m
+                </span>
+              )}
+              {contextSummary?.sleepHours != null && (
+                <span className="os-mono px-2 py-0.5 well" style={{ color: 'var(--os-ink-secondary)' }}>
+                  Sleep: {contextSummary.sleepHours}h
+                </span>
+              )}
+              {contextSummary && (
+                <span className="os-mono px-2 py-0.5 well" style={{ color: 'var(--os-ink-muted)' }}>
+                  Workouts: {contextSummary.recentWorkouts} · Vault: {contextSummary.pinnedNotes} pinned
+                </span>
+              )}
+            </div>
+          </div>
+        </ObsidianTile>
+
+        {/* Unconfigured warning */}
+        {!statusQuery.isLoading && !isConfigured && (
+          <ObsidianTile variant="raised" className="p-4 space-y-1.5">
+            <div className="os-mono text-xs font-semibold" style={{ color: 'var(--os-ink)' }}>
+              GEMINI_API_KEY Not Configured
+            </div>
+            <p className="text-xs" style={{ color: 'var(--os-ink-muted)' }}>
+              Add <code className="os-mono">GEMINI_API_KEY</code> to your server{' '}
+              <code className="os-mono">.env</code> (or Vercel project environment variables) to
+              activate Daily OS Coach.
+            </p>
+          </ObsidianTile>
+        )}
+
+        {/* Empty State + Starter Prompts */}
+        {messages.length === 0 ? (
+          <div className="flex-1 flex flex-col justify-center py-4 space-y-5">
+            <div className="space-y-1.5 max-w-xl">
+              <h2 className="os-display text-xl" style={{ color: 'var(--os-ink)' }}>
+                Ask anything about your day, week, training, or vault.
+              </h2>
+              <p className="text-[13px]" style={{ color: 'var(--os-ink-muted)' }}>
+                Gemini reads your live Daily Top 3, habits, vitals, deep work sessions, workouts,
+                reading shelf, and Idea Vault notes before replying.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {starterPrompts.map((prompt) => (
+                <button
+                  key={prompt}
+                  type="button"
+                  disabled={!isConfigured || chatMutation.isPending}
+                  onClick={() => sendMessage(prompt)}
+                  className="os-snap shadow-item p-3.5 text-left cursor-pointer flex items-start justify-between gap-3 disabled:opacity-45"
+                >
+                  <span className="text-[13px] leading-snug" style={{ color: 'var(--os-ink-secondary)' }}>
+                    {prompt}
+                  </span>
+                  <Sparkles
+                    className="w-3.5 h-3.5 shrink-0 mt-0.5"
+                    style={{ color: 'var(--os-ink-dim)' }}
+                  />
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          /* Conversation Thread */
+          <div className="flex-1 space-y-3.5 pb-2">
+            {messages.map((msg) => {
+              const isUser = msg.role === 'user';
+              return (
+                <div
+                  key={msg.id}
+                  className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}
+                >
+                  {isUser ? (
+                    <div
+                      className="max-w-[85%] sm:max-w-[75%] px-4 py-3 rounded-[14px] text-[13.5px] leading-relaxed whitespace-pre-wrap"
+                      style={{
+                        background: 'var(--os-inset-active)',
+                        border: '1px solid var(--os-border-strong)',
+                        color: 'var(--os-ink)',
+                        boxShadow: 'var(--os-item-shadow)',
+                      }}
+                    >
+                      {msg.content}
+                    </div>
+                  ) : (
+                    <ObsidianTile className="w-full p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--os-ink)' }} />
+                          <span
+                            className="os-mono text-[11px] uppercase tracking-[0.08em]"
+                            style={{ color: 'var(--os-ink-muted)' }}
+                          >
+                            Gemini Coach
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleCopy(msg)}
+                            className="os-snap px-2 py-1 text-[11px] well well-interactive cursor-pointer flex items-center gap-1"
+                            style={{ color: 'var(--os-ink-muted)' }}
+                            title="Copy response"
+                          >
+                            {copiedId === msg.id ? (
+                              <>
+                                <Check className="w-3 h-3" style={{ color: 'var(--os-ink)' }} />
+                                <span>Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={msg.savedToVault || saveVaultMutation.isPending}
+                            onClick={() => saveVaultMutation.mutate(msg)}
+                            className="os-snap px-2 py-1 text-[11px] well well-interactive cursor-pointer flex items-center gap-1 disabled:opacity-60"
+                            style={{ color: msg.savedToVault ? 'var(--os-ink)' : 'var(--os-ink-muted)' }}
+                            title="Save reply to Idea Vault"
+                          >
+                            {msg.savedToVault ? (
+                              <>
+                                <Check className="w-3 h-3" />
+                                <span>Saved to Vault</span>
+                              </>
+                            ) : (
+                              <>
+                                <BookmarkPlus className="w-3 h-3" />
+                                <span>Save to Vault</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      <CoachMarkdown text={msg.content} />
+                    </ObsidianTile>
+                  )}
+                </div>
+              );
+            })}
+
+            {chatMutation.isPending && (
+              <ObsidianTile variant="quiet" className="p-4 flex items-center gap-3">
+                <Loader2 className="w-4 h-4 animate-spin" style={{ color: 'var(--os-ink)' }} />
+                <span className="os-mono text-xs" style={{ color: 'var(--os-ink-muted)' }}>
+                  Analyzing your Daily OS telemetry &amp; crafting response...
+                </span>
+              </ObsidianTile>
+            )}
+
+            {errorMsg && (
+              <div
+                className="px-4 py-3 well text-xs flex items-center justify-between gap-2"
+                style={{ borderColor: 'var(--os-border-strong)', color: 'var(--os-ink)' }}
+              >
+                <span>{errorMsg}</span>
+              </div>
+            )}
+
+            {/* Follow-up suggestions */}
+            {!chatMutation.isPending && followUps.length > 0 && (
+              <div className="flex flex-wrap gap-2 pt-1">
+                {followUps.map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    onClick={() => sendMessage(prompt)}
+                    className="os-snap px-3 py-1.5 text-xs well well-interactive cursor-pointer"
+                    style={{ color: 'var(--os-ink-secondary)' }}
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div ref={endRef} />
+          </div>
+        )}
+
+        {/* Composer */}
+        <div className="sticky bottom-16 md:bottom-4 z-10 pt-2">
+          <ObsidianTile variant="raised" className="p-3">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                sendMessage(input);
+              }}
+              className="flex items-end gap-2.5"
+            >
+              <textarea
+                ref={textareaRef}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    sendMessage(input);
+                  }
+                }}
+                rows={1}
+                disabled={!isConfigured || chatMutation.isPending}
+                placeholder="Ask your Daily OS Coach (Enter to send, Shift+Enter for new line)..."
+                className="flex-1 resize-none bg-transparent px-3 py-2 text-[13.5px] well focus:outline-none placeholder:text-[var(--os-ink-dim)] max-h-36"
+                style={{ color: 'var(--os-ink)' }}
+              />
+              <button
+                type="submit"
+                disabled={!isConfigured || !input.trim() || chatMutation.isPending}
+                className="os-snap chrome-btn px-4 py-2.5 text-xs font-semibold cursor-pointer flex items-center gap-1.5 shrink-0 disabled:opacity-45"
+                style={{ borderRadius: 'var(--os-radius-sm)' }}
+              >
+                {chatMutation.isPending ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <CornerDownLeft className="w-3.5 h-3.5" />
+                )}
+                <span>Send</span>
+              </button>
+            </form>
+          </ObsidianTile>
+        </div>
+      </div>
+    </div>
+  );
+}

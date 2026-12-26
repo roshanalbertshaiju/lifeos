@@ -22,6 +22,7 @@ const loadTasksView = () => import('@/features/tasks/TasksProjectsView').then((m
 const loadWorkoutView = () => import('@/features/workouts/WorkoutView').then((m) => ({ default: m.WorkoutView }));
 const loadLibraryView = () => import('@/features/library/LibraryVaultView').then((m) => ({ default: m.LibraryVaultView }));
 const loadInsightsView = () => import('@/features/insights/InsightsView').then((m) => ({ default: m.InsightsView }));
+const loadCoachView = () => import('@/features/coach/CoachView').then((m) => ({ default: m.CoachView }));
 const loadSettingsView = () => import('@/features/settings/SettingsView').then((m) => ({ default: m.SettingsView }));
 const loadCommandPalette = () => import('@/features/command/CommandPalette').then((m) => ({ default: m.CommandPalette }));
 const loadShutdownModal = () => import('@/features/shutdown/ShutdownModal').then((m) => ({ default: m.ShutdownModal }));
@@ -31,6 +32,7 @@ const TasksProjectsView = lazy(loadTasksView);
 const WorkoutView = lazy(loadWorkoutView);
 const LibraryVaultView = lazy(loadLibraryView);
 const InsightsView = lazy(loadInsightsView);
+const CoachView = lazy(loadCoachView);
 const SettingsView = lazy(loadSettingsView);
 const CommandPalette = lazy(loadCommandPalette);
 const ShutdownModal = lazy(loadShutdownModal);
@@ -163,6 +165,12 @@ export function App() {
           queryKey: ['insights', '30d', ''],
           queryFn: () => api.getInsights('30d'),
         });
+      } else if (tab === 'coach') {
+        void loadCoachView();
+        void queryClient.prefetchQuery({
+          queryKey: ['coach-status'],
+          queryFn: api.getCoachStatus,
+        });
       } else if (tab === 'settings') {
         void loadSettingsView();
         void queryClient.prefetchQuery({ queryKey: ['settings'], queryFn: api.getSettings });
@@ -248,6 +256,7 @@ export function App() {
               />
             )}
             {activeTab === 'insights' && <InsightsView />}
+            {activeTab === 'coach' && <CoachView currentDate={currentDate} />}
             {activeTab === 'settings' && <SettingsView />}
           </Suspense>
         )}

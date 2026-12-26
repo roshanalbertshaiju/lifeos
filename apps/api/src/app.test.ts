@@ -9,6 +9,7 @@ import { app } from './app.js';
 import { resetTestDb } from './db/client.js';
 import { seedUser } from './db/seed.js';
 import { DEV_USER_ID } from './middleware/auth.js';
+import { setCoachModelRunnerForTesting } from './services/geminiCoach.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const readJson = (res: Response) => res.json() as Promise<any>;
@@ -451,5 +452,84 @@ describe('Daily OS Milestone 1 API', () => {
     expect(morningAfter.dailyLog.sleepEnd).toBe('2026-12-30T07:05:00.000Z');
     expect(morningAfter.dailyLog.waterMl).toBe(2500);
     expect(morningAfter.settings.waterTargetMl).toBe(2500);
+  });
+
+  it('serves Gemini Coach status and context-grounded multi-turn chat', async () => {
+    const prevKey = process.env.GEMINI_API_KEY;
+    delete process.env.GEMINI_API_KEY;
+    setCoachModelRunnerForTesting(null);
+
+    try {
+      // Unconfigured check
+      const unconfStatus = await app.request('/api/coach/status');
+      expect(unconfStatus.status).toBe(200);
+      const unconfData = await readJson(unconfStatus);
+      expect(unconfData.configured).toBe(false);
+      expect(unconfData.mode).toBe('unconfigured');
+
+      const unconfChat = await app.request('/api/coach/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: 'Plan my day', date: '2026-12-25' }),
+      });
+      expect(unconfChat.status).toBe(503);
+
+      // Configured with mock runner to verify Daily OS context injection + stateful continuity
+      let capturedSystemPrompt = '';
+      let capturedPrevId: string | null | undefined = null;
+      setCoachModelRunnerForTesting(async (params) => {
+        capturedSystemPrompt = params.systemInstruction;
+        capturedPrevId = params.previousInteractionId;
+        return {
+          text: `Grounded plan for: ${params.message}`,
+          interactionId: params.previousInteractionId ? 'v1_turn_2' : 'v1_turn_1',
+        };
+      });
+
+      const statusRes = await app.request('/api/coach/status');
+      expect(statusRes.status).toBe(200);
+      const statusData = await readJson(statusRes);
+      expect(statusData.configured).toBe(true);
+      expect(statusData.model).toBe('gemini-4-hydrogen');
+
+      // Turn 1
+      const turn1 = await app.request('/api/coach/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: 'Plan my afternoon', date: '2026-12-25' }),
+      });
+      expect(turn1.status).toBe(200);
+      const t1Data = await readJson(turn1);
+      expect(t1Data.reply).toContain('Plan my afternoon');
+      expect(t1Data.interactionId).toBe('v1_turn_1');
+      expect(t1Data.contextDate).toBe('2026-12-25');
+      expect(t1Data.contextSummary.todayFocusMins).toBeGreaterThanOrEqual(50);
+      expect(capturedSystemPrompt).toContain('LIVE DAILY OS SNAPSHOT');
+      expect(capturedSystemPrompt).toContain('Unique Milestone Two Signal');
+      expect(capturedSystemPrompt).toContain('The Pragmatic Programmer');
+
+      // Turn 2 with previousInteractionId
+      const turn2 = await app.request('/api/coach/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: 'Which habit next?',
+          date: '2026-12-25',
+          previousInteractionId: t1Data.interactionId,
+          history: [
+            { role: 'user', content: 'Plan my afternoon' },
+            { role: 'assistant', content: t1Data.reply },
+          ],
+        }),
+      });
+      expect(turn2.status).toBe(200);
+      const t2Data = await readJson(turn2);
+      expect(capturedPrevId).toBe('v1_turn_1');
+      expect(t2Data.interactionId).toBe('v1_turn_2');
+      expect(t2Data.suggestedFollowUps.length).toBeGreaterThan(0);
+    } finally {
+      setCoachModelRunnerForTesting(null);
+      if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
+    }
   });
 });

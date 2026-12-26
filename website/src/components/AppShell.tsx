@@ -10,12 +10,13 @@ import {
   Moon,
   Plus,
   Settings,
+  Sparkles,
   Sun,
 } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { useTheme } from '@/app/ThemeProvider';
 
-export type NavTab = 'today' | 'tasks' | 'workout' | 'library' | 'insights' | 'settings';
+export type NavTab = 'today' | 'tasks' | 'workout' | 'library' | 'insights' | 'coach' | 'settings';
 
 interface AppShellProps {
   activeTab: NavTab;
@@ -38,6 +39,7 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; shortLabel: string; icon: ty
   { id: 'workout', label: 'Workout', shortLabel: 'Gym', icon: Dumbbell },
   { id: 'library', label: 'Library & Vault', shortLabel: 'Vault', icon: BookOpen },
   { id: 'insights', label: 'Insights', shortLabel: 'Stats', icon: BarChart3 },
+  { id: 'coach', label: 'Gemini Coach', shortLabel: 'Coach', icon: Sparkles },
 ];
 
 export function AppShell({
@@ -223,24 +225,26 @@ export function AppShell({
       {/* Main Content */}
       <main className="flex-1 min-w-0 relative z-10 pb-32 md:pb-8">{children}</main>
 
-      {/* Mobile Floating Quick Capture Button (Cmd+K parity) */}
-      <button
-        type="button"
-        onClick={onOpenCommand}
-        aria-label="Quick capture"
-        className="md:hidden os-snap chrome-btn fixed right-4 bottom-20 z-30 w-12 h-12 rounded-full flex items-center justify-center cursor-pointer"
-      >
-        <Plus className="w-5 h-5" strokeWidth={2.2} />
-      </button>
+      {/* Mobile Floating Quick Capture Button (Cmd+K parity, hidden on Coach to keep composer clear) */}
+      {activeTab !== 'coach' && (
+        <button
+          type="button"
+          onClick={onOpenCommand}
+          aria-label="Quick capture"
+          className="md:hidden os-snap chrome-btn fixed right-4 bottom-20 z-30 w-12 h-12 rounded-full flex items-center justify-center cursor-pointer"
+        >
+          <Plus className="w-5 h-5" strokeWidth={2.2} />
+        </button>
+      )}
 
-      {/* Mobile 5-Item Bottom Tab Bar */}
+      {/* Mobile 6-Item Bottom Tab Bar */}
       <nav
         style={{
           background: 'var(--os-sidebar)',
           borderTop: '1px solid var(--os-border)',
           boxShadow: '0 -12px 32px rgba(0, 0, 0, 0.72)',
         }}
-        className="md:hidden fixed bottom-0 inset-x-0 z-30 px-2 py-2 grid grid-cols-5 gap-1 text-[11px]"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 px-1.5 py-2 grid grid-cols-6 gap-1 text-[10.5px]"
       >
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;

@@ -30,6 +30,7 @@ class _TodayScreenState extends State<TodayScreen> {
 
   final _phoneCtrl = TextEditingController();
   final _weightCtrl = TextEditingController();
+  final _waterAmountCtrl = TextEditingController();
   final _quickTop3Ctrl = TextEditingController();
   final _quickTaskCtrl = TextEditingController();
   final _scratchpadCtrl = TextEditingController();
@@ -38,6 +39,7 @@ class _TodayScreenState extends State<TodayScreen> {
   final _nextCtrl = TextEditingController();
 
   final Set<String> _collapsedGroups = {};
+  bool _waterExpanded = false;
   bool _reflectionOpen = true;
   String _saveState = 'Saved';
   Timer? _debounce;
@@ -57,6 +59,7 @@ class _TodayScreenState extends State<TodayScreen> {
     _debounce?.cancel();
     _phoneCtrl.dispose();
     _weightCtrl.dispose();
+    _waterAmountCtrl.dispose();
     _quickTop3Ctrl.dispose();
     _quickTaskCtrl.dispose();
     _scratchpadCtrl.dispose();
@@ -638,10 +641,15 @@ class _TodayScreenState extends State<TodayScreen> {
     final waterTarget = data.settings.waterTargetMl > 0 ? data.settings.waterTargetMl : 2500;
     final waterPct = (waterMl / waterTarget).clamp(0.0, 1.0);
 
-    void adjustWater(int delta) {
+    void commitWater({required bool replace}) {
+      final parsed = int.tryParse(_waterAmountCtrl.text.trim());
+      if (parsed == null || parsed < 0) return;
+      if (!replace && parsed == 0) return;
       HapticFeedback.selectionClick();
-      final next = (waterMl + delta).clamp(0, 20000);
+      final next = replace ? parsed.clamp(0, 20000) : (waterMl + parsed).clamp(0, 20000);
       unawaited(_patchDailyLog({'waterMl': next}));
+      _waterAmountCtrl.clear();
+      setState(() => _waterExpanded = false);
     }
 
     return Column(
@@ -857,96 +865,155 @@ class _TodayScreenState extends State<TodayScreen> {
         ),
         const SizedBox(height: 10),
 
-        // Water & Hydration Monolith with Circular Filling Ring & Water Drop
+        // Water & Hydration Monolith — tap to expand & enter custom amount
         ObsidianCard(
           padding: const EdgeInsets.all(14),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              HydrationRingGauge(
-                progress: waterPct,
-                size: 56,
-                onTap: () => adjustWater(250),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  setState(() => _waterExpanded = !_waterExpanded);
+                },
+                child: Row(
                   children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.baseline,
-                          textBaseline: TextBaseline.alphabetic,
-                          children: [
-                            const SectionMonoLabel('Water'),
-                            const SizedBox(width: 8),
-                            Text(
-                              '${(waterPct * 100).round()}%',
-                              style: OsTheme.mono(
-                                context,
-                                size: 10.5,
-                                color: waterPct >= 1.0 ? p.ink : p.inkDim,
+                    HydrationRingGauge(progress: waterPct, size: 54),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const SectionMonoLabel('Water'),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    '${(waterPct * 100).round()}%',
+                                    style: OsTheme.mono(
+                                      context,
+                                      size: 11,
+                                      weight: FontWeight.w600,
+                                      color: p.isDark
+                                          ? HydrationRingGauge.waterBlue
+                                          : HydrationRingGauge.waterBlueLightMode,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Icon(
+                                    _waterExpanded
+                                        ? Icons.keyboard_arrow_up_rounded
+                                        : Icons.keyboard_arrow_down_rounded,
+                                    size: 16,
+                                    color: p.inkDim,
+                                  ),
+                                ],
                               ),
-                            ),
-                          ],
-                        ),
-                        Text(
-                          '${DailyOsDate.formatWater(waterMl)} / ${DailyOsDate.formatWater(waterTarget)}',
-                          style: OsTheme.mono(
-                            context,
-                            size: 11.5,
-                            weight: waterPct >= 1.0 ? FontWeight.w600 : FontWeight.w500,
-                            color: waterPct >= 1.0 ? p.ink : p.inkSecondary,
+                            ],
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        if (waterMl > 0) ...[
-                          CarvedWell(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                            onTap: () => adjustWater(-250),
-                            child: Text('-250', style: OsTheme.mono(context, size: 11, color: p.inkDim)),
+                          const SizedBox(height: 5),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.baseline,
+                            textBaseline: TextBaseline.alphabetic,
+                            children: [
+                              Text(
+                                DailyOsDate.formatWater(waterMl),
+                                style: OsTheme.mono(context, size: 20, weight: FontWeight.w600),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                '/ ${DailyOsDate.formatWater(waterTarget)}',
+                                style: OsTheme.mono(context, size: 11, color: p.inkDim),
+                              ),
+                            ],
                           ),
-                          const SizedBox(width: 6),
                         ],
-                        Expanded(
-                          child: CarvedWell(
-                            padding: const EdgeInsets.symmetric(vertical: 6),
-                            onTap: () => adjustWater(250),
-                            child: Center(
-                              child: Text(
-                                '+250 ml',
-                                style: OsTheme.mono(context, size: 11.5, color: p.inkSecondary),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              AnimatedCrossFade(
+                duration: const Duration(milliseconds: 200),
+                crossFadeState:
+                    _waterExpanded ? CrossFadeState.showSecond : CrossFadeState.showFirst,
+                firstChild: const SizedBox.shrink(),
+                secondChild: Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Column(
+                    children: [
+                      Divider(color: p.borderSubtle, height: 1),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: CarvedWell(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: TextField(
+                                      controller: _waterAmountCtrl,
+                                      keyboardType: TextInputType.number,
+                                      style: OsTheme.mono(context, size: 15, weight: FontWeight.w600),
+                                      decoration: InputDecoration(
+                                        isDense: true,
+                                        border: InputBorder.none,
+                                        hintText: '300',
+                                        hintStyle: OsTheme.mono(context, size: 15, color: p.inkDim),
+                                      ),
+                                      onSubmitted: (_) => commitWater(replace: false),
+                                    ),
+                                  ),
+                                  Text('ml', style: OsTheme.mono(context, size: 11, color: p.inkDim)),
+                                ],
                               ),
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: CarvedWell(
-                            padding: const EdgeInsets.symmetric(vertical: 6),
-                            borderColor: p.borderStrong,
-                            onTap: () => adjustWater(500),
-                            child: Center(
+                          const SizedBox(width: 8),
+                          GestureDetector(
+                            onTap: () => commitWater(replace: false),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(10),
+                                gradient: const LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                                    HydrationRingGauge.waterBlue,
+                                    HydrationRingGauge.waterBlueDeep,
+                                  ],
+                                ),
+                              ),
                               child: Text(
-                                '+500 ml',
+                                '+ Add',
                                 style: OsTheme.mono(
                                   context,
-                                  size: 11.5,
+                                  size: 12,
                                   weight: FontWeight.w600,
-                                  color: p.ink,
+                                  color: const Color(0xFF06131C),
                                 ),
                               ),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                  ],
+                          const SizedBox(width: 6),
+                          CarvedWell(
+                            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+                            onTap: () => commitWater(replace: true),
+                            child: Text(
+                              'Set',
+                              style: OsTheme.mono(context, size: 11.5, color: p.inkSecondary),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ],

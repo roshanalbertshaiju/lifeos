@@ -22,7 +22,7 @@ export function ShutdownModal({ open, onClose, todayData }: ShutdownModalProps) 
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [triageMap, setTriageMap] = useState<Record<string, TriageAction>>({});
   const [phoneMins, setPhoneMins] = useState('');
-  const [waterMl, setWaterMl] = useState<number>(0);
+  const [waterInput, setWaterInput] = useState('');
   const [selectedTop3Ids, setSelectedTop3Ids] = useState<string[]>([]);
   const [newTop3Titles, setNewTop3Titles] = useState<string[]>([]);
   const [newTitleInput, setNewTitleInput] = useState('');
@@ -46,7 +46,7 @@ export function ShutdownModal({ open, onClose, todayData }: ShutdownModalProps) 
     setPhoneMins(
       todayData.dailyLog.phoneMinsManual != null ? String(todayData.dailyLog.phoneMinsManual) : '',
     );
-    setWaterMl(todayData.dailyLog.waterMl ?? 0);
+    setWaterInput(todayData.dailyLog.waterMl != null ? String(todayData.dailyLog.waterMl) : '');
     setSelectedTop3Ids(todayData.tomorrowTop3.map((t) => t.id));
     setNewTop3Titles([]);
     setNewTitleInput('');
@@ -104,6 +104,7 @@ export function ShutdownModal({ open, onClose, todayData }: ShutdownModalProps) 
 
   const handleFinish = () => {
     const parsedPhone = phoneMins.trim() ? Number.parseInt(phoneMins.trim(), 10) : null;
+    const parsedWater = waterInput.trim() ? Number.parseInt(waterInput.trim(), 10) : null;
     const sleepDate = markGoingToSleep
       ? bedPreset === 'now'
         ? new Date()
@@ -118,7 +119,7 @@ export function ShutdownModal({ open, onClose, todayData }: ShutdownModalProps) 
       })),
       dailyLogPatch: {
         phoneMinsManual: parsedPhone != null && !Number.isNaN(parsedPhone) ? parsedPhone : undefined,
-        waterMl,
+        waterMl: parsedWater != null && !Number.isNaN(parsedWater) ? parsedWater : undefined,
       },
       tomorrowTop3Ids: selectedTop3Ids,
       tomorrowNewTop3Titles: newTop3Titles,
@@ -257,38 +258,26 @@ export function ShutdownModal({ open, onClose, todayData }: ShutdownModalProps) 
                 />
               </div>
 
-              <div className="p-3.5 well space-y-2">
-                <div className="flex items-center justify-between gap-1">
-                  <span
-                    className="os-mono text-[10px] uppercase tracking-[0.08em] flex items-center gap-1"
-                    style={{ color: 'var(--os-ink-muted)' }}
-                  >
-                    <Droplets className="w-3 h-3" />
-                    <span>Water</span>
+              <div className="p-3.5 well well-interactive space-y-1.5">
+                <label className="flex items-center justify-between gap-1 os-mono text-[10px] uppercase tracking-[0.08em]" style={{ color: 'var(--os-ink-muted)' }}>
+                  <span className="flex items-center gap-1">
+                    <Droplets className="w-3 h-3" style={{ color: '#38BDF8' }} />
+                    <span>Water (ml)</span>
                   </span>
-                  <span className="os-mono text-[11px] font-semibold" style={{ color: 'var(--os-ink)' }}>
-                    {formatWaterVolume(waterMl)} / {formatWaterVolume(todayData.settings.waterTargetMl ?? 2500)}
+                  <span style={{ color: '#38BDF8' }}>
+                    goal {formatWaterVolume(todayData.settings.waterTargetMl ?? 2500)}
                   </span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  {[
-                    ['-250', -250],
-                    ['+250', 250],
-                    ['+500', 500],
-                  ].map(([label, delta]) => (
-                    <button
-                      key={label as string}
-                      type="button"
-                      onClick={() => setWaterMl((cur) => Math.max(0, Math.min(20000, cur + (delta as number))))}
-                      className="os-snap flex-1 h-7 rounded-[6px] os-mono cursor-pointer font-medium well well-interactive"
-                      style={{
-                        color: (delta as number) > 0 ? 'var(--os-ink)' : 'var(--os-ink-muted)',
-                      }}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={20000}
+                  value={waterInput}
+                  onChange={(e) => setWaterInput(e.target.value)}
+                  placeholder="2500"
+                  className="w-full os-mono text-lg font-semibold bg-transparent focus:outline-none"
+                  style={{ color: 'var(--os-ink)' }}
+                />
               </div>
             </div>
 

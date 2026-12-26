@@ -16,6 +16,7 @@ import { focusRoutes } from './routes/focus.js';
 import { workoutRoutes } from './routes/workouts.js';
 import { insightsRoutes } from './routes/insights.js';
 import { exportRoutes } from './routes/export.js';
+import { coachRoutes } from './routes/coach.js';
 
 export const app = new Hono<{ Variables: AuthVariables }>().basePath('/api');
 
@@ -51,6 +52,7 @@ app.route('/', focusRoutes);
 app.route('/', workoutRoutes);
 app.route('/', insightsRoutes);
 app.route('/', exportRoutes);
+app.route('/', coachRoutes);
 
 app.onError((err, c) => {
   console.error('[api] Unhandled error:', err);

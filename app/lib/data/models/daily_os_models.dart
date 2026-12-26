@@ -1323,9 +1323,108 @@ class InsightsPayload {
       bodyweightSeries: ((bw['series'] as List<dynamic>?) ?? const [])
           .map((e) => BodyweightPoint.fromJson(e as Map<String, dynamic>))
           .toList(),
+      hydration: hydrationRaw is Map<String, dynamic>
+          ? HydrationStats.fromJson(hydrationRaw)
+          : null,
       weeklyReview: WeeklyReviewData.fromJson(
         (json['weeklyReview'] as Map<String, dynamic>?) ?? const {},
       ),
+    );
+  }
+}
+
+class CoachStatus {
+  const CoachStatus({
+    required this.configured,
+    required this.model,
+    required this.mode,
+    required this.suggestedPrompts,
+  });
+
+  final bool configured;
+  final String model;
+  final String mode;
+  final List<String> suggestedPrompts;
+
+  factory CoachStatus.fromJson(Map<String, dynamic> json) {
+    return CoachStatus(
+      configured: (json['configured'] ?? false) as bool,
+      model: (json['model'] ?? '') as String,
+      mode: (json['mode'] ?? 'unconfigured') as String,
+      suggestedPrompts: ((json['suggestedPrompts'] as List<dynamic>?) ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+    );
+  }
+}
+
+class CoachContextSummary {
+  const CoachContextSummary({
+    required this.top3Total,
+    required this.top3Done,
+    required this.habitsScheduled,
+    required this.habitsDone,
+    required this.todayFocusMins,
+    required this.sleepHours,
+    required this.recentWorkouts,
+    required this.pinnedNotes,
+  });
+
+  final int top3Total;
+  final int top3Done;
+  final int habitsScheduled;
+  final int habitsDone;
+  final int todayFocusMins;
+  final double? sleepHours;
+  final int recentWorkouts;
+  final int pinnedNotes;
+
+  factory CoachContextSummary.fromJson(Map<String, dynamic> json) {
+    return CoachContextSummary(
+      top3Total: _asInt(json['top3Total']) ?? 0,
+      top3Done: _asInt(json['top3Done']) ?? 0,
+      habitsScheduled: _asInt(json['habitsScheduled']) ?? 0,
+      habitsDone: _asInt(json['habitsDone']) ?? 0,
+      todayFocusMins: _asInt(json['todayFocusMins']) ?? 0,
+      sleepHours: _asDouble(json['sleepHours']),
+      recentWorkouts: _asInt(json['recentWorkouts']) ?? 0,
+      pinnedNotes: _asInt(json['pinnedNotes']) ?? 0,
+    );
+  }
+}
+
+class CoachChatReply {
+  const CoachChatReply({
+    required this.reply,
+    required this.model,
+    required this.mode,
+    required this.interactionId,
+    required this.contextDate,
+    required this.contextSummary,
+    required this.suggestedFollowUps,
+  });
+
+  final String reply;
+  final String model;
+  final String mode;
+  final String? interactionId;
+  final String contextDate;
+  final CoachContextSummary contextSummary;
+  final List<String> suggestedFollowUps;
+
+  factory CoachChatReply.fromJson(Map<String, dynamic> json) {
+    return CoachChatReply(
+      reply: (json['reply'] ?? '') as String,
+      model: (json['model'] ?? '') as String,
+      mode: (json['mode'] ?? 'interactions') as String,
+      interactionId: json['interactionId'] as String?,
+      contextDate: (json['contextDate'] ?? '') as String,
+      contextSummary: CoachContextSummary.fromJson(
+        (json['contextSummary'] as Map<String, dynamic>?) ?? const {},
+      ),
+      suggestedFollowUps: ((json['suggestedFollowUps'] as List<dynamic>?) ?? const [])
+          .map((e) => e.toString())
+          .toList(),
     );
   }
 }

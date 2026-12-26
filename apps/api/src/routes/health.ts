@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { getDriverMode } from '../db/client.js';
 import { isDevBypassEnabled } from '../middleware/auth.js';
+import { isGeminiConfigured } from '../services/geminiCoach.js';
 
 export const healthRoutes = new Hono();
 
@@ -15,6 +16,7 @@ healthRoutes.get('/health', (c) => {
     ok: true,
     driver: getDriverMode(),
     authMode,
+    aiConfigured: isGeminiConfigured(),
     // Public client-safe Supabase config (never exposes service/secret keys)
     supabaseUrl: process.env.SUPABASE_URL || null,
     supabasePublishableKey:
