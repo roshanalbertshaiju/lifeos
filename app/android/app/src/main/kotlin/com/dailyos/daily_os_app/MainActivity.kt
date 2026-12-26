@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.provider.Settings
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -32,7 +33,7 @@ class MainActivity : FlutterActivity() {
     private var signalsChannel: MethodChannel? = null
     private var liveAudioChannel: MethodChannel? = null
     private var liveAudioEvents: EventChannel? = null
-    private val liveAudioEngine = LiveAudioEngine()
+    private val liveAudioEngine by lazy { LiveAudioEngine(applicationContext) }
     private var pendingAudioPermResult: MethodChannel.Result? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -187,6 +188,9 @@ class MainActivity : FlutterActivity() {
                             result.error("PERMISSION_DENIED", "Microphone permission is required.", null)
                         } else {
                             val ok = liveAudioEngine.start()
+                            if (ok) {
+                                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                            }
                             result.success(ok)
                         }
                     }
@@ -212,6 +216,7 @@ class MainActivity : FlutterActivity() {
 
                     "stop" -> {
                         liveAudioEngine.stop()
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                         result.success(true)
                     }
 
@@ -431,6 +436,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         liveAudioEngine.stop()
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         super.onDestroy()
     }
 

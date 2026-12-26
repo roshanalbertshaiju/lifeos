@@ -1,13 +1,18 @@
 package com.dailyos.daily_os_app
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import io.flutter.plugin.common.EventChannel
@@ -18,9 +23,10 @@ import kotlin.math.sqrt
 /**
  * Low-latency bidirectional PCM audio engine for Gemini Live API:
  * - Captures 16 kHz, 16-bit LE mono PCM with hardware AEC & NoiseSuppressor
- * - Plays back 24 kHz, 16-bit LE mono PCM with instant flush on voice barge-in
+ * - Plays back 24 kHz, 16-bit LE mono PCM with automatic speakerphone/headset routing & AudioFocus
+ * - Instant flush on voice barge-in
  */
-class LiveAudioEngine {
+class LiveAudioEngine(private val context: Context) {
     companion object {
         private const val INPUT_SAMPLE_RATE = 16_000
         private const val OUTPUT_SAMPLE_RATE = 24_000
@@ -29,6 +35,7 @@ class LiveAudioEngine {
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val running = AtomicBoolean(false)
     private val muted = AtomicBoolean(false)
     private val playbackQueue = LinkedBlockingQueue<ByteArray>()
@@ -40,6 +47,9 @@ class LiveAudioEngine {
     private var audioTrack: AudioTrack? = null
     private var aec: AcousticEchoCanceler? = null
     private var noiseSuppressor: NoiseSuppressor? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var prevAudioMode: Int = AudioManager.MODE_NORMAL
+    private var prevSpeakerphoneOn: Boolean = false
     private var captureThread: Thread? = null
     private var playbackThread: Thread? = null
 
@@ -122,6 +132,7 @@ class LiveAudioEngine {
         audioTrack = track
         playbackQueue.clear()
         muted.set(false)
+        configurePhoneAudioRouting()
         running.set(true)
 
         try {
@@ -135,6 +146,75 @@ class LiveAudioEngine {
         captureThread = Thread({ captureLoop(record) }, "DailyOsLiveCapture").apply { start() }
         playbackThread = Thread({ playbackLoop(track) }, "DailyOsLivePlayback").apply { start() }
         return true
+    }
+
+    private fun configurePhoneAudioRouting() {
+        try {
+            prevAudioMode = audioManager.mode
+            @Suppress("DEPRECATION")
+            prevSpeakerphoneOn = audioManager.isSpeakerphoneOn
+
+            // Pause background music/videos while Live AI Talk is active
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                    .setAudioAttributes(attrs)
+                    .setWillPauseWhenDucked(true)
+                    .build()
+                audioFocusRequest = req
+                audioManager.requestAudioFocus(req)
+            }
+
+            audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+
+            // Route to loudspeaker ONLY if no headphones / Bluetooth / USB headset is connected
+            val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            val hasExternalHeadset = outputs.any { dev ->
+                dev.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                    dev.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                    dev.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                    dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                    dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+            }
+
+            if (!hasExternalHeadset) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val speaker = audioManager.availableCommunicationDevices
+                        .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                    if (speaker != null) {
+                        audioManager.setCommunicationDevice(speaker)
+                    }
+                } else {
+                    @Suppress("DEPRECATION")
+                    audioManager.isSpeakerphoneOn = true
+                }
+            }
+        } catch (_: Exception) {
+            // Fall back cleanly to default system routing
+        }
+    }
+
+    private fun restorePhoneAudioRouting() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                audioManager.clearCommunicationDevice()
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.isSpeakerphoneOn = prevSpeakerphoneOn
+            }
+            audioManager.mode = prevAudioMode
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+                audioFocusRequest = null
+            }
+        } catch (_: Exception) {
+            // Ignore restore errors
+        }
     }
 
     fun setMuted(isMuted: Boolean) {
@@ -187,6 +267,7 @@ class LiveAudioEngine {
         playbackThread = null
 
         releaseAudioObjects()
+        restorePhoneAudioRouting()
     }
 
     private fun releaseAudioObjects() {
