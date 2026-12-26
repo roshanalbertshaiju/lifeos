@@ -387,50 +387,74 @@ class SectionMonoLabel extends StatelessWidget {
   }
 }
 
-/// Circular hydro-blue hydration ring with a liquid-filling water drop centerpiece.
+/// Artisanal hydro-blue vessel dial with radial calibration ticks, optional live preview arc,
+/// and a liquid-filling curved-meniscus water drop centerpiece.
 class HydrationRingGauge extends StatelessWidget {
   const HydrationRingGauge({
     super.key,
     required this.progress,
+    this.previewProgress,
     this.size = 56,
+    this.tickCount = 12,
     this.onTap,
   });
 
   static const Color waterBlue = Color(0xFF38BDF8);
-  static const Color waterBlueDeep = Color(0xFF0EA5E9);
-  static const Color waterBlueLight = Color(0xFF7DD3FC);
+  static const Color waterBlueDeep = Color(0xFF0284C7);
+  static const Color waterBlueLight = Color(0xFFBAE6FD);
   static const Color waterBlueLightMode = Color(0xFF0284C7);
 
   final double progress; // 0.0 .. 1.0
+  final double? previewProgress; // optional projected ratio while typing
   final double size;
+  final int tickCount;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final p = OsPalette.of(context);
     final clamped = progress.clamp(0.0, 1.0);
+    final clampedPreview = (previewProgress ?? clamped).clamp(0.0, 1.0);
     final primaryBlue = p.isDark ? waterBlue : waterBlueLightMode;
     final deepBlue = p.isDark ? waterBlueDeep : const Color(0xFF0369A1);
     final outlineBlue = p.isDark
-        ? (clamped > 0 ? waterBlueLight : waterBlue.withValues(alpha: 0.55))
-        : (clamped > 0 ? waterBlueLightMode : waterBlueLightMode.withValues(alpha: 0.55));
+        ? (clampedPreview > 0 ? waterBlueLight : waterBlue.withValues(alpha: 0.5))
+        : (clampedPreview > 0 ? waterBlueLightMode : waterBlueLightMode.withValues(alpha: 0.5));
 
     final gauge = TweenAnimationBuilder<double>(
-      tween: Tween<double>(end: clamped),
+      tween: Tween<double>(end: clampedPreview),
       duration: const Duration(milliseconds: 380),
       curve: Curves.easeOutCubic,
-      builder: (context, animated, _) {
+      builder: (context, animatedPreview, _) {
         return Container(
           width: size,
           height: size,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: p.wellBg,
+            gradient: RadialGradient(
+              center: const Alignment(0, -0.45),
+              radius: 0.85,
+              colors: [
+                primaryBlue.withValues(alpha: p.isDark ? 0.12 : 0.08),
+                p.wellBg,
+              ],
+            ),
+            boxShadow: [
+              if (p.isDark)
+                BoxShadow(
+                  color: deepBlue.withValues(alpha: animatedPreview > 0 ? 0.22 : 0.0),
+                  blurRadius: 16,
+                  spreadRadius: -4,
+                  offset: const Offset(0, 6),
+                ),
+            ],
           ),
           child: CustomPaint(
             painter: _HydrationRingPainter(
-              progress: animated,
-              trackColor: primaryBlue.withValues(alpha: 0.16),
+              progress: clamped,
+              previewProgress: animatedPreview,
+              tickCount: tickCount,
+              trackColor: primaryBlue.withValues(alpha: 0.15),
               signalColor: primaryBlue,
               deepColor: deepBlue,
               outlineColor: outlineBlue,
@@ -449,6 +473,8 @@ class HydrationRingGauge extends StatelessWidget {
 class _HydrationRingPainter extends CustomPainter {
   const _HydrationRingPainter({
     required this.progress,
+    required this.previewProgress,
+    required this.tickCount,
     required this.trackColor,
     required this.signalColor,
     required this.deepColor,
@@ -457,6 +483,8 @@ class _HydrationRingPainter extends CustomPainter {
   });
 
   final double progress;
+  final double previewProgress;
+  final int tickCount;
   final Color trackColor;
   final Color signalColor;
   final Color deepColor;
@@ -468,35 +496,72 @@ class _HydrationRingPainter extends CustomPainter {
     final w = size.width;
     final h = size.height;
     final center = Offset(w / 2, h / 2);
-    final strokeW = w * 0.068;
-    final radius = (math.min(w, h) / 2) - strokeW;
+    final s = w / 128.0;
+    final strokeW = 6.0 * s;
+    final radius = 48.0 * s;
 
-    // 1. Outer circular track
+    // 1. Precision radial bezel ticks
+    final majorStep = tickCount >= 24 ? 6 : 3;
+    for (var i = 0; i < tickCount; i++) {
+      final angle = (i * (360.0 / tickCount) - 90.0) * math.pi / 180.0;
+      final isMajor = i % majorStep == 0;
+      final pos = i / tickCount;
+      final isLit = pos < progress;
+      final isPreviewLit = !isLit && pos < previewProgress;
+      final r1 = (isMajor ? 55.5 : 57.5) * s;
+      final r2 = 61.0 * s;
+      final tickPaint = Paint()
+        ..color = isLit
+            ? HydrationRingGauge.waterBlueLight.withValues(alpha: 0.9)
+            : isPreviewLit
+                ? signalColor.withValues(alpha: 0.55)
+                : signalColor.withValues(alpha: 0.18)
+        ..strokeWidth = (isMajor ? 1.7 : 1.1) * s
+        ..strokeCap = StrokeCap.round;
+      canvas.drawLine(
+        Offset(center.dx + math.cos(angle) * r1, center.dy + math.sin(angle) * r1),
+        Offset(center.dx + math.cos(angle) * r2, center.dy + math.sin(angle) * r2),
+        tickPaint,
+      );
+    }
+
+    // 2. Outer circular track
     final trackPaint = Paint()
       ..color = trackColor
       ..style = PaintingStyle.stroke
       ..strokeWidth = strokeW;
     canvas.drawCircle(center, radius, trackPaint);
 
-    // 2. Clockwise hydro-blue progress arc
-    if (progress > 0.001) {
-      final rect = Rect.fromCircle(center: center, radius: radius);
-      final sweep = 2 * math.pi * progress;
+    final rect = Rect.fromCircle(center: center, radius: radius);
 
+    // 3. Projected preview arc (when preview > current)
+    if (previewProgress > progress + 0.004) {
+      final previewPaint = Paint()
+        ..color = HydrationRingGauge.waterBlueLight.withValues(alpha: 0.36)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeW
+        ..strokeCap = StrokeCap.round;
+      canvas.drawArc(rect, -math.pi / 2, 2 * math.pi * previewProgress, false, previewPaint);
+    }
+
+    // 4. Clockwise hydro-blue progress arc
+    final activeArc = previewProgress < progress ? previewProgress : progress;
+    if (activeArc > 0.001) {
+      final sweep = 2 * math.pi * activeArc;
       if (isDark) {
         final glowPaint = Paint()
-          ..color = signalColor.withValues(alpha: progress >= 1.0 ? 0.48 : 0.28)
+          ..color = signalColor.withValues(alpha: activeArc >= 1.0 ? 0.52 : 0.32)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = strokeW + 2.5
+          ..strokeWidth = strokeW + 3.0 * s
           ..strokeCap = StrokeCap.round
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.5);
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, 5.0 * s);
         canvas.drawArc(rect, -math.pi / 2, sweep, false, glowPaint);
       }
 
       final arcPaint = Paint()
         ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
           colors: [HydrationRingGauge.waterBlueLight, signalColor, deepColor],
         ).createShader(rect)
         ..style = PaintingStyle.stroke
@@ -505,61 +570,88 @@ class _HydrationRingPainter extends CustomPainter {
       canvas.drawArc(rect, -math.pi / 2, sweep, false, arcPaint);
     }
 
-    // 3. Water drop path centered inside ring
-    final s = w / 64.0;
+    // 5. Water drop path centered inside ring
     final dropPath = Path()
-      ..moveTo(32 * s, 17.5 * s)
-      ..cubicTo(32 * s, 17.5 * s, 22.5 * s, 28.5 * s, 22.5 * s, 35.8 * s)
-      ..cubicTo(22.5 * s, 41.2 * s, 26.75 * s, 45.5 * s, 32 * s, 45.5 * s)
-      ..cubicTo(37.25 * s, 45.5 * s, 41.5 * s, 41.2 * s, 41.5 * s, 35.8 * s)
-      ..cubicTo(41.5 * s, 28.5 * s, 32 * s, 17.5 * s, 32 * s, 17.5 * s)
+      ..moveTo(64 * s, 33 * s)
+      ..cubicTo(64 * s, 33 * s, 44 * s, 56 * s, 44 * s, 71.5 * s)
+      ..cubicTo(44 * s, 82.8 * s, 52.95 * s, 92 * s, 64 * s, 92 * s)
+      ..cubicTo(75.05 * s, 92 * s, 84 * s, 82.8 * s, 84 * s, 71.5 * s)
+      ..cubicTo(84 * s, 56 * s, 64 * s, 33 * s, 64 * s, 33 * s)
       ..close();
 
-    // Fill water drop from bottom proportional to progress
-    if (progress > 0.001) {
+    // Fill water drop from bottom with curved dual-wave meniscus
+    if (previewProgress > 0.001) {
       canvas.save();
       canvas.clipPath(dropPath);
-      final liquidHeight = (28.0 * progress) * s;
-      final liquidTop = (45.5 * s) - liquidHeight;
-      final fillRect = Rect.fromLTWH(20 * s, liquidTop, 24 * s, liquidHeight + (2 * s));
+      final liquidTop = (92.0 - 59.0 * previewProgress) * s;
+      final waveAmp = (previewProgress > 0.04 && previewProgress < 0.98 ? 3.2 : 0.0) * s;
+
+      final backWave = Path()
+        ..moveTo(40 * s, liquidTop + 1 * s)
+        ..quadraticBezierTo(52 * s, liquidTop + waveAmp + 1 * s, 64 * s, liquidTop + 1 * s)
+        ..quadraticBezierTo(76 * s, liquidTop - waveAmp + 1 * s, 88 * s, liquidTop + 1 * s)
+        ..lineTo(88 * s, 96 * s)
+        ..lineTo(40 * s, 96 * s)
+        ..close();
+      canvas.drawPath(
+        backWave,
+        Paint()..color = HydrationRingGauge.waterBlueLight.withValues(alpha: 0.30),
+      );
+
+      final frontWave = Path()
+        ..moveTo(40 * s, liquidTop)
+        ..quadraticBezierTo(52 * s, liquidTop - waveAmp, 64 * s, liquidTop)
+        ..quadraticBezierTo(76 * s, liquidTop + waveAmp, 88 * s, liquidTop)
+        ..lineTo(88 * s, 96 * s)
+        ..lineTo(40 * s, 96 * s)
+        ..close();
+      final fillRect = Rect.fromLTWH(40 * s, liquidTop - waveAmp, 48 * s, 96 * s - liquidTop + waveAmp);
       final fillPaint = Paint()
         ..shader = LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: [
             HydrationRingGauge.waterBlueLight.withValues(alpha: 0.95),
-            signalColor.withValues(alpha: 0.9),
+            signalColor.withValues(alpha: 0.92),
             deepColor,
           ],
         ).createShader(fillRect)
         ..style = PaintingStyle.fill;
-      canvas.drawRect(fillRect, fillPaint);
+      canvas.drawPath(frontWave, fillPaint);
       canvas.restore();
     }
 
-    // Crisp hydro-blue drop outline
+    // Crisp glass drop outline
     final outlinePaint = Paint()
       ..color = outlineColor
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.65 * s
+      ..strokeWidth = 2.1 * s
       ..strokeJoin = StrokeJoin.round;
     canvas.drawPath(dropPath, outlinePaint);
 
     // Specular glint on left belly of drop
     final glintPath = Path()
-      ..moveTo(26.5 * s, 35.4 * s)
-      ..cubicTo(26.5 * s, 38.2 * s, 28.0 * s, 40.3 * s, 30.0 * s, 41.2 * s);
+      ..moveTo(52.5 * s, 70.5 * s)
+      ..cubicTo(52.5 * s, 76.5 * s, 55.8 * s, 81.2 * s, 60.2 * s, 83.2 * s);
     final glintPaint = Paint()
-      ..color = Colors.white.withValues(alpha: progress > 0.3 ? 0.55 : 0.18)
+      ..color = Colors.white.withValues(alpha: previewProgress > 0.25 ? 0.62 : 0.22)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.4 * s
+      ..strokeWidth = 2.2 * s
       ..strokeCap = StrokeCap.round;
     canvas.drawPath(glintPath, glintPaint);
+
+    canvas.drawCircle(
+      Offset(54.2 * s, 64.5 * s),
+      1.3 * s,
+      Paint()..color = Colors.white.withValues(alpha: previewProgress > 0.45 ? 0.55 : 0.18),
+    );
   }
 
   @override
   bool shouldRepaint(covariant _HydrationRingPainter oldDelegate) {
     return oldDelegate.progress != progress ||
+        oldDelegate.previewProgress != previewProgress ||
+        oldDelegate.tickCount != tickCount ||
         oldDelegate.trackColor != trackColor ||
         oldDelegate.signalColor != signalColor ||
         oldDelegate.deepColor != deepColor ||

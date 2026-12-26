@@ -640,152 +640,294 @@ class _TodayScreenState extends State<TodayScreen> {
 
     Future<void> openWaterModal() async {
       final ctrl = TextEditingController();
+      var mode = 'add'; // add | set
       try {
-        await showDialog<void>(
+        await showGeneralDialog<void>(
           context: context,
-          barrierColor: Colors.black.withValues(alpha: 0.82),
-          builder: (dialogCtx) {
-            final dp = OsPalette.of(dialogCtx);
-            final blue = dp.isDark
-                ? HydrationRingGauge.waterBlue
-                : HydrationRingGauge.waterBlueLightMode;
+          barrierDismissible: true,
+          barrierLabel: 'Close water modal',
+          barrierColor: const Color(0xD6030509),
+          transitionDuration: const Duration(milliseconds: 220),
+          transitionBuilder: (ctx, anim, _, child) {
+            final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
+            return FadeTransition(
+              opacity: curved,
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
+                child: child,
+              ),
+            );
+          },
+          pageBuilder: (dialogCtx, _, _) {
+            return StatefulBuilder(
+              builder: (dialogCtx, setModal) {
+                final dp = OsPalette.of(dialogCtx);
+                final blue = dp.isDark
+                    ? HydrationRingGauge.waterBlue
+                    : HydrationRingGauge.waterBlueLightMode;
+                final parsed = int.tryParse(ctrl.text.trim());
+                final isValid = parsed != null && (mode == 'add' ? parsed > 0 : parsed >= 0);
+                final projectedMl = isValid
+                    ? (mode == 'add'
+                        ? (waterMl + parsed).clamp(0, 20000)
+                        : parsed.clamp(0, 20000))
+                    : waterMl;
+                final previewPct = (projectedMl / waterTarget).clamp(0.0, 1.0);
+                final remainingMl = (waterTarget - projectedMl).clamp(0, 20000);
 
-            void submit({required bool replace}) {
-              final parsed = int.tryParse(ctrl.text.trim());
-              if (parsed == null || parsed < 0) return;
-              if (!replace && parsed == 0) return;
-              HapticFeedback.selectionClick();
-              final next = replace ? parsed.clamp(0, 20000) : (waterMl + parsed).clamp(0, 20000);
-              unawaited(_patchDailyLog({'waterMl': next}));
-              Navigator.of(dialogCtx).pop();
-            }
+                void submit() {
+                  if (!isValid) return;
+                  HapticFeedback.mediumImpact();
+                  unawaited(_patchDailyLog({'waterMl': projectedMl}));
+                  Navigator.of(dialogCtx).pop();
+                }
 
-            return Dialog(
-              backgroundColor: Colors.transparent,
-              insetPadding: const EdgeInsets.symmetric(horizontal: 20),
-              child: ObsidianCard(
-                variant: ObsidianSurfaceVariant.raised,
-                padding: const EdgeInsets.all(20),
-                radius: 20,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            SectionMonoLabel('Hydration · ${(waterPct * 100).round()}%', color: blue),
-                            const SizedBox(height: 4),
-                            Text('Log Water', style: OsTheme.display(dialogCtx, size: 18)),
-                          ],
-                        ),
-                        CarvedWell(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                          onTap: () => Navigator.of(dialogCtx).pop(),
-                          child: Text('Close', style: OsTheme.mono(dialogCtx, size: 11, color: dp.inkMuted)),
-                        ),
-                      ],
+                return Center(
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                      left: 20,
+                      right: 20,
+                      bottom: MediaQuery.of(dialogCtx).viewInsets.bottom,
                     ),
-                    const SizedBox(height: 16),
-                    CarvedWell(
-                      padding: const EdgeInsets.all(14),
-                      child: Row(
-                        children: [
-                          HydrationRingGauge(progress: waterPct, size: 74),
-                          const SizedBox(width: 14),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                DailyOsDate.formatWater(waterMl),
-                                style: OsTheme.mono(dialogCtx, size: 24, weight: FontWeight.w600),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                'Daily goal: ${DailyOsDate.formatWater(waterTarget)}',
-                                style: OsTheme.mono(dialogCtx, size: 11, color: dp.inkMuted),
+                    child: Material(
+                      color: Colors.transparent,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 360),
+                        child: Container(
+                          padding: const EdgeInsets.all(22),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(24),
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: dp.isDark
+                                  ? const [Color(0xFF171B24), Color(0xFF0E1015)]
+                                  : [dp.tileRaisedTop, dp.tileRaisedBottom],
+                            ),
+                            border: Border.all(
+                              color: HydrationRingGauge.waterBlueLight.withValues(alpha: dp.isDark ? 0.18 : 0.35),
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: dp.isDark ? 0.85 : 0.22),
+                                blurRadius: 42,
+                                spreadRadius: -8,
+                                offset: const Offset(0, 18),
                               ),
                             ],
                           ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    const SectionMonoLabel('Amount (ml)'),
-                    const SizedBox(height: 8),
-                    CarvedWell(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                      borderColor: blue.withValues(alpha: 0.35),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: ctrl,
-                              autofocus: true,
-                              keyboardType: TextInputType.number,
-                              style: OsTheme.mono(dialogCtx, size: 20, weight: FontWeight.w600),
-                              decoration: InputDecoration(
-                                isDense: true,
-                                border: InputBorder.none,
-                                hintText: '300',
-                                hintStyle: OsTheme.mono(dialogCtx, size: 20, color: dp.inkDim),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      SectionMonoLabel(
+                                        'Hydration · ${(previewPct * 100).round()}%',
+                                        color: blue,
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text('Log Water', style: OsTheme.display(dialogCtx, size: 19)),
+                                    ],
+                                  ),
+                                  CarvedWell(
+                                    padding: const EdgeInsets.all(7),
+                                    radius: 999,
+                                    onTap: () => Navigator.of(dialogCtx).pop(),
+                                    child: Icon(Icons.close_rounded, size: 16, color: dp.inkMuted),
+                                  ),
+                                ],
                               ),
-                              onSubmitted: (_) => submit(replace: false),
-                            ),
-                          ),
-                          Text('ml', style: OsTheme.mono(dialogCtx, size: 12, color: dp.inkDim)),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        CarvedWell(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                          onTap: () => submit(replace: true),
-                          child: Text(
-                            'Set Total',
-                            style: OsTheme.mono(dialogCtx, size: 12, color: dp.inkSecondary),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: GestureDetector(
-                            onTap: () => submit(replace: false),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(vertical: 11),
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(10),
-                                gradient: const LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: [
-                                    HydrationRingGauge.waterBlue,
-                                    HydrationRingGauge.waterBlueDeep,
+                              const SizedBox(height: 20),
+
+                              // Centerpiece Precision Vessel Dial
+                              Center(
+                                child: HydrationRingGauge(
+                                  progress: waterPct,
+                                  previewProgress: previewPct,
+                                  size: 132,
+                                  tickCount: 24,
+                                ),
+                              ),
+                              const SizedBox(height: 14),
+
+                              // Live Projected Volume Readout
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.baseline,
+                                textBaseline: TextBaseline.alphabetic,
+                                children: [
+                                  Text(
+                                    DailyOsDate.formatWater(projectedMl),
+                                    style: OsTheme.mono(dialogCtx, size: 28, weight: FontWeight.w600),
+                                  ),
+                                  if (isValid && projectedMl != waterMl) ...[
+                                    const SizedBox(width: 8),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                      decoration: BoxDecoration(
+                                        color: blue.withValues(alpha: 0.14),
+                                        borderRadius: BorderRadius.circular(999),
+                                        border: Border.all(color: blue.withValues(alpha: 0.3)),
+                                      ),
+                                      child: Text(
+                                        mode == 'add'
+                                            ? '+$parsed ml'
+                                            : 'was ${DailyOsDate.formatWater(waterMl)}',
+                                        style: OsTheme.mono(
+                                          dialogCtx,
+                                          size: 11,
+                                          color: HydrationRingGauge.waterBlueLight,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                remainingMl > 0
+                                    ? '${DailyOsDate.formatWater(remainingMl)} left to ${DailyOsDate.formatWater(waterTarget)} goal'
+                                    : 'Daily ${DailyOsDate.formatWater(waterTarget)} goal reached ✓',
+                                textAlign: TextAlign.center,
+                                style: OsTheme.mono(dialogCtx, size: 11, color: dp.inkMuted),
+                              ),
+                              const SizedBox(height: 20),
+
+                              // Segmented Mode Switch
+                              CarvedWell(
+                                padding: const EdgeInsets.all(3),
+                                radius: 12,
+                                child: Row(
+                                  children: [
+                                    for (final opt in const [('add', 'Add intake'), ('set', 'Set total')])
+                                      Expanded(
+                                        child: GestureDetector(
+                                          onTap: () => setModal(() => mode = opt.$1),
+                                          child: AnimatedContainer(
+                                            duration: const Duration(milliseconds: 140),
+                                            padding: const EdgeInsets.symmetric(vertical: 7),
+                                            alignment: Alignment.center,
+                                            decoration: BoxDecoration(
+                                              color: mode == opt.$1
+                                                  ? blue.withValues(alpha: 0.15)
+                                                  : Colors.transparent,
+                                              borderRadius: BorderRadius.circular(9),
+                                              border: Border.all(
+                                                color: mode == opt.$1
+                                                    ? blue.withValues(alpha: 0.34)
+                                                    : Colors.transparent,
+                                              ),
+                                            ),
+                                            child: Text(
+                                              opt.$2,
+                                              style: OsTheme.mono(
+                                                dialogCtx,
+                                                size: 11.5,
+                                                color: mode == opt.$1
+                                                    ? HydrationRingGauge.waterBlueLight
+                                                    : dp.inkMuted,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
                                   ],
                                 ),
                               ),
-                              child: Text(
-                                '+ Add Water',
-                                style: OsTheme.mono(
-                                  dialogCtx,
-                                  size: 12.5,
-                                  weight: FontWeight.w600,
-                                  color: const Color(0xFF06131C),
+                              const SizedBox(height: 14),
+
+                              // Sculpted Oversized Custom Input Well
+                              CarvedWell(
+                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                                radius: 16,
+                                borderColor: isValid ? blue.withValues(alpha: 0.45) : dp.border,
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                                  textBaseline: TextBaseline.alphabetic,
+                                  children: [
+                                    SizedBox(
+                                      width: 112,
+                                      child: TextField(
+                                        controller: ctrl,
+                                        autofocus: true,
+                                        textAlign: TextAlign.center,
+                                        keyboardType: TextInputType.number,
+                                        style: OsTheme.mono(dialogCtx, size: 30, weight: FontWeight.w600),
+                                        decoration: InputDecoration(
+                                          isDense: true,
+                                          border: InputBorder.none,
+                                          hintText: mode == 'add' ? '300' : '$waterMl',
+                                          hintStyle: OsTheme.mono(dialogCtx, size: 30, color: dp.inkDim),
+                                        ),
+                                        onChanged: (_) => setModal(() {}),
+                                        onSubmitted: (_) => submit(),
+                                      ),
+                                    ),
+                                    Text('ML', style: OsTheme.mono(dialogCtx, size: 12, color: dp.inkDim)),
+                                  ],
                                 ),
                               ),
-                            ),
+                              const SizedBox(height: 16),
+
+                              // Single Focal Brushed Hydro-Blue CTA
+                              Opacity(
+                                opacity: isValid ? 1.0 : 0.38,
+                                child: GestureDetector(
+                                  onTap: isValid ? submit : null,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(vertical: 13),
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(13),
+                                      gradient: const LinearGradient(
+                                        begin: Alignment.topCenter,
+                                        end: Alignment.bottomCenter,
+                                        colors: [
+                                          HydrationRingGauge.waterBlueLight,
+                                          HydrationRingGauge.waterBlue,
+                                          HydrationRingGauge.waterBlueDeep,
+                                        ],
+                                      ),
+                                      boxShadow: isValid
+                                          ? [
+                                              BoxShadow(
+                                                color: HydrationRingGauge.waterBlue.withValues(alpha: 0.45),
+                                                blurRadius: 18,
+                                                spreadRadius: -4,
+                                                offset: const Offset(0, 8),
+                                              ),
+                                            ]
+                                          : null,
+                                    ),
+                                    child: Text(
+                                      !isValid
+                                          ? 'Enter amount in ml'
+                                          : mode == 'add'
+                                              ? 'Log +$parsed ml'
+                                              : 'Set total to ${DailyOsDate.formatWater(projectedMl)}',
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: const Color(0xFF04131E),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                      ],
+                      ),
                     ),
-                  ],
-                ),
-              ),
+                  ),
+                );
+              },
             );
           },
         );
