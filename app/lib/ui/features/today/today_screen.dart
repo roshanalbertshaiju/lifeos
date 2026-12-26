@@ -7,6 +7,7 @@ import '../../core/app_controller.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../shutdown/shutdown_sheet.dart';
+import '../sleep/sleep_sheets.dart';
 
 class TodayScreen extends StatefulWidget {
   const TodayScreen({
@@ -105,6 +106,7 @@ class _TodayScreenState extends State<TodayScreen> {
         _loading = false;
         _error = null;
       });
+      widget.controller.sleep.syncFromServerToday(res);
       if (dateChanged || (!silent && cached == null)) {
         _syncControllers(res);
       }
@@ -194,42 +196,15 @@ class _TodayScreenState extends State<TodayScreen> {
     await _patchDailyLog({'sleepEnd': end.toIso8601String()});
   }
 
-  Future<void> _pickSleepWindow() async {
+  Future<void> _openManualSleepEditor() async {
     final log = _data?.dailyLog;
     if (log == null) return;
-    final startDt = log.sleepStart != null ? DateTime.tryParse(log.sleepStart!)?.toUtc() : null;
-    final endDt = log.sleepEnd != null ? DateTime.tryParse(log.sleepEnd!)?.toUtc() : null;
-
-    final bed = await showTimePicker(
-      context: context,
-      helpText: 'SELECT BEDTIME',
-      initialTime: TimeOfDay(hour: startDt?.hour ?? 23, minute: startDt?.minute ?? 30),
+    await showManualSleepEditorSheet(
+      context,
+      date: widget.controller.currentDate,
+      dailyLog: log,
+      onSave: _patchDailyLog,
     );
-    if (bed == null || !mounted) return;
-
-    final wake = await showTimePicker(
-      context: context,
-      helpText: 'SELECT WAKE TIME',
-      initialTime: TimeOfDay(hour: endDt?.hour ?? 7, minute: endDt?.minute ?? 0),
-    );
-    if (wake == null || !mounted) return;
-
-    final date = widget.controller.currentDate;
-    final bedDate = bed.hour >= 12 ? DailyOsDate.addDays(date, -1) : date;
-    final bedIso = DateTime.parse(
-      '${bedDate}T${bed.hour.toString().padLeft(2, '0')}:${bed.minute.toString().padLeft(2, '0')}:00Z',
-    );
-    var wakeIso = DateTime.parse(
-      '${date}T${wake.hour.toString().padLeft(2, '0')}:${wake.minute.toString().padLeft(2, '0')}:00Z',
-    );
-    if (!wakeIso.isAfter(bedIso)) {
-      wakeIso = wakeIso.add(const Duration(days: 1));
-    }
-    await _patchDailyLog({
-      'sleepStart': bedIso.toIso8601String(),
-      'sleepEnd': wakeIso.toIso8601String(),
-      'sleepQuality': log.sleepQuality ?? 4,
-    });
   }
 
   Future<void> _tapHabit(HabitWithLog h) async {
@@ -629,7 +604,7 @@ class _TodayScreenState extends State<TodayScreen> {
                 const SizedBox(height: 14),
 
                 // 1. Vitals Strip
-                _buildVitals(context, data, p),
+                _buildVitals(context, data, p, isToday: isToday),
                 const SizedBox(height: 14),
 
                 // 2. Daily Top 3 Hero Card + Embedded Focus Timer
@@ -654,76 +629,217 @@ class _TodayScreenState extends State<TodayScreen> {
     );
   }
 
-  Widget _buildVitals(BuildContext context, TodayPayload data, OsPalette p) {
+  Widget _buildVitals(BuildContext context, TodayPayload data, OsPalette p, {required bool isToday}) {
     final log = data.dailyLog;
     final sleepMins = DailyOsDate.sleepMinutes(log.sleepStart, log.sleepEnd);
     const barHeights = [0.42, 0.56, 0.70, 0.85, 1.0];
 
     return Column(
       children: [
-        // Sleep Monolith
-        ObsidianCard(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        // Sleep Monolith (reacts live to SleepSessionController without rebuilding whole screen)
+        ListenableBuilder(
+          listenable: widget.controller.sleep,
+          builder: (context, _) {
+            final activeSleep = widget.controller.sleep.active;
+            if (activeSleep != null && (isToday || activeSleep.targetDate == data.date)) {
+              final bedLocal = DailyOsDate.parseWallClockUtcToLocal(activeSleep.sleepStartIso);
+              final bedClock = DailyOsDate.formatClockUtc(activeSleep.sleepStartIso);
+              final elapsedMins = bedLocal != null
+                  ? DateTime.now().difference(bedLocal).inMinutes
+                  : 0;
+              final elapsedLabel = elapsedMins >= 1
+                  ? DailyOsDate.formatHm(elapsedMins)
+                  : (elapsedMins < 0
+                      ? 'Starts in ${elapsedMins.abs()}m'
+                      : 'Just started');
+
+              return ObsidianCard(
+                variant: ObsidianSurfaceVariant.raised,
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(Icons.bedtime_rounded, size: 14, color: p.signal),
+                            const SizedBox(width: 6),
+                            SectionMonoLabel('Sleeping · Since $bedClock', color: p.inkSecondary),
+                          ],
+                        ),
+                        Row(
+                          children: [
+                            CarvedWell(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              onTap: () => showGoingToSleepSheet(
+                                context,
+                                controller: widget.controller,
+                                initialBedtime: bedLocal,
+                                isEditing: true,
+                              ),
+                              child: Text('Edit', style: OsTheme.mono(context, size: 10.5, color: p.inkMuted)),
+                            ),
+                            const SizedBox(width: 6),
+                            CarvedWell(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              onTap: () => unawaited(widget.controller.sleep.cancelSleep()),
+                              child: Text('Cancel', style: OsTheme.mono(context, size: 10.5, color: p.inkDim)),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              elapsedLabel,
+                              style: OsTheme.mono(context, size: 22, weight: FontWeight.w600),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              activeSleep.detectedWakeAt != null
+                                  ? 'Phone pickup · ${DailyOsDate.formatLocalClock(activeSleep.detectedWakeAt!)}'
+                                  : 'Logs for ${DailyOsDate.readable(activeSleep.targetDate)}',
+                              style: OsTheme.mono(context, size: 10.5, color: p.inkMuted),
+                            ),
+                          ],
+                        ),
+                        PrimarySilverButton(
+                          label: "I'm Awake",
+                          icon: Icons.wb_sunny_outlined,
+                          compact: true,
+                          onPressed: () => showWakeCheckinSheet(
+                            context,
+                            controller: widget.controller,
+                            session: activeSleep,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (sleepMins != null && activeSleep.targetDate != data.date) ...[
+                      const SizedBox(height: 10),
+                      Divider(color: p.borderSubtle, height: 1),
+                      const SizedBox(height: 8),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'Last night: ${DailyOsDate.formatHm(sleepMins)} (${DailyOsDate.formatClockUtc(log.sleepStart)} → ${DailyOsDate.formatClockUtc(log.sleepEnd)})',
+                            style: OsTheme.mono(context, size: 10.5, color: p.inkDim),
+                          ),
+                          Text(
+                            '★ ${log.sleepQuality ?? '–'}/5',
+                            style: OsTheme.mono(context, size: 10.5, color: p.inkMuted),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              );
+            }
+
+            return ObsidianCard(
+              padding: const EdgeInsets.all(14),
+              child: Column(
                 children: [
                   Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const SectionMonoLabel('Sleep'),
-                      const SizedBox(width: 8),
+                      Row(
+                        children: [
+                          const SectionMonoLabel('Sleep'),
+                          const SizedBox(width: 8),
+                          CarvedWell(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            onTap: _openManualSleepEditor,
+                            child: Text(
+                              sleepMins != null
+                                  ? '${DailyOsDate.formatClockUtc(log.sleepStart)} → ${DailyOsDate.formatClockUtc(log.sleepEnd)}'
+                                  : 'Edit times',
+                              style: OsTheme.mono(context, size: 11, color: p.inkSecondary),
+                            ),
+                          ),
+                        ],
+                      ),
                       CarvedWell(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        onTap: _pickSleepWindow,
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        onTap: () {
+                          final next =
+                              (log.sleepQuality == null || log.sleepQuality! >= 5) ? 1 : log.sleepQuality! + 1;
+                          unawaited(_patchDailyLog({'sleepQuality': next}));
+                        },
                         child: Text(
-                          '${DailyOsDate.formatClockUtc(log.sleepStart)} → ${DailyOsDate.formatClockUtc(log.sleepEnd)}',
+                          '★ ${log.sleepQuality ?? '–'}/5',
                           style: OsTheme.mono(context, size: 11, color: p.inkSecondary),
                         ),
                       ),
                     ],
                   ),
-                  CarvedWell(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    onTap: () {
-                      final next = (log.sleepQuality == null || log.sleepQuality! >= 5) ? 1 : log.sleepQuality! + 1;
-                      unawaited(_patchDailyLog({'sleepQuality': next}));
-                    },
-                    child: Text(
-                      '★ ${log.sleepQuality ?? '–'}/5',
-                      style: OsTheme.mono(context, size: 11, color: p.inkSecondary),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    DailyOsDate.formatHm(sleepMins),
-                    style: OsTheme.mono(context, size: 24, weight: FontWeight.w600),
-                  ),
+                  const SizedBox(height: 12),
                   Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
-                      CarvedWell(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        onTap: () => _nudgeSleep(-15),
-                        child: Text('-15m', style: OsTheme.mono(context, size: 11, color: p.inkMuted)),
+                      GestureDetector(
+                        onTap: _openManualSleepEditor,
+                        child: Text(
+                          DailyOsDate.formatHm(sleepMins),
+                          style: OsTheme.mono(context, size: 24, weight: FontWeight.w600),
+                        ),
                       ),
-                      const SizedBox(width: 6),
-                      CarvedWell(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        onTap: () => _nudgeSleep(15),
-                        child: Text('+15m', style: OsTheme.mono(context, size: 11, color: p.inkSecondary)),
-                      ),
+                      if (isToday)
+                        CarvedWell(
+                          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                          borderColor: p.borderStrong,
+                          onTap: () => showGoingToSleepSheet(context, controller: widget.controller),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.bedtime_rounded, size: 14, color: p.signal),
+                              const SizedBox(width: 6),
+                              Text(
+                                'Going to Sleep',
+                                style: OsTheme.mono(
+                                  context,
+                                  size: 11.5,
+                                  weight: FontWeight.w600,
+                                  color: p.ink,
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      else
+                        Row(
+                          children: [
+                            CarvedWell(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              onTap: () => _nudgeSleep(-15),
+                              child: Text('-15m', style: OsTheme.mono(context, size: 11, color: p.inkMuted)),
+                            ),
+                            const SizedBox(width: 6),
+                            CarvedWell(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              onTap: () => _nudgeSleep(15),
+                              child: Text('+15m', style: OsTheme.mono(context, size: 11, color: p.inkSecondary)),
+                            ),
+                          ],
+                        ),
                     ],
                   ),
                 ],
               ),
-            ],
-          ),
+            );
+          },
         ),
         const SizedBox(height: 10),
 

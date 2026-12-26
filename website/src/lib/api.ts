@@ -172,11 +172,17 @@ export interface DeadlinePillDto {
   daysLeft: number;
 }
 
+export interface ActiveSleepDto {
+  date: string;
+  sleepStart: string;
+}
+
 export interface TodayPayloadDto {
   date: string;
   tomorrowDate: string;
   settings: UserSettingsDto;
   dailyLog: DailyLogDto;
+  activeSleep: ActiveSleepDto | null;
   screenTime: { date: string; totalMins: number | null; source: 'manual' | 'telemetry' };
   latestBodyweightKg: number | null;
   habits: HabitWithLogDto[];

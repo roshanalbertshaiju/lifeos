@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../data/repositories/daily_os_repository.dart';
 import '../../data/services/supabase_config.dart';
+import 'sleep_controller.dart';
 
 /// Isolated Focus Timer notifier so 1-second timer ticks ONLY rebuild
 /// compact focus timer UI leaves — never MaterialApp or full screens.
@@ -146,6 +147,7 @@ class FocusTimerController extends ChangeNotifier {
 class AppController extends ChangeNotifier {
   AppController({required this.repo, this.supabaseEnabled = false}) {
     focusTimer = FocusTimerController(repo: repo, onSessionLogged: bumpRevision);
+    sleep = SleepSessionController(repo: repo, onDataMutated: bumpRevision);
   }
 
   static const _prefTheme = 'daily_os_theme';
@@ -156,6 +158,7 @@ class AppController extends ChangeNotifier {
   final DailyOsRepository repo;
   final bool supabaseEnabled;
   late final FocusTimerController focusTimer;
+  late final SleepSessionController sleep;
 
   /// Narrow notifier for MaterialApp root (theme / boot / sign-in gate only).
   final ValueNotifier<({bool initialized, ThemeMode themeMode, bool requiresSignIn})> appShellState =
@@ -165,6 +168,7 @@ class AppController extends ChangeNotifier {
   ThemeMode get themeMode => _themeMode;
 
   String _currentDate = DailyOsDate.logicalDate(DateTime.now());
+  String _lastLogicalToday = DailyOsDate.logicalDate(DateTime.now());
   String get currentDate => _currentDate;
 
   int _revision = 0;
@@ -258,6 +262,8 @@ class AppController extends ChangeNotifier {
       });
     }
 
+    await sleep.init();
+
     // Boot immediately from local prefs/session without blocking on network /health
     _initialized = true;
     _syncAppShellState();
@@ -319,6 +325,7 @@ class AppController extends ChangeNotifier {
     _session = null;
     _lastUserId = null;
     await repo.clearLocalCache();
+    await sleep.clearLocalOnly();
     _syncAppShellState();
     bumpRevision();
   }
@@ -350,6 +357,20 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Advances [currentDate] automatically when the logical calendar day rolls over
+  /// overnight while the app was viewing "today".
+  void syncLogicalTodayIfStale({int dayResetHour = 4}) {
+    final nowLogical = DailyOsDate.logicalDate(DateTime.now(), resetHour: dayResetHour);
+    if (nowLogical != _lastLogicalToday) {
+      final wasViewingPreviousToday = _currentDate == _lastLogicalToday;
+      _lastLogicalToday = nowLogical;
+      if (wasViewingPreviousToday) {
+        _currentDate = nowLogical;
+        notifyListeners();
+      }
+    }
+  }
+
   void bumpRevision() {
     _revision++;
     notifyListeners();
@@ -377,6 +398,7 @@ class AppController extends ChangeNotifier {
   void dispose() {
     _authSub?.cancel();
     focusTimer.dispose();
+    sleep.dispose();
     appShellState.dispose();
     super.dispose();
   }

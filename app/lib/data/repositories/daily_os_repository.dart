@@ -53,6 +53,80 @@ class DailyOsDate {
     return '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
   }
 
+  static String formatLocalClock(DateTime dt) {
+    return '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+  }
+
+  /// Encodes local wall-clock fields as UTC ISO so server analytics & all clients stay aligned.
+  static String toWallClockUtcIso(DateTime local) {
+    final y = local.year.toString().padLeft(4, '0');
+    final m = local.month.toString().padLeft(2, '0');
+    final d = local.day.toString().padLeft(2, '0');
+    final hh = local.hour.toString().padLeft(2, '0');
+    final mm = local.minute.toString().padLeft(2, '0');
+    return '$y-$m-${d}T$hh:$mm:00.000Z';
+  }
+
+  /// Parses a wall-clock UTC ISO timestamp back into a local DateTime with identical clock fields.
+  static DateTime? parseWallClockUtcToLocal(String? iso) {
+    if (iso == null || iso.isEmpty) return null;
+    final d = DateTime.tryParse(iso)?.toUtc();
+    if (d == null) return null;
+    return DateTime(d.year, d.month, d.day, d.hour, d.minute);
+  }
+
+  /// Computes which wake-up `daily_logs.date` (YYYY-MM-DD) a bedtime belongs to.
+  static String sleepTargetDate(DateTime bedtimeLocal) {
+    final calDate = formatIso(bedtimeLocal);
+    return bedtimeLocal.hour >= 12 ? addDays(calDate, 1) : calDate;
+  }
+
+  /// Resolves a picked bedtime clock (HH:mm) to the closest DateTime within ±12h of [now].
+  static DateTime resolveBedtimeLocal(DateTime now, int hour, int minute) {
+    var candidate = DateTime(now.year, now.month, now.day, hour, minute);
+    final diff = candidate.difference(now);
+    if (diff < const Duration(hours: -12)) {
+      candidate = candidate.add(const Duration(days: 1));
+    } else if (diff > const Duration(hours: 12)) {
+      candidate = candidate.subtract(const Duration(days: 1));
+    }
+    return candidate;
+  }
+
+  /// Resolves a picked wake clock (HH:mm) strictly after [bedtimeLocal] within 24h.
+  static DateTime resolveWakeTimeLocal(
+    DateTime bedtimeLocal,
+    int hour,
+    int minute, {
+    DateTime? anchor,
+  }) {
+    final base = anchor ?? DateTime.now();
+    var candidate = DateTime(base.year, base.month, base.day, hour, minute);
+    while (!candidate.isAfter(bedtimeLocal)) {
+      candidate = candidate.add(const Duration(days: 1));
+    }
+    while (candidate.difference(bedtimeLocal) >= const Duration(hours: 24)) {
+      candidate = candidate.subtract(const Duration(days: 1));
+    }
+    return candidate;
+  }
+
+  /// Whether an active sleep session is ready to auto-prompt the morning wake-up check-in.
+  static bool shouldPromptMorningCheckin(
+    DateTime bedtimeLocal,
+    String targetDate, {
+    DateTime? now,
+    int dayResetHour = 4,
+    int minSleepMins = 180,
+  }) {
+    final current = now ?? DateTime.now();
+    final elapsedMins = current.difference(bedtimeLocal).inMinutes;
+    if (elapsedMins < 30) return false;
+    if (elapsedMins >= minSleepMins) return true;
+    final logicalToday = logicalDate(current, resetHour: dayResetHour);
+    return logicalToday.compareTo(targetDate) >= 0 && current.hour >= dayResetHour;
+  }
+
   static String isoWeekKey(String isoDate) {
     final d = DateTime.parse('${isoDate}T00:00:00Z');
     final thursday = d.add(Duration(days: 4 - d.weekday));

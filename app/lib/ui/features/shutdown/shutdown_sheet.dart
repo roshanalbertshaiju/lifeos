@@ -37,6 +37,9 @@ class _ShutdownSheetContentState extends State<_ShutdownSheetContent> {
   final List<String> _newTop3Titles = [];
   final TextEditingController _newTop3Ctrl = TextEditingController();
   final Set<String> _loggedHabitIds = {};
+  bool _markGoingToSleep = false;
+  DateTime _bedtimeLocal = DateTime.now();
+  String _bedPreset = 'now';
   bool _saving = false;
 
   List<TaskItem> get _unfinished => [
@@ -53,6 +56,8 @@ class _ShutdownSheetContentState extends State<_ShutdownSheetContent> {
     );
     _energy = widget.todayData.dailyLog.energyScore;
     _selectedTop3Ids = widget.todayData.tomorrowTop3.map((t) => t.id).toList();
+    final now = DateTime.now();
+    _bedtimeLocal = DateTime(now.year, now.month, now.day, now.hour, now.minute);
   }
 
   @override
@@ -78,6 +83,9 @@ class _ShutdownSheetContentState extends State<_ShutdownSheetContent> {
     setState(() => _saving = true);
     try {
       final parsedPhone = int.tryParse(_phoneCtrl.text.trim());
+      final bedtimeToSave = _markGoingToSleep
+          ? (_bedPreset == 'now' ? DateTime.now() : _bedtimeLocal)
+          : null;
       await widget.controller.repo.commitShutdown({
         'date': widget.todayData.date,
         'tomorrowDate': widget.todayData.tomorrowDate,
@@ -90,7 +98,14 @@ class _ShutdownSheetContentState extends State<_ShutdownSheetContent> {
         },
         'tomorrowTop3Ids': _selectedTop3Ids,
         'tomorrowNewTop3Titles': _newTop3Titles,
+        if (bedtimeToSave != null) ...{
+          'sleepStart': DailyOsDate.toWallClockUtcIso(bedtimeToSave),
+          'sleepTargetDate': DailyOsDate.sleepTargetDate(bedtimeToSave),
+        },
       });
+      if (bedtimeToSave != null) {
+        await widget.controller.sleep.armAfterShutdown(bedtimeToSave);
+      }
       widget.controller.bumpRevision();
       if (mounted) Navigator.of(context).pop();
     } catch (e) {
@@ -454,7 +469,7 @@ class _ShutdownSheetContentState extends State<_ShutdownSheetContent> {
         ],
         const SizedBox(height: 8),
         ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 210),
+          constraints: const BoxConstraints(maxHeight: 170),
           child: ListView.separated(
             shrinkWrap: true,
             itemCount: candidates.length,
@@ -490,7 +505,127 @@ class _ShutdownSheetContentState extends State<_ShutdownSheetContent> {
             },
           ),
         ),
+        const SizedBox(height: 12),
+        ShadowRowCard(
+          highlighted: _markGoingToSleep,
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => setState(() => _markGoingToSleep = !_markGoingToSleep),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.bedtime_rounded,
+                          size: 16,
+                          color: _markGoingToSleep ? p.signal : p.inkMuted,
+                        ),
+                        const SizedBox(width: 8),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Mark going to sleep',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                                color: _markGoingToSleep ? p.ink : p.inkSecondary,
+                              ),
+                            ),
+                            Text(
+                              _markGoingToSleep
+                                  ? 'Bedtime ${DailyOsDate.formatLocalClock(_bedPreset == 'now' ? DateTime.now() : _bedtimeLocal)} · Wake prompt tomorrow'
+                                  : 'Check in tomorrow when you pick up your phone',
+                              style: TextStyle(fontSize: 11, color: p.inkMuted),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    MonochromeCheckbox(checked: _markGoingToSleep, circular: true),
+                  ],
+                ),
+              ),
+              if (_markGoingToSleep) ...[
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    _bedChip(p, 'Now', _bedPreset == 'now', () {
+                      final now = DateTime.now();
+                      setState(() {
+                        _bedtimeLocal = DateTime(now.year, now.month, now.day, now.hour, now.minute);
+                        _bedPreset = 'now';
+                      });
+                    }),
+                    _bedChip(p, '+15m', _bedPreset == '+15', () {
+                      final now = DateTime.now().add(const Duration(minutes: 15));
+                      setState(() {
+                        _bedtimeLocal = DateTime(now.year, now.month, now.day, now.hour, now.minute);
+                        _bedPreset = '+15';
+                      });
+                    }),
+                    _bedChip(p, '+30m', _bedPreset == '+30', () {
+                      final now = DateTime.now().add(const Duration(minutes: 30));
+                      setState(() {
+                        _bedtimeLocal = DateTime(now.year, now.month, now.day, now.hour, now.minute);
+                        _bedPreset = '+30';
+                      });
+                    }),
+                    _bedChip(p, 'Pick time', _bedPreset == 'custom', () async {
+                      final picked = await showTimePicker(
+                        context: context,
+                        helpText: 'SELECT BEDTIME',
+                        initialTime: TimeOfDay(
+                          hour: _bedtimeLocal.hour,
+                          minute: _bedtimeLocal.minute,
+                        ),
+                      );
+                      if (picked == null || !mounted) return;
+                      setState(() {
+                        _bedtimeLocal = DailyOsDate.resolveBedtimeLocal(
+                          DateTime.now(),
+                          picked.hour,
+                          picked.minute,
+                        );
+                        _bedPreset = 'custom';
+                      });
+                    }),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
       ],
+    );
+  }
+
+  Widget _bedChip(OsPalette p, String label, bool active, VoidCallback onTap) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+        decoration: BoxDecoration(
+          color: active ? p.insetActive : p.wellBg,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: active ? p.borderStrong : p.border),
+        ),
+        child: Text(
+          label,
+          style: OsTheme.mono(
+            context,
+            size: 11,
+            color: active ? p.ink : p.inkMuted,
+          ),
+        ),
+      ),
     );
   }
 }

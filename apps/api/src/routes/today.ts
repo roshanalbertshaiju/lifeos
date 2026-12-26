@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { and, asc, desc, eq, gte, isNotNull, lte, ne } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, isNotNull, isNull, lte, ne } from 'drizzle-orm';
 import {
   addDays,
   dailyLogs,
@@ -34,12 +34,14 @@ todayRoutes.get('/today', async (c) => {
     : getLogicalDate(new Date(), (await settingsPromise).dayResetHour);
 
   const tomorrowDate = addDays(date, 1);
+  const yesterdayDate = addDays(date, -1);
   const horizonDate = addDays(date, 14);
   const weekday = getIsoWeekday(date);
 
   const [
     settings,
     dailyLogRows,
+    activeSleepRows,
     activeHabits,
     dayHabitLogs,
     allUserTasks,
@@ -52,6 +54,23 @@ todayRoutes.get('/today', async (c) => {
       .select()
       .from(dailyLogs)
       .where(and(eq(dailyLogs.userId, userId), eq(dailyLogs.date, date))),
+    db
+      .select({
+        date: dailyLogs.date,
+        sleepStart: dailyLogs.sleepStart,
+      })
+      .from(dailyLogs)
+      .where(
+        and(
+          eq(dailyLogs.userId, userId),
+          gte(dailyLogs.date, yesterdayDate),
+          lte(dailyLogs.date, tomorrowDate),
+          isNotNull(dailyLogs.sleepStart),
+          isNull(dailyLogs.sleepEnd),
+        ),
+      )
+      .orderBy(desc(dailyLogs.date))
+      .limit(1),
     db
       .select()
       .from(habits)
@@ -213,6 +232,15 @@ todayRoutes.get('/today', async (c) => {
     source: 'manual' as const,
   };
 
+  const activeSleepRow = activeSleepRows[0];
+  const activeSleep =
+    activeSleepRow && activeSleepRow.sleepStart
+      ? {
+          date: activeSleepRow.date,
+          sleepStart: activeSleepRow.sleepStart.toISOString(),
+        }
+      : null;
+
   return c.json({
     date,
     tomorrowDate,
@@ -221,6 +249,7 @@ todayRoutes.get('/today', async (c) => {
       ...dailyLog,
       bodyweightKg: dailyLog.bodyweightKg != null ? Number(dailyLog.bodyweightKg) : null,
     },
+    activeSleep,
     screenTime,
     latestBodyweightKg: latestBodyweight != null ? Number(latestBodyweight) : null,
     habits: mergedHabits,

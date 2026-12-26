@@ -14,7 +14,13 @@ import {
   getIsoWeekKey,
   getLogicalDate,
   getMonthKey,
+  getSleepTargetDate,
   parseQuickTaskInput,
+  parseWallClockUtcToLocal,
+  resolveBedtimeLocal,
+  resolveWakeTimeLocal,
+  shouldPromptMorningCheckin,
+  toWallClockUtcIso,
 } from './domain/index.js';
 
 describe('domain utilities', () => {
@@ -48,6 +54,45 @@ describe('domain utilities', () => {
     const mins = calculateSleepMinutes('2026-12-24T23:35:00.000Z', '2026-12-25T07:15:00.000Z');
     expect(mins).toBe(460);
     expect(formatMinutesAsHm(mins)).toBe('7h 40m');
+  });
+
+  it('resolves bedtime, target wake date, wake time, and morning check-in trigger cleanly', () => {
+    const eveningBed = new Date(2026, 11, 25, 23, 15, 0);
+    expect(toWallClockUtcIso(eveningBed)).toBe('2026-12-25T23:15:00.000Z');
+    expect(getSleepTargetDate(eveningBed)).toBe('2026-12-26');
+
+    const afterMidnightBed = new Date(2026, 11, 26, 1, 20, 0);
+    expect(getSleepTargetDate(afterMidnightBed)).toBe('2026-12-26');
+
+    const parsed = parseWallClockUtcToLocal('2026-12-25T23:15:00.000Z');
+    expect(parsed?.getFullYear()).toBe(2026);
+    expect(parsed?.getMonth()).toBe(11);
+    expect(parsed?.getDate()).toBe(25);
+    expect(parsed?.getHours()).toBe(23);
+    expect(parsed?.getMinutes()).toBe(15);
+
+    // Picking 00:30 when now is 23:15 resolves to next calendar day 00:30
+    const nextDayBed = resolveBedtimeLocal(new Date(2026, 11, 25, 23, 15, 0), 0, 30);
+    expect(nextDayBed.getDate()).toBe(26);
+    expect(nextDayBed.getHours()).toBe(0);
+    expect(nextDayBed.getMinutes()).toBe(30);
+
+    // Picking 23:30 when now is 01:00 resolves to previous calendar day 23:30
+    const prevDayBed = resolveBedtimeLocal(new Date(2026, 11, 26, 1, 0, 0), 23, 30);
+    expect(prevDayBed.getDate()).toBe(25);
+    expect(prevDayBed.getHours()).toBe(23);
+
+    // Wake time stays strictly after bedtime
+    const wake = resolveWakeTimeLocal(eveningBed, 7, 10, new Date(2026, 11, 26, 7, 15, 0));
+    expect(toWallClockUtcIso(wake)).toBe('2026-12-26T07:10:00.000Z');
+
+    // Should NOT prompt 10 minutes after going to sleep, SHOULD prompt next morning
+    expect(
+      shouldPromptMorningCheckin(eveningBed, '2026-12-26', new Date(2026, 11, 25, 23, 25, 0), 4),
+    ).toBe(false);
+    expect(
+      shouldPromptMorningCheckin(eveningBed, '2026-12-26', new Date(2026, 11, 26, 6, 45, 0), 4),
+    ).toBe(true);
   });
 
   it('computes Epley 1RM accurately', () => {

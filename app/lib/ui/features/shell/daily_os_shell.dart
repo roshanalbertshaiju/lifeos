@@ -7,6 +7,7 @@ import '../../core/widgets.dart';
 import '../insights/insights_screen.dart';
 import '../library/library_vault_screen.dart';
 import '../settings/settings_screen.dart';
+import '../sleep/sleep_sheets.dart';
 import '../tasks/tasks_projects_screen.dart';
 import '../today/today_screen.dart';
 import '../workouts/workout_screen.dart';
@@ -20,10 +21,72 @@ class DailyOsShell extends StatefulWidget {
   State<DailyOsShell> createState() => _DailyOsShellState();
 }
 
-class _DailyOsShellState extends State<DailyOsShell> {
+class _DailyOsShellState extends State<DailyOsShell> with WidgetsBindingObserver {
   int _tabIndex = 0;
   // Lazily instantiate tabs on first visit so cold start mounts only TodayScreen
   final Set<int> _visitedTabs = {0};
+  bool _wakeSheetOpen = false;
+  int _lastHandledWakeTick = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _lastHandledWakeTick = widget.controller.sleep.wakePromptRequestTick;
+    widget.controller.sleep.addListener(_onSleepChange);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_checkWakePromptOnEntry());
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    widget.controller.sleep.removeListener(_onSleepChange);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      widget.controller.syncLogicalTodayIfStale();
+      unawaited(_checkWakePromptOnEntry());
+    }
+  }
+
+  void _onSleepChange() {
+    final tick = widget.controller.sleep.wakePromptRequestTick;
+    if (tick != _lastHandledWakeTick) {
+      _lastHandledWakeTick = tick;
+      unawaited(_presentWakeCheckinIfNeeded());
+    }
+  }
+
+  Future<void> _checkWakePromptOnEntry() async {
+    final shouldPrompt = await widget.controller.sleep.refreshNativeWakeState(
+      requestPromptIfReady: false,
+    );
+    if (!mounted) return;
+    if (shouldPrompt) {
+      await _presentWakeCheckinIfNeeded();
+    }
+  }
+
+  Future<void> _presentWakeCheckinIfNeeded() async {
+    if (!mounted || _wakeSheetOpen) return;
+    final active = widget.controller.sleep.active;
+    if (active == null) return;
+    _wakeSheetOpen = true;
+    try {
+      await showWakeCheckinSheet(
+        context,
+        controller: widget.controller,
+        session: active,
+      );
+    } finally {
+      _wakeSheetOpen = false;
+    }
+  }
 
   void _selectTab(int idx) {
     if (_tabIndex == idx) return;

@@ -1,15 +1,26 @@
 import { useEffect, useState } from 'react';
-import { addDays, calculateSleepMinutes, formatMinutesAsHm } from '@daily-os/shared/domain';
-import type { DailyLogDto } from '@/lib/api';
+import { Moon, Sun } from 'lucide-react';
+import {
+  addDays,
+  calculateSleepMinutes,
+  formatMinutesAsHm,
+  parseWallClockUtcToLocal,
+} from '@daily-os/shared/domain';
+import type { ActiveSleepDto, DailyLogDto } from '@/lib/api';
 import { ObsidianTile } from '@/components/ObsidianTile';
 
 interface VitalsStripProps {
   date: string;
+  isViewingToday: boolean;
   dailyLog: DailyLogDto;
+  activeSleep: ActiveSleepDto | null;
   latestBodyweightKg: number | null;
   weightUnit: 'kg' | 'lb';
   screenTimeSource: 'manual' | 'telemetry';
   onPatchDailyLog: (patch: Record<string, unknown>) => void;
+  onOpenGoingToSleep: (editing?: boolean) => void;
+  onOpenWakeCheckin: () => void;
+  onCancelSleep: () => void;
 }
 
 function formatClock(iso: string | null): string {
@@ -43,11 +54,16 @@ const ENERGY_BAR_HEIGHTS = [42, 56, 70, 85, 100];
 
 export function VitalsStrip({
   date,
+  isViewingToday,
   dailyLog,
+  activeSleep,
   latestBodyweightKg,
   weightUnit,
   screenTimeSource,
   onPatchDailyLog,
+  onOpenGoingToSleep,
+  onOpenWakeCheckin,
+  onCancelSleep,
 }: VitalsStripProps) {
   const [phoneInput, setPhoneInput] = useState(
     dailyLog.phoneMinsManual != null ? String(dailyLog.phoneMinsManual) : '',
@@ -131,113 +147,193 @@ export function VitalsStrip({
     }
   };
 
+  const showActiveSleep = Boolean(activeSleep && (isViewingToday || activeSleep.date === date));
+  const activeBedLocal = activeSleep ? parseWallClockUtcToLocal(activeSleep.sleepStart) : null;
+  const activeElapsedMins = activeBedLocal
+    ? Math.floor((Date.now() - activeBedLocal.getTime()) / 60_000)
+    : 0;
+  const activeElapsedLabel =
+    activeElapsedMins >= 1
+      ? formatMinutesAsHm(activeElapsedMins)
+      : activeElapsedMins < 0
+        ? `Starts in ${Math.abs(activeElapsedMins)}m`
+        : 'Just started';
+
   return (
     <div className="grid grid-cols-2 lg:grid-cols-12 gap-3.5">
       {/* Sleep (4 cols desktop, full width mobile) */}
-      <ObsidianTile className="p-4 col-span-2 lg:col-span-4 flex flex-col justify-between gap-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <span
-              className="os-mono text-[11px] uppercase tracking-[0.08em] shrink-0"
-              style={{ color: 'var(--os-ink-muted)' }}
-            >
-              Sleep
-            </span>
-            <button
-              type="button"
-              onClick={() => setEditingSleep((v) => !v)}
-              title="Click to edit bedtime & wake time"
-              className="os-snap os-mono text-[11px] px-1.5 py-0.5 rounded-md truncate cursor-pointer hover:bg-white/[0.05]"
-              style={{
-                color: editingSleep ? 'var(--os-ink)' : 'var(--os-ink-dim)',
-                border: editingSleep ? '1px solid var(--os-border-strong)' : '1px solid transparent',
-              }}
-            >
-              {formatClock(dailyLog.sleepStart)} → {formatClock(dailyLog.sleepEnd)}
-            </button>
-          </div>
-          <button
-            type="button"
-            onClick={cycleSleepQuality}
-            title="Tap to cycle sleep quality (1-5)"
-            className="os-snap os-mono text-[11px] px-2 py-0.5 well well-interactive cursor-pointer shrink-0"
-            style={{ color: dailyLog.sleepQuality ? 'var(--os-ink-secondary)' : 'var(--os-ink-dim)' }}
-          >
-            ★ {dailyLog.sleepQuality ?? '–'}/5
-          </button>
-        </div>
-
-        {editingSleep ? (
-          <div className="flex items-center gap-1.5">
-            <label className="flex-1 well well-interactive px-2 py-1 flex items-center justify-between gap-1">
-              <span className="os-mono text-[10px] uppercase" style={{ color: 'var(--os-ink-dim)' }}>
-                Bed
-              </span>
-              <input
-                type="time"
-                value={bedDraft}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  setBedDraft(v);
-                  if (v) commitSleepTimes(v, wakeDraft);
-                }}
-                aria-label="Bedtime"
-                className="os-mono text-xs bg-transparent focus:outline-none w-[72px]"
-                style={{ color: 'var(--os-ink)' }}
-              />
-            </label>
-            <label className="flex-1 well well-interactive px-2 py-1 flex items-center justify-between gap-1">
-              <span className="os-mono text-[10px] uppercase" style={{ color: 'var(--os-ink-dim)' }}>
-                Wake
-              </span>
-              <input
-                type="time"
-                value={wakeDraft}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  setWakeDraft(v);
-                  if (v) commitSleepTimes(bedDraft, v);
-                }}
-                aria-label="Wake time"
-                className="os-mono text-xs bg-transparent focus:outline-none w-[72px]"
-                style={{ color: 'var(--os-ink)' }}
-              />
-            </label>
-            <button
-              type="button"
-              onClick={() => setEditingSleep(false)}
-              className="os-snap os-mono text-[11px] px-2 py-1.5 well well-interactive cursor-pointer shrink-0"
-              style={{ color: 'var(--os-ink-secondary)' }}
-            >
-              OK
-            </button>
-          </div>
-        ) : (
-          <div className="flex items-end justify-between gap-2">
-            <div className="os-display os-mono text-[23px] leading-none" style={{ color: 'var(--os-ink)' }}>
-              {formatMinutesAsHm(sleepMins)}
-            </div>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => nudgeSleep(-15)}
-                className="os-snap os-mono text-[11px] px-2 py-1.5 well well-interactive cursor-pointer"
-                style={{ color: 'var(--os-ink-muted)' }}
-              >
-                -15m
-              </button>
-              <button
-                type="button"
-                onClick={() => nudgeSleep(15)}
-                className="os-snap os-mono text-[11px] px-2 py-1.5 well well-interactive cursor-pointer"
+      {showActiveSleep && activeSleep ? (
+        <ObsidianTile
+          variant="raised"
+          className="p-4 col-span-2 lg:col-span-4 flex flex-col justify-between gap-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Moon className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--os-signal)' }} />
+              <span
+                className="os-mono text-[11px] uppercase tracking-[0.08em] truncate"
                 style={{ color: 'var(--os-ink-secondary)' }}
               >
-                +15m
+                Sleeping · {formatClock(activeSleep.sleepStart)}
+              </span>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => onOpenGoingToSleep(true)}
+                className="os-snap os-mono text-[10px] px-1.5 py-0.5 well well-interactive cursor-pointer"
+                style={{ color: 'var(--os-ink-muted)' }}
+              >
+                Edit
+              </button>
+              <button
+                type="button"
+                onClick={onCancelSleep}
+                className="os-snap os-mono text-[10px] px-1.5 py-0.5 well well-interactive cursor-pointer"
+                style={{ color: 'var(--os-ink-dim)' }}
+              >
+                Cancel
               </button>
             </div>
           </div>
-        )}
-      </ObsidianTile>
+
+          <div className="flex items-end justify-between gap-2">
+            <div>
+              <div className="os-display os-mono text-[21px] leading-none" style={{ color: 'var(--os-ink)' }}>
+                {activeElapsedLabel}
+              </div>
+              <div className="os-mono text-[10px] mt-1" style={{ color: 'var(--os-ink-dim)' }}>
+                For {activeSleep.date}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenWakeCheckin}
+              className="os-snap chrome-btn px-3 py-1.5 rounded-[9px] text-[11px] font-semibold cursor-pointer flex items-center gap-1.5 shrink-0"
+            >
+              <Sun className="w-3.5 h-3.5" />
+              <span>I&apos;m Awake</span>
+            </button>
+          </div>
+        </ObsidianTile>
+      ) : (
+        <ObsidianTile className="p-4 col-span-2 lg:col-span-4 flex flex-col justify-between gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span
+                className="os-mono text-[11px] uppercase tracking-[0.08em] shrink-0"
+                style={{ color: 'var(--os-ink-muted)' }}
+              >
+                Sleep
+              </span>
+              <button
+                type="button"
+                onClick={() => setEditingSleep((v) => !v)}
+                title="Click to edit bedtime & wake time"
+                className="os-snap os-mono text-[11px] px-1.5 py-0.5 rounded-md truncate cursor-pointer hover:bg-white/[0.05]"
+                style={{
+                  color: editingSleep ? 'var(--os-ink)' : 'var(--os-ink-dim)',
+                  border: editingSleep ? '1px solid var(--os-border-strong)' : '1px solid transparent',
+                }}
+              >
+                {formatClock(dailyLog.sleepStart)} → {formatClock(dailyLog.sleepEnd)}
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={cycleSleepQuality}
+              title="Tap to cycle sleep quality (1-5)"
+              className="os-snap os-mono text-[11px] px-2 py-0.5 well well-interactive cursor-pointer shrink-0"
+              style={{ color: dailyLog.sleepQuality ? 'var(--os-ink-secondary)' : 'var(--os-ink-dim)' }}
+            >
+              ★ {dailyLog.sleepQuality ?? '–'}/5
+            </button>
+          </div>
+
+          {editingSleep ? (
+            <div className="flex items-center gap-1.5">
+              <label className="flex-1 well well-interactive px-2 py-1 flex items-center justify-between gap-1">
+                <span className="os-mono text-[10px] uppercase" style={{ color: 'var(--os-ink-dim)' }}>
+                  Bed
+                </span>
+                <input
+                  type="time"
+                  value={bedDraft}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setBedDraft(v);
+                    if (v) commitSleepTimes(v, wakeDraft);
+                  }}
+                  aria-label="Bedtime"
+                  className="os-mono text-xs bg-transparent focus:outline-none w-[72px]"
+                  style={{ color: 'var(--os-ink)' }}
+                />
+              </label>
+              <label className="flex-1 well well-interactive px-2 py-1 flex items-center justify-between gap-1">
+                <span className="os-mono text-[10px] uppercase" style={{ color: 'var(--os-ink-dim)' }}>
+                  Wake
+                </span>
+                <input
+                  type="time"
+                  value={wakeDraft}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setWakeDraft(v);
+                    if (v) commitSleepTimes(bedDraft, v);
+                  }}
+                  aria-label="Wake time"
+                  className="os-mono text-xs bg-transparent focus:outline-none w-[72px]"
+                  style={{ color: 'var(--os-ink)' }}
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => setEditingSleep(false)}
+                className="os-snap os-mono text-[11px] px-2 py-1.5 well well-interactive cursor-pointer shrink-0"
+                style={{ color: 'var(--os-ink-secondary)' }}
+              >
+                OK
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-end justify-between gap-2">
+              <div className="os-display os-mono text-[23px] leading-none" style={{ color: 'var(--os-ink)' }}>
+                {formatMinutesAsHm(sleepMins)}
+              </div>
+              {isViewingToday ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenGoingToSleep(false)}
+                  className="os-snap os-mono text-[11px] px-2.5 py-1.5 well well-interactive cursor-pointer flex items-center gap-1.5"
+                  style={{ color: 'var(--os-ink)', borderColor: 'var(--os-border-strong)' }}
+                >
+                  <Moon className="w-3.5 h-3.5" />
+                  <span>Going to Sleep</span>
+                </button>
+              ) : (
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => nudgeSleep(-15)}
+                    className="os-snap os-mono text-[11px] px-2 py-1.5 well well-interactive cursor-pointer"
+                    style={{ color: 'var(--os-ink-muted)' }}
+                  >
+                    -15m
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => nudgeSleep(15)}
+                    className="os-snap os-mono text-[11px] px-2 py-1.5 well well-interactive cursor-pointer"
+                    style={{ color: 'var(--os-ink-secondary)' }}
+                  >
+                    +15m
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </ObsidianTile>
+      )}
 
       {/* Phone Screen Time (3 cols desktop) */}
       <ObsidianTile className="p-4 col-span-1 lg:col-span-3 flex flex-col justify-between gap-3">

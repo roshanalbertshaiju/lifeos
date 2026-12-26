@@ -331,12 +331,55 @@ class DeadlinePill {
   }
 }
 
+class ActiveSleepSession {
+  const ActiveSleepSession({
+    required this.targetDate,
+    required this.sleepStartIso,
+    this.detectedWakeAt,
+  });
+
+  final String targetDate;
+  final String sleepStartIso;
+  final DateTime? detectedWakeAt;
+
+  ActiveSleepSession copyWith({
+    String? targetDate,
+    String? sleepStartIso,
+    DateTime? detectedWakeAt,
+    bool clearDetectedWake = false,
+  }) {
+    return ActiveSleepSession(
+      targetDate: targetDate ?? this.targetDate,
+      sleepStartIso: sleepStartIso ?? this.sleepStartIso,
+      detectedWakeAt: clearDetectedWake ? null : (detectedWakeAt ?? this.detectedWakeAt),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'date': targetDate,
+        'sleepStart': sleepStartIso,
+        if (detectedWakeAt != null) 'detectedWakeEpochMs': detectedWakeAt!.millisecondsSinceEpoch,
+      };
+
+  factory ActiveSleepSession.fromJson(Map<String, dynamic> json) {
+    final wakeMs = _asInt(json['detectedWakeEpochMs']);
+    return ActiveSleepSession(
+      targetDate: (json['date'] ?? '') as String,
+      sleepStartIso: (json['sleepStart'] ?? '') as String,
+      detectedWakeAt: wakeMs != null && wakeMs > 0
+          ? DateTime.fromMillisecondsSinceEpoch(wakeMs)
+          : null,
+    );
+  }
+}
+
 class TodayPayload {
   const TodayPayload({
     required this.date,
     required this.tomorrowDate,
     required this.settings,
     required this.dailyLog,
+    this.activeSleep,
     required this.screenTimeSource,
     required this.latestBodyweightKg,
     required this.habits,
@@ -352,6 +395,7 @@ class TodayPayload {
   final String tomorrowDate;
   final UserSettings settings;
   final DailyLog dailyLog;
+  final ActiveSleepSession? activeSleep;
   final String screenTimeSource;
   final double? latestBodyweightKg;
   final List<HabitWithLog> habits;
@@ -365,6 +409,8 @@ class TodayPayload {
   TodayPayload copyWith({
     UserSettings? settings,
     DailyLog? dailyLog,
+    ActiveSleepSession? activeSleep,
+    bool clearActiveSleep = false,
     double? latestBodyweightKg,
     List<HabitWithLog>? habits,
     List<TaskItem>? top3,
@@ -376,6 +422,7 @@ class TodayPayload {
       tomorrowDate: tomorrowDate,
       settings: settings ?? this.settings,
       dailyLog: dailyLog ?? this.dailyLog,
+      activeSleep: clearActiveSleep ? null : (activeSleep ?? this.activeSleep),
       screenTimeSource: screenTimeSource,
       latestBodyweightKg: latestBodyweightKg ?? this.latestBodyweightKg,
       habits: habits ?? this.habits,
@@ -395,6 +442,9 @@ class TodayPayload {
       tomorrowDate: (json['tomorrowDate'] ?? '') as String,
       settings: UserSettings.fromJson((json['settings'] as Map<String, dynamic>?) ?? const {}),
       dailyLog: DailyLog.fromJson((json['dailyLog'] as Map<String, dynamic>?) ?? const {}),
+      activeSleep: json['activeSleep'] is Map<String, dynamic>
+          ? ActiveSleepSession.fromJson(json['activeSleep'] as Map<String, dynamic>)
+          : null,
       screenTimeSource: (screen['source'] ?? 'manual') as String,
       latestBodyweightKg: _asDouble(json['latestBodyweightKg']),
       habits: ((json['habits'] as List<dynamic>?) ?? const [])

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Check, Plus } from 'lucide-react';
+import { Check, Moon, Plus } from 'lucide-react';
+import { getSleepTargetDate, resolveBedtimeLocal, toWallClockUtcIso } from '@daily-os/shared/domain';
 import { api, type TodayPayloadDto } from '@/lib/api';
 
 interface ShutdownModalProps {
@@ -20,6 +21,9 @@ export function ShutdownModal({ open, onClose, todayData }: ShutdownModalProps) 
   const [selectedTop3Ids, setSelectedTop3Ids] = useState<string[]>([]);
   const [newTop3Titles, setNewTop3Titles] = useState<string[]>([]);
   const [newTitleInput, setNewTitleInput] = useState('');
+  const [markGoingToSleep, setMarkGoingToSleep] = useState(false);
+  const [bedtimeLocal, setBedtimeLocal] = useState<Date>(() => new Date());
+  const [bedPreset, setBedPreset] = useState<'now' | '+15' | '+30' | 'custom'>('now');
 
   const unfinishedTasks = useMemo(() => {
     if (!todayData) return [];
@@ -41,6 +45,11 @@ export function ShutdownModal({ open, onClose, todayData }: ShutdownModalProps) 
     setSelectedTop3Ids(todayData.tomorrowTop3.map((t) => t.id));
     setNewTop3Titles([]);
     setNewTitleInput('');
+    setMarkGoingToSleep(false);
+    const now = new Date();
+    now.setSeconds(0, 0);
+    setBedtimeLocal(now);
+    setBedPreset('now');
   }, [open, todayData, unfinishedTasks]);
 
   const habitMutation = useMutation({
@@ -90,6 +99,11 @@ export function ShutdownModal({ open, onClose, todayData }: ShutdownModalProps) 
 
   const handleFinish = () => {
     const parsedPhone = phoneMins.trim() ? Number.parseInt(phoneMins.trim(), 10) : null;
+    const sleepDate = markGoingToSleep
+      ? bedPreset === 'now'
+        ? new Date()
+        : bedtimeLocal
+      : null;
     commitMutation.mutate({
       date: todayData.date,
       tomorrowDate: todayData.tomorrowDate,
@@ -103,6 +117,12 @@ export function ShutdownModal({ open, onClose, todayData }: ShutdownModalProps) 
       },
       tomorrowTop3Ids: selectedTop3Ids,
       tomorrowNewTop3Titles: newTop3Titles,
+      ...(sleepDate
+        ? {
+            sleepStart: toWallClockUtcIso(sleepDate),
+            sleepTargetDate: getSleepTargetDate(sleepDate),
+          }
+        : {}),
     });
   };
 
@@ -337,7 +357,7 @@ export function ShutdownModal({ open, onClose, todayData }: ShutdownModalProps) 
               </div>
             )}
 
-            <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
+            <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
               {tomorrowCandidates.map((t) => {
                 const picked = selectedTop3Ids.includes(t.id);
                 return (
@@ -365,6 +385,100 @@ export function ShutdownModal({ open, onClose, todayData }: ShutdownModalProps) 
                   </button>
                 );
               })}
+            </div>
+
+            {/* Optional Going to Sleep toggle */}
+            <div
+              className={`p-3 space-y-2.5 ${markGoingToSleep ? 'shadow-item' : 'well'}`}
+              style={{
+                borderColor: markGoingToSleep ? 'var(--os-border-strong)' : undefined,
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setMarkGoingToSleep((v) => !v)}
+                className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5">
+                  <Moon
+                    className="w-4 h-4 shrink-0"
+                    style={{ color: markGoingToSleep ? 'var(--os-signal)' : 'var(--os-ink-muted)' }}
+                  />
+                  <div>
+                    <div
+                      className="text-[13px] font-medium"
+                      style={{ color: markGoingToSleep ? 'var(--os-ink)' : 'var(--os-ink-secondary)' }}
+                    >
+                      Mark going to sleep
+                    </div>
+                    <div className="text-[11px]" style={{ color: 'var(--os-ink-muted)' }}>
+                      {markGoingToSleep
+                        ? `Bedtime ${String(bedtimeLocal.getHours()).padStart(2, '0')}:${String(bedtimeLocal.getMinutes()).padStart(2, '0')} · Wake check-in tomorrow`
+                        : 'Prompts you tomorrow morning for wake time & quality'}
+                    </div>
+                  </div>
+                </div>
+                <span
+                  className="w-4 h-4 rounded-full flex items-center justify-center shrink-0"
+                  style={{
+                    background: markGoingToSleep ? 'var(--os-inset-active)' : 'var(--os-well-bg)',
+                    border: '1px solid var(--os-border-strong)',
+                  }}
+                >
+                  {markGoingToSleep && <Check className="w-3 h-3" style={{ color: 'var(--os-ink)' }} />}
+                </span>
+              </button>
+
+              {markGoingToSleep && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  {(
+                    [
+                      ['now', 'Now', 0],
+                      ['+15', '+15m', 15],
+                      ['+30', '+30m', 30],
+                    ] as const
+                  ).map(([key, label, mins]) => {
+                    const active = bedPreset === key;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => {
+                          const next = new Date();
+                          next.setSeconds(0, 0);
+                          next.setMinutes(next.getMinutes() + mins);
+                          setBedtimeLocal(next);
+                          setBedPreset(key);
+                        }}
+                        className="os-snap os-mono text-[11px] px-2.5 py-1 rounded-[7px] cursor-pointer"
+                        style={{
+                          background: active ? 'var(--os-inset-active)' : 'var(--os-well-bg)',
+                          color: active ? 'var(--os-ink)' : 'var(--os-ink-muted)',
+                          border: `1px solid ${active ? 'var(--os-border-strong)' : 'var(--os-border)'}`,
+                        }}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                  <input
+                    type="time"
+                    value={`${String(bedtimeLocal.getHours()).padStart(2, '0')}:${String(bedtimeLocal.getMinutes()).padStart(2, '0')}`}
+                    onChange={(e) => {
+                      const [h, m] = e.target.value.split(':').map(Number);
+                      if (h == null || m == null || Number.isNaN(h) || Number.isNaN(m)) return;
+                      setBedtimeLocal(resolveBedtimeLocal(new Date(), h, m));
+                      setBedPreset('custom');
+                    }}
+                    aria-label="Custom bedtime"
+                    className="os-mono text-[11px] px-2 py-1 rounded-[7px] well well-interactive focus:outline-none"
+                    style={{
+                      color: bedPreset === 'custom' ? 'var(--os-ink)' : 'var(--os-ink-muted)',
+                      borderColor: bedPreset === 'custom' ? 'var(--os-border-strong)' : undefined,
+                    }}
+                  />
+                </div>
+              )}
             </div>
           </div>
         )}

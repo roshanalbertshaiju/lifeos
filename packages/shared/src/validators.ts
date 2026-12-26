@@ -136,6 +136,8 @@ export const shutdownCommitSchema = z.object({
     .optional(),
   tomorrowTop3Ids: z.array(z.string().uuid()).max(3).default([]),
   tomorrowNewTop3Titles: z.array(z.string().trim().min(1).max(240)).max(3).default([]),
+  sleepStart: z.string().datetime({ offset: true }).optional(),
+  sleepTargetDate: isoDateSchema.optional(),
 });
 
 export const createLibraryItemSchema = z.object({

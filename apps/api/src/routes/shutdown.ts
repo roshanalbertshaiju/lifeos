@@ -14,8 +14,16 @@ shutdownRoutes.post('/shutdown', async (c) => {
     return c.json({ error: 'Invalid shutdown payload', issues: parsed.error.issues }, 400);
   }
 
-  const { date, tomorrowDate, triage, dailyLogPatch, tomorrowTop3Ids, tomorrowNewTop3Titles } =
-    parsed.data;
+  const {
+    date,
+    tomorrowDate,
+    triage,
+    dailyLogPatch,
+    tomorrowTop3Ids,
+    tomorrowNewTop3Titles,
+    sleepStart,
+    sleepTargetDate,
+  } = parsed.data;
 
   const db = getDb();
   const now = new Date();
@@ -45,12 +53,23 @@ shutdownRoutes.post('/shutdown', async (c) => {
     logUpdates.reflectionNext = dailyLogPatch.reflectionNext;
   }
 
+  const resolvedSleepTargetDate = sleepTargetDate ?? tomorrowDate;
+  const sleepOnSameDate = Boolean(sleepStart && resolvedSleepTargetDate === date);
+  if (sleepOnSameDate && sleepStart) {
+    logUpdates.sleepStart = new Date(sleepStart);
+    logUpdates.sleepEnd = null;
+    logUpdates.sleepQuality = null;
+  }
+
   const stage1Ops: Array<Promise<unknown>> = [
     db
       .insert(dailyLogs)
       .values({
         userId,
         date,
+        sleepStart: sleepOnSameDate && sleepStart ? new Date(sleepStart) : null,
+        sleepEnd: null,
+        sleepQuality: null,
         phoneMinsManual: dailyLogPatch?.phoneMinsManual ?? null,
         energyScore: dailyLogPatch?.energyScore ?? null,
         reflectionWin: dailyLogPatch?.reflectionWin ?? '',
@@ -64,6 +83,30 @@ shutdownRoutes.post('/shutdown', async (c) => {
         set: logUpdates,
       }),
   ];
+
+  if (sleepStart && !sleepOnSameDate) {
+    stage1Ops.push(
+      db
+        .insert(dailyLogs)
+        .values({
+          userId,
+          date: resolvedSleepTargetDate,
+          sleepStart: new Date(sleepStart),
+          sleepEnd: null,
+          sleepQuality: null,
+          updatedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: [dailyLogs.userId, dailyLogs.date],
+          set: {
+            sleepStart: new Date(sleepStart),
+            sleepEnd: null,
+            sleepQuality: null,
+            updatedAt: now,
+          },
+        }),
+    );
+  }
 
   if (tomorrowIds.length > 0) {
     stage1Ops.push(

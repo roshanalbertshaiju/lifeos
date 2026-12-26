@@ -1,12 +1,19 @@
+import { useEffect, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, ChevronLeft, ChevronRight, Moon, Sun } from 'lucide-react';
-import { addDays, getLogicalDate } from '@daily-os/shared/domain';
+import {
+  addDays,
+  getLogicalDate,
+  parseWallClockUtcToLocal,
+  shouldPromptMorningCheckin,
+} from '@daily-os/shared/domain';
 import { api, type TodayPayloadDto } from '@/lib/api';
 import { useTheme } from '@/app/ThemeProvider';
 import { VitalsStrip } from './VitalsStrip';
 import { ExecutionBento } from './ExecutionBento';
 import { HabitStacks } from './HabitStacks';
 import { ScratchpadRail } from './ScratchpadRail';
+import { GoingToSleepModal, WakeCheckinModal } from './SleepSessionModals';
 
 interface TodayViewProps {
   date: string;
@@ -28,6 +35,10 @@ function formatReadableDate(isoDate: string): string {
 export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps) {
   const queryClient = useQueryClient();
   const { theme, toggleTheme } = useTheme();
+  const [sleepModalOpen, setSleepModalOpen] = useState(false);
+  const [editingSleepStart, setEditingSleepStart] = useState(false);
+  const [wakeModalOpen, setWakeModalOpen] = useState(false);
+  const [dismissedWakeKey, setDismissedWakeKey] = useState<string | null>(null);
 
   const todayKey = ['today', date] as const;
 
@@ -213,7 +224,92 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
     },
   });
 
-  const logicalToday = getLogicalDate(new Date(), todayQuery.data?.settings.dayResetHour ?? 4);
+  const startSleepMutation = useMutation({
+    mutationFn: async ({
+      targetDate,
+      sleepStart,
+      previousTargetDate,
+    }: {
+      targetDate: string;
+      sleepStart: string;
+      previousTargetDate?: string | null;
+    }) => {
+      if (previousTargetDate && previousTargetDate !== targetDate) {
+        await api.upsertDailyLog(previousTargetDate, {
+          sleepStart: null,
+          sleepEnd: null,
+          sleepQuality: null,
+        });
+      }
+      return api.upsertDailyLog(targetDate, {
+        sleepStart,
+        sleepEnd: null,
+        sleepQuality: null,
+      });
+    },
+    onSuccess: async () => {
+      setSleepModalOpen(false);
+      await queryClient.invalidateQueries({ queryKey: ['today'] });
+    },
+  });
+
+  const completeSleepMutation = useMutation({
+    mutationFn: ({
+      targetDate,
+      sleepStart,
+      sleepEnd,
+      sleepQuality,
+    }: {
+      targetDate: string;
+      sleepStart: string;
+      sleepEnd: string;
+      sleepQuality: number;
+    }) =>
+      api.upsertDailyLog(targetDate, {
+        sleepStart,
+        sleepEnd,
+        sleepQuality,
+      }),
+    onSuccess: async (_res, vars) => {
+      setWakeModalOpen(false);
+      setDismissedWakeKey(null);
+      await queryClient.invalidateQueries({ queryKey: ['today'] });
+      if (date < vars.targetDate) {
+        onChangeDate(vars.targetDate);
+      }
+    },
+  });
+
+  const cancelSleepMutation = useMutation({
+    mutationFn: (targetDate: string) =>
+      api.upsertDailyLog(targetDate, {
+        sleepStart: null,
+        sleepEnd: null,
+        sleepQuality: null,
+      }),
+    onSuccess: async () => {
+      setWakeModalOpen(false);
+      setDismissedWakeKey(null);
+      await queryClient.invalidateQueries({ queryKey: ['today'] });
+    },
+  });
+
+  const activeSleep = todayQuery.data?.activeSleep ?? null;
+  const dayResetHour = todayQuery.data?.settings.dayResetHour ?? 4;
+
+  // Automatically open Good Morning wake check-in when an active sleep session is ready
+  useEffect(() => {
+    if (!activeSleep || wakeModalOpen) return;
+    const key = `${activeSleep.date}|${activeSleep.sleepStart}`;
+    if (dismissedWakeKey === key) return;
+    const bedLocal = parseWallClockUtcToLocal(activeSleep.sleepStart);
+    if (!bedLocal) return;
+    if (shouldPromptMorningCheckin(bedLocal, activeSleep.date, new Date(), dayResetHour)) {
+      setWakeModalOpen(true);
+    }
+  }, [activeSleep, dayResetHour, dismissedWakeKey, wakeModalOpen]);
+
+  const logicalToday = getLogicalDate(new Date(), dayResetHour);
   const isViewingToday = date === logicalToday;
 
   if (todayQuery.isLoading) {
@@ -408,11 +504,23 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
           <div className="lg:col-span-8 space-y-4">
             <VitalsStrip
               date={date}
+              isViewingToday={isViewingToday}
               dailyLog={data.dailyLog}
+              activeSleep={data.activeSleep}
               latestBodyweightKg={data.latestBodyweightKg}
               weightUnit={data.settings.weightUnit}
               screenTimeSource={data.screenTime.source}
               onPatchDailyLog={(patch) => dailyLogMutation.mutate(patch)}
+              onOpenGoingToSleep={(editing = false) => {
+                setEditingSleepStart(editing);
+                setSleepModalOpen(true);
+              }}
+              onOpenWakeCheckin={() => setWakeModalOpen(true)}
+              onCancelSleep={() => {
+                if (data.activeSleep) {
+                  cancelSleepMutation.mutate(data.activeSleep.date);
+                }
+              }}
             />
 
             <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
@@ -478,6 +586,34 @@ export function TodayView({ date, onChangeDate, onOpenShutdown }: TodayViewProps
           </div>
         </div>
       </div>
+
+      <GoingToSleepModal
+        open={sleepModalOpen}
+        isEditing={editingSleepStart}
+        initialBedtimeIso={editingSleepStart ? data.activeSleep?.sleepStart : null}
+        saving={startSleepMutation.isPending}
+        onClose={() => setSleepModalOpen(false)}
+        onConfirm={({ targetDate, sleepStart }) =>
+          startSleepMutation.mutate({
+            targetDate,
+            sleepStart,
+            previousTargetDate: data.activeSleep?.date ?? null,
+          })
+        }
+      />
+
+      <WakeCheckinModal
+        open={wakeModalOpen}
+        session={data.activeSleep}
+        saving={completeSleepMutation.isPending}
+        onLater={() => {
+          if (data.activeSleep) {
+            setDismissedWakeKey(`${data.activeSleep.date}|${data.activeSleep.sleepStart}`);
+          }
+          setWakeModalOpen(false);
+        }}
+        onConfirm={(payload) => completeSleepMutation.mutate(payload)}
+      />
     </div>
   );
 }

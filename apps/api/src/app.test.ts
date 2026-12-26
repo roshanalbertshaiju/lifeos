@@ -394,4 +394,59 @@ describe('Daily OS Milestone 1 API', () => {
     expect(buf[0]).toBe(0x50);
     expect(buf[1]).toBe(0x4b);
   });
+
+  it('tracks active bedtime across Today & Shutdown and clears it on morning wake check-in', async () => {
+    const nightDate = '2026-12-29';
+    const morningDate = '2026-12-30';
+
+    // Commit shutdown while marking "Going to sleep" at 23:15 for morningDate
+    const shutRes = await app.request('/api/shutdown', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        date: nightDate,
+        tomorrowDate: morningDate,
+        triage: [],
+        tomorrowTop3Ids: [],
+        tomorrowNewTop3Titles: [],
+        sleepStart: '2026-12-29T23:15:00.000Z',
+        sleepTargetDate: morningDate,
+      }),
+    });
+    expect(shutRes.status).toBe(200);
+
+    // Viewing nightDate immediately exposes activeSleep
+    const nightTodayRes = await app.request(`/api/today?date=${nightDate}`);
+    const nightToday = await readJson(nightTodayRes);
+    expect(nightToday.activeSleep).toEqual({
+      date: morningDate,
+      sleepStart: '2026-12-29T23:15:00.000Z',
+    });
+
+    // Next morning on morningDate also exposes activeSleep until wake-up is logged
+    const morningBeforeRes = await app.request(`/api/today?date=${morningDate}`);
+    const morningBefore = await readJson(morningBeforeRes);
+    expect(morningBefore.activeSleep).toEqual({
+      date: morningDate,
+      sleepStart: '2026-12-29T23:15:00.000Z',
+    });
+
+    // Morning wake-up check-in saves sleepEnd + sleepQuality
+    const wakeRes = await app.request(`/api/daily-logs/${morningDate}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sleepStart: '2026-12-29T23:15:00.000Z',
+        sleepEnd: '2026-12-30T07:05:00.000Z',
+        sleepQuality: 4,
+      }),
+    });
+    expect(wakeRes.status).toBe(200);
+
+    const morningAfterRes = await app.request(`/api/today?date=${morningDate}`);
+    const morningAfter = await readJson(morningAfterRes);
+    expect(morningAfter.activeSleep).toBeNull();
+    expect(morningAfter.dailyLog.sleepQuality).toBe(4);
+    expect(morningAfter.dailyLog.sleepEnd).toBe('2026-12-30T07:05:00.000Z');
+  });
 });

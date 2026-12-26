@@ -1,8 +1,11 @@
 import 'package:daily_os_app/data/models/daily_os_models.dart';
 import 'package:daily_os_app/data/repositories/daily_os_repository.dart';
+import 'package:daily_os_app/data/services/api_client.dart';
+import 'package:daily_os_app/ui/core/app_controller.dart';
 import 'package:daily_os_app/ui/core/theme.dart';
 import 'package:daily_os_app/ui/core/widgets.dart';
 import 'package:daily_os_app/ui/features/insights/monochrome_charts.dart';
+import 'package:daily_os_app/ui/features/sleep/sleep_sheets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -22,6 +25,65 @@ void main() {
       expect(DailyOsDate.formatHm(mins), '7h 40m');
       expect(formatWrappedClock(23.5), '23:30');
       expect(formatWrappedClock(25.25), '01:15');
+    });
+
+    test('bedtime target date, wall-clock encoding, and morning prompt trigger work accurately', () {
+      final bedEvening = DateTime(2026, 12, 25, 23, 15);
+      expect(DailyOsDate.toWallClockUtcIso(bedEvening), '2026-12-25T23:15:00.000Z');
+      expect(DailyOsDate.sleepTargetDate(bedEvening), '2026-12-26');
+
+      final bedLate = DateTime(2026, 12, 26, 1, 20);
+      expect(DailyOsDate.sleepTargetDate(bedLate), '2026-12-26');
+
+      final pickedAfterMidnight = DailyOsDate.resolveBedtimeLocal(
+        DateTime(2026, 12, 25, 23, 15),
+        0,
+        30,
+      );
+      expect(pickedAfterMidnight, DateTime(2026, 12, 26, 0, 30));
+
+      final wake = DailyOsDate.resolveWakeTimeLocal(
+        bedEvening,
+        7,
+        10,
+        anchor: DateTime(2026, 12, 26, 7, 15),
+      );
+      expect(DailyOsDate.toWallClockUtcIso(wake), '2026-12-26T07:10:00.000Z');
+
+      expect(
+        DailyOsDate.shouldPromptMorningCheckin(
+          bedEvening,
+          '2026-12-26',
+          now: DateTime(2026, 12, 25, 23, 25),
+        ),
+        isFalse,
+      );
+      expect(
+        DailyOsDate.shouldPromptMorningCheckin(
+          bedEvening,
+          '2026-12-26',
+          now: DateTime(2026, 12, 26, 6, 45),
+        ),
+        isTrue,
+      );
+    });
+
+    test('TodayPayload parses activeSleep session cleanly', () {
+      final payload = TodayPayload.fromJson({
+        'date': '2026-12-26',
+        'tomorrowDate': '2026-12-27',
+        'settings': <String, dynamic>{},
+        'dailyLog': {'date': '2026-12-26'},
+        'activeSleep': {
+          'date': '2026-12-26',
+          'sleepStart': '2026-12-25T23:15:00.000Z',
+        },
+        'screenTime': {'source': 'manual'},
+      });
+
+      expect(payload.activeSleep, isNotNull);
+      expect(payload.activeSleep!.targetDate, '2026-12-26');
+      expect(payload.activeSleep!.sleepStartIso, '2026-12-25T23:15:00.000Z');
     });
 
     test('InsightsPayload parses sleep window fields cleanly', () {
@@ -105,5 +167,62 @@ void main() {
 
     expect(find.byType(ObsidianCard), findsOneWidget);
     expect(find.byType(SleepWindowChart), findsOneWidget);
+  });
+
+  testWidgets('Going to Sleep and Wake Check-in sheets render and allow quality selection', (tester) async {
+    final controller = AppController(repo: DailyOsRepository(apiClient: ApiClient()));
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: OsTheme.build(OsPalette.dark),
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => Column(
+              children: [
+                TextButton(
+                  onPressed: () => showGoingToSleepSheet(ctx, controller: controller),
+                  child: const Text('Open Bedtime'),
+                ),
+                TextButton(
+                  onPressed: () => showWakeCheckinSheet(
+                    ctx,
+                    controller: controller,
+                    session: ActiveSleepSession(
+                      targetDate: '2026-12-26',
+                      sleepStartIso: '2026-12-25T23:15:00.000Z',
+                      detectedWakeAt: DateTime(2026, 12, 26, 7, 0),
+                    ),
+                  ),
+                  child: const Text('Open Wake'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    // Open Going to Sleep sheet
+    await tester.tap(find.text('Open Bedtime'));
+    await tester.pumpAndSettle();
+    expect(find.text('Going to Sleep'), findsOneWidget);
+    expect(find.text('Now'), findsOneWidget);
+    expect(find.text('Pick time'), findsOneWidget);
+
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+
+    // Open Good Morning Wake Check-in sheet
+    await tester.tap(find.text('Open Wake'));
+    await tester.pumpAndSettle();
+    expect(find.text('How was your sleep?'), findsOneWidget);
+    expect(find.text('Phone pickup detected at 07:00'), findsOneWidget);
+    expect(find.text('Select quality to save'), findsOneWidget);
+
+    // Tap rating 4 ("Good") -> save CTA unlocks
+    await tester.tap(find.text('Good'));
+    await tester.pump();
+    expect(find.text('Log Sleep ✓'), findsOneWidget);
   });
 }

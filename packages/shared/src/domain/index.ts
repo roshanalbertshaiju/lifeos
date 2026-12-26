@@ -143,6 +143,105 @@ export function calculateSleepMinutes(
   return Math.round((end - start) / 60_000);
 }
 
+/**
+ * Encodes a local Date's wall-clock components (YYYY-MM-DD HH:mm) as UTC ISO
+ * so server-side analytics (`getUTCHours`) and all clients render identical wall-clock times.
+ */
+export function toWallClockUtcIso(localDate: Date): string {
+  const y = localDate.getFullYear();
+  const m = String(localDate.getMonth() + 1).padStart(2, '0');
+  const d = String(localDate.getDate()).padStart(2, '0');
+  const hh = String(localDate.getHours()).padStart(2, '0');
+  const mm = String(localDate.getMinutes()).padStart(2, '0');
+  return `${y}-${m}-${d}T${hh}:${mm}:00.000Z`;
+}
+
+/** Parses a wall-clock UTC ISO timestamp back into a local Date with identical clock fields. */
+export function parseWallClockUtcToLocal(iso: string | null | undefined): Date | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return new Date(
+    d.getUTCFullYear(),
+    d.getUTCMonth(),
+    d.getUTCDate(),
+    d.getUTCHours(),
+    d.getUTCMinutes(),
+    0,
+    0,
+  );
+}
+
+/**
+ * Computes the wake-up `daily_logs.date` (YYYY-MM-DD) for a bedtime.
+ * Evening bedtimes (12:00..23:59) belong to tomorrow's log; after-midnight bedtimes (00:00..11:59) belong to that calendar day.
+ */
+export function getSleepTargetDate(bedtimeLocal: Date): string {
+  const calDate = formatLocalIsoDate(bedtimeLocal);
+  return bedtimeLocal.getHours() >= 12 ? addDays(calDate, 1) : calDate;
+}
+
+/** Resolves a user-picked bedtime (HH:mm) to the closest local Date within ±12 hours of `now`. */
+export function resolveBedtimeLocal(now: Date, hour: number, minute: number): Date {
+  const candidate = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+    hour,
+    minute,
+    0,
+    0,
+  );
+  const diffMs = candidate.getTime() - now.getTime();
+  const twelveHoursMs = 12 * 60 * 60_000;
+  if (diffMs < -twelveHoursMs) {
+    candidate.setDate(candidate.getDate() + 1);
+  } else if (diffMs > twelveHoursMs) {
+    candidate.setDate(candidate.getDate() - 1);
+  }
+  return candidate;
+}
+
+/** Resolves a user-picked wake time (HH:mm) so it falls strictly after `bedtimeLocal`. */
+export function resolveWakeTimeLocal(
+  bedtimeLocal: Date,
+  hour: number,
+  minute: number,
+  anchorLocal: Date = new Date(),
+): Date {
+  const candidate = new Date(
+    anchorLocal.getFullYear(),
+    anchorLocal.getMonth(),
+    anchorLocal.getDate(),
+    hour,
+    minute,
+    0,
+    0,
+  );
+  while (candidate.getTime() <= bedtimeLocal.getTime()) {
+    candidate.setDate(candidate.getDate() + 1);
+  }
+  while (candidate.getTime() - bedtimeLocal.getTime() >= 24 * 60 * 60_000) {
+    candidate.setDate(candidate.getDate() - 1);
+  }
+  return candidate;
+}
+
+/** Determines whether an active sleep session is ready to auto-prompt the morning wake-up check-in. */
+export function shouldPromptMorningCheckin(
+  bedtimeLocal: Date,
+  targetDate: string,
+  now: Date = new Date(),
+  dayResetHour = 4,
+  minSleepMins = 180,
+): boolean {
+  const elapsedMins = Math.floor((now.getTime() - bedtimeLocal.getTime()) / 60_000);
+  if (elapsedMins < 30) return false;
+  if (elapsedMins >= minSleepMins) return true;
+  const logicalToday = getLogicalDate(now, dayResetHour);
+  return logicalToday >= targetDate && now.getHours() >= dayResetHour;
+}
+
 export function formatMinutesAsHm(totalMinutes: number | null | undefined): string {
   if (totalMinutes == null || totalMinutes < 0) return '—';
   const h = Math.floor(totalMinutes / 60);
