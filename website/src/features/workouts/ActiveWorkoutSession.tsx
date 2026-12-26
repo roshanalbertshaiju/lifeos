@@ -203,6 +203,8 @@ export function ActiveWorkoutSession({
 
   useEffect(() => {
     setSets(workout.sets);
+    setBwInput(workout.bodyweightKg != null ? String(workout.bodyweightKg) : '');
+    setNotes(workout.notes || '');
   }, [workout.id]);
 
   useEffect(() => {
@@ -218,8 +220,27 @@ export function ActiveWorkoutSession({
         window.clearTimeout(timer);
       }
       pendingSetTimersRef.current.clear();
+      // Flush pending debounced set edits on unmount so recent gym entries are never dropped
+      const pending = Array.from(pendingSetPayloadsRef.current.values());
+      pendingSetPayloadsRef.current.clear();
+      for (const s of pending) {
+        void api
+          .upsertWorkoutSet(workout.id, {
+            id: s.id,
+            exerciseId: s.exerciseId,
+            exerciseOrder: s.exerciseOrder,
+            setNo: s.setNo,
+            supersetGroup: s.supersetGroup,
+            weightKg: s.weightKg,
+            reps: s.reps,
+            durationSec: s.durationSec,
+            tag: s.tag,
+            completed: s.completed,
+          })
+          .catch(() => undefined);
+      }
     };
-  }, []);
+  }, [workout.id]);
 
   const exerciseMap = useMemo(() => new Map(exercises.map((e) => [e.id, e])), [exercises]);
 
@@ -373,8 +394,15 @@ export function ActiveWorkoutSession({
   };
 
   const handleDeleteSet = (setId: string) => {
+    // Cancel any pending debounced upsert for this set so it cannot re-insert after deletion
+    const pendingTimer = pendingSetTimersRef.current.get(setId);
+    if (pendingTimer !== undefined) {
+      window.clearTimeout(pendingTimer);
+      pendingSetTimersRef.current.delete(setId);
+    }
+    pendingSetPayloadsRef.current.delete(setId);
     setSets((prev) => prev.filter((s) => s.id !== setId));
-    void api.deleteWorkoutSet(workout.id, setId);
+    void api.deleteWorkoutSet(workout.id, setId).catch(() => undefined);
   };
 
   const handleAddExercise = () => {

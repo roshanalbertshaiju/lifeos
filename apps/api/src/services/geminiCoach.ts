@@ -18,6 +18,11 @@ import { getDb } from '../db/client.js';
 import { getOrCreateSettings } from '../routes/settings.js';
 import { buildDailyOsCoachContext, type CoachContextSummary } from './coachContext.js';
 import {
+  recordGeminiRateLimit,
+  recordGeminiUsage,
+  type CoachUsageDto,
+} from './aiUsage.js';
+import {
   executeCoachTaskTool,
   INTERACTIONS_TASK_TOOLS,
   LIVE_COACH_FUNCTION_DECLARATIONS,
@@ -43,6 +48,7 @@ export interface CoachStatusDto {
   liveVoices: readonly CoachLiveVoice[];
   mode: 'interactions' | 'unconfigured';
   suggestedPrompts: string[];
+  usage?: CoachUsageDto;
 }
 
 export interface CoachChatResult {
@@ -55,6 +61,7 @@ export interface CoachChatResult {
   suggestedFollowUps: string[];
   actions: CoachActionRecord[];
   mutatedTasks: boolean;
+  usage?: CoachUsageDto;
 }
 
 export interface CoachLiveTokenResult {
@@ -66,6 +73,7 @@ export interface CoachLiveTokenResult {
   expiresAt: string;
   contextDate: string;
   contextSummary: CoachContextSummary;
+  usage?: CoachUsageDto;
 }
 
 export interface CoachModelCallParams {
@@ -84,6 +92,12 @@ export interface CoachModelCallOutput {
   model?: string;
   actions?: CoachActionRecord[];
   mutatedTasks?: boolean;
+  usage?: {
+    requests?: number;
+    inputTokens?: number;
+    outputTokens?: number;
+    totalTokens?: number;
+  };
 }
 
 export interface CoachLiveTokenCallParams {
@@ -210,6 +224,7 @@ async function defaultModelRunner(params: CoachModelCallParams): Promise<CoachMo
     ...FALLBACK_GEMINI_MODELS.filter((m) => m !== params.model),
   ];
 
+  let hasMutatedInAnyAttempt = false;
   const callInteractions = async (modelName: string, usePreviousId: boolean) => {
     const initialInput = usePreviousId
       ? params.message
@@ -217,12 +232,18 @@ async function defaultModelRunner(params: CoachModelCallParams): Promise<CoachMo
 
     const actions: CoachActionRecord[] = [];
     let mutatedTasks = false;
+    let hasMutatedInLoop = false;
+    let endedWithPendingCalls = false;
     let prevId: string | undefined = usePreviousId
       ? (params.previousInteractionId ?? undefined)
       : undefined;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let nextInput: any = initialInput;
     let interaction: Awaited<ReturnType<typeof ai.interactions.create>> | null = null;
+    let apiRequests = 0;
+    let inputTokens = 0;
+    let outputTokens = 0;
+    let totalTokens = 0;
 
     const validToolNames = new Set<string>(COACH_TASK_TOOL_NAMES);
 
@@ -238,6 +259,15 @@ async function defaultModelRunner(params: CoachModelCallParams): Promise<CoachMo
           max_output_tokens: 800,
         },
       });
+      apiRequests++;
+      const hopUsage = interaction.usage;
+      if (hopUsage) {
+        const inTok = hopUsage.total_input_tokens ?? 0;
+        const outTok = hopUsage.total_output_tokens ?? 0;
+        inputTokens += inTok;
+        outputTokens += outTok;
+        totalTokens += hopUsage.total_tokens ?? inTok + outTok;
+      }
 
       const steps = Array.isArray(interaction.steps) ? interaction.steps : [];
       const fnCalls = steps.filter(
@@ -246,9 +276,11 @@ async function defaultModelRunner(params: CoachModelCallParams): Promise<CoachMo
       );
 
       if (fnCalls.length === 0) {
+        endedWithPendingCalls = false;
         break;
       }
 
+      endedWithPendingCalls = true;
       const resultSteps = [];
       for (const call of fnCalls) {
         if (!validToolNames.has(call.name)) {
@@ -262,25 +294,45 @@ async function defaultModelRunner(params: CoachModelCallParams): Promise<CoachMo
           continue;
         }
 
-        const exec = await executeCoachTaskTool({
-          userId: params.userId,
-          name: call.name as CoachTaskToolName,
-          args: call.arguments ?? {},
-          date: params.date,
-        });
-        if (exec.mutatedTasks) mutatedTasks = true;
-        actions.push({
-          tool: call.name as CoachTaskToolName,
-          ok: exec.ok,
-          summary: exec.summary,
-        });
-        resultSteps.push({
-          type: 'function_result' as const,
-          call_id: call.id,
-          name: call.name,
-          is_error: !exec.ok,
-          result: JSON.stringify(exec.result),
-        });
+        try {
+          const exec = await executeCoachTaskTool({
+            userId: params.userId,
+            name: call.name as CoachTaskToolName,
+            args: call.arguments ?? {},
+            date: params.date,
+          });
+          if (exec.mutatedTasks) {
+            mutatedTasks = true;
+            hasMutatedInLoop = true;
+            hasMutatedInAnyAttempt = true;
+          }
+          actions.push({
+            tool: call.name as CoachTaskToolName,
+            ok: exec.ok,
+            summary: exec.summary,
+          });
+          resultSteps.push({
+            type: 'function_result' as const,
+            call_id: call.id,
+            name: call.name,
+            is_error: !exec.ok,
+            result: JSON.stringify(exec.result),
+          });
+        } catch (toolErr) {
+          const message = toolErr instanceof Error ? toolErr.message : 'Tool execution failed';
+          actions.push({
+            tool: call.name as CoachTaskToolName,
+            ok: false,
+            summary: message,
+          });
+          resultSteps.push({
+            type: 'function_result' as const,
+            call_id: call.id,
+            name: call.name,
+            is_error: true,
+            result: JSON.stringify({ error: message }),
+          });
+        }
       }
 
       prevId = interaction.id ?? undefined;
@@ -298,10 +350,17 @@ async function defaultModelRunner(params: CoachModelCallParams): Promise<CoachMo
 
     return {
       text,
-      interactionId: interaction?.id ?? null,
+      interactionId: endedWithPendingCalls ? null : (interaction?.id ?? null),
       model: modelName,
       actions,
       mutatedTasks,
+      usage: {
+        requests: Math.max(1, apiRequests),
+        inputTokens,
+        outputTokens,
+        totalTokens,
+      },
+      __hasMutated: hasMutatedInLoop,
     };
   };
 
@@ -313,22 +372,46 @@ async function defaultModelRunner(params: CoachModelCallParams): Promise<CoachMo
     try {
       if (canUsePrevId) {
         try {
-          return await callInteractions(modelName, true);
+          const res = await callInteractions(modelName, true);
+          return {
+            text: res.text,
+            interactionId: res.interactionId,
+            model: res.model,
+            actions: res.actions,
+            mutatedTasks: res.mutatedTasks,
+            usage: res.usage,
+          };
         } catch (err) {
           const status = (err as { status?: number })?.status;
-          if (status === 400 || status === 404) {
-            return await callInteractions(modelName, false);
+          if (!hasMutatedInAnyAttempt && (status === 400 || status === 404)) {
+            const res = await callInteractions(modelName, false);
+            return {
+              text: res.text,
+              interactionId: res.interactionId,
+              model: res.model,
+              actions: res.actions,
+              mutatedTasks: res.mutatedTasks,
+              usage: res.usage,
+            };
           }
           throw err;
         }
       }
-      return await callInteractions(modelName, false);
+      const res = await callInteractions(modelName, false);
+      return {
+        text: res.text,
+        interactionId: res.interactionId,
+        model: res.model,
+        actions: res.actions,
+        mutatedTasks: res.mutatedTasks,
+        usage: res.usage,
+      };
     } catch (err) {
       lastErr = err;
       const status = (err as { status?: number })?.status;
       const msg = err instanceof Error ? err.message : String(err);
       const isTransientDemand = status === 503 || status === 429 || msg.includes('503') || msg.includes('high demand');
-      if (isTransientDemand && i < candidateModels.length - 1) {
+      if (!hasMutatedInAnyAttempt && isTransientDemand && i < candidateModels.length - 1) {
         console.warn(`[coach] ${modelName} unavailable (${status ?? 'transient'}), falling back to ${candidateModels[i + 1]}`);
         continue;
       }
@@ -393,9 +476,21 @@ export async function runCoachChat(params: {
     });
 
     const mutatedTasks = Boolean(result.mutatedTasks);
-    const finalSummary = mutatedTasks
-      ? (await buildDailyOsCoachContext(params.userId, context.date, { bypassCache: true })).summary
-      : context.summary;
+    const [finalSummary, usage] = await Promise.all([
+      mutatedTasks
+        ? buildDailyOsCoachContext(params.userId, context.date, { bypassCache: true }).then(
+            (ctx) => ctx.summary,
+          )
+        : Promise.resolve(context.summary),
+      recordGeminiUsage({
+        userId: params.userId,
+        date: context.date,
+        requests: result.usage?.requests ?? 1,
+        inputTokens: result.usage?.inputTokens ?? 0,
+        outputTokens: result.usage?.outputTokens ?? 0,
+        totalTokens: result.usage?.totalTokens ?? 0,
+      }).catch(() => undefined),
+    ]);
 
     return {
       reply: result.text,
@@ -407,6 +502,7 @@ export async function runCoachChat(params: {
       suggestedFollowUps: buildSuggestedFollowUps(finalSummary),
       actions: result.actions ?? [],
       mutatedTasks,
+      usage,
     };
   } catch (err) {
     if (err instanceof CoachServiceError) throw err;
@@ -418,6 +514,7 @@ export async function runCoachChat(params: {
       );
     }
     if (status === 429) {
+      await recordGeminiRateLimit(params.userId, context.date).catch(() => undefined);
       throw new CoachServiceError(
         'Gemini rate limit reached. Please wait a moment and try again.',
         429,
@@ -569,8 +666,6 @@ export async function createCoachLiveSessionToken(params: {
     params.history ?? [],
     ritualMode,
   );
-  const runner = customTestRunner ? undefined : undefined;
-  void runner;
   const liveRunner = customLiveTokenRunner ?? defaultLiveTokenRunner;
 
   try {
@@ -582,6 +677,12 @@ export async function createCoachLiveSessionToken(params: {
       newSessionExpireTime,
     });
 
+    const usage = await recordGeminiUsage({
+      userId: params.userId,
+      date: context.date,
+      requests: 1,
+    }).catch(() => undefined);
+
     return {
       token: result.token,
       model: result.model ?? model,
@@ -591,6 +692,7 @@ export async function createCoachLiveSessionToken(params: {
       expiresAt: expireTime,
       contextDate: context.date,
       contextSummary: context.summary,
+      usage,
     };
   } catch (err) {
     if (err instanceof CoachServiceError) throw err;
@@ -602,6 +704,7 @@ export async function createCoachLiveSessionToken(params: {
       );
     }
     if (status === 429) {
+      await recordGeminiRateLimit(params.userId, context.date).catch(() => undefined);
       throw new CoachServiceError(
         'Gemini rate limit reached. Please wait a moment and try again.',
         429,
@@ -643,16 +746,27 @@ async function runSingleShotTextPrompt(
   systemInstruction: string,
   userPrompt: string,
   maxOutputTokens = 320,
+  usageCtx?: { userId: string; date?: string },
 ): Promise<string | null> {
   if (customTestRunner) {
     const out = await customTestRunner({
-      userId: 'system',
-      date: '',
+      userId: usageCtx?.userId ?? 'system',
+      date: usageCtx?.date ?? '',
       model: getGeminiModel(),
       systemInstruction,
       message: userPrompt,
       history: [],
     });
+    if (usageCtx) {
+      await recordGeminiUsage({
+        userId: usageCtx.userId,
+        date: usageCtx.date,
+        requests: out.usage?.requests ?? 1,
+        inputTokens: out.usage?.inputTokens ?? 0,
+        outputTokens: out.usage?.outputTokens ?? 0,
+        totalTokens: out.usage?.totalTokens ?? 0,
+      }).catch(() => undefined);
+    }
     return out.text?.trim() || null;
   }
 
@@ -674,10 +788,26 @@ async function runSingleShotTextPrompt(
           max_output_tokens: maxOutputTokens,
         },
       });
+      if (usageCtx) {
+        const u = interaction.usage;
+        const inTok = u?.total_input_tokens ?? 0;
+        const outTok = u?.total_output_tokens ?? 0;
+        await recordGeminiUsage({
+          userId: usageCtx.userId,
+          date: usageCtx.date,
+          requests: 1,
+          inputTokens: inTok,
+          outputTokens: outTok,
+          totalTokens: u?.total_tokens ?? inTok + outTok,
+        }).catch(() => undefined);
+      }
       const text = interaction?.output_text?.trim();
       if (text) return text;
     } catch (err) {
       const status = (err as { status?: number })?.status;
+      if (status === 429 && usageCtx) {
+        await recordGeminiRateLimit(usageCtx.userId, usageCtx.date).catch(() => undefined);
+      }
       if (status === 429 || status === 503) continue;
       console.warn(`[coach/brief] ${modelName} failed:`, err instanceof Error ? err.message : err);
       break;
@@ -799,7 +929,10 @@ export async function generateDailyMorningBrief(params: {
       `No markdown fences or extra commentary. Ground strictly in the snapshot.`,
     ].join('\n');
 
-    const raw = await runSingleShotTextPrompt(context.systemPrompt, prompt, 280);
+    const raw = await runSingleShotTextPrompt(context.systemPrompt, prompt, 280, {
+      userId: params.userId,
+      date,
+    });
     const parsed = raw ? parseJsonObjectFromText(raw) : null;
     const headline = typeof parsed?.headline === 'string' ? parsed.headline.trim().slice(0, 140) : '';
     const advice = typeof parsed?.advice === 'string' ? parsed.advice.trim().slice(0, 200) : '';
@@ -836,22 +969,25 @@ export async function generateDailyMorningBrief(params: {
 
   const finalBrief = brief ?? buildFallbackBrief();
 
-  const now = new Date();
-  await db
-    .insert(dailyLogs)
-    .values({
-      userId: params.userId,
-      date,
-      morningBriefJson: finalBrief,
-      updatedAt: now,
-    })
-    .onConflictDoUpdate({
-      target: [dailyLogs.userId, dailyLogs.date],
-      set: {
+  // Only persist AI-generated briefs so transient Gemini outages never lock in heuristic output all day
+  if (finalBrief.source === 'ai') {
+    const now = new Date();
+    await db
+      .insert(dailyLogs)
+      .values({
+        userId: params.userId,
+        date,
         morningBriefJson: finalBrief,
         updatedAt: now,
-      },
-    });
+      })
+      .onConflictDoUpdate({
+        target: [dailyLogs.userId, dailyLogs.date],
+        set: {
+          morningBriefJson: finalBrief,
+          updatedAt: now,
+        },
+      });
+  }
 
   return finalBrief;
 }

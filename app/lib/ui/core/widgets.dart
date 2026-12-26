@@ -219,7 +219,7 @@ class MonochromeProgressBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = OsPalette.of(context);
-    final clamped = value.clamp(0.0, 1.0);
+    final clamped = value.isFinite ? value.clamp(0.0, 1.0) : 0.0;
     return Container(
       height: height,
       decoration: BoxDecoration(
@@ -229,7 +229,9 @@ class MonochromeProgressBar extends StatelessWidget {
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final width = constraints.maxWidth * clamped;
+          final width = constraints.hasBoundedWidth && constraints.maxWidth.isFinite
+              ? constraints.maxWidth * clamped
+              : 0.0;
           return Align(
             alignment: Alignment.centerLeft,
             child: AnimatedContainer(
@@ -313,12 +315,16 @@ class PrimarySilverButton extends StatelessWidget {
                 Icon(icon, size: compact ? 14 : 15, color: p.chromeInk),
                 const SizedBox(width: 6),
               ],
-              Text(
-                loading ? 'Working...' : label,
-                style: TextStyle(
-                  fontSize: compact ? 12 : 13,
-                  fontWeight: FontWeight.w600,
-                  color: p.chromeInk,
+              Flexible(
+                child: Text(
+                  loading ? 'Working...' : label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: compact ? 12 : 13,
+                    fontWeight: FontWeight.w600,
+                    color: p.chromeInk,
+                  ),
                 ),
               ),
             ],

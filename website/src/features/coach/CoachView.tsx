@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { COACH_LIVE_VOICES, type CoachLiveRitualMode } from '@daily-os/shared';
-import { api, type CoachActionDto, type CoachContextSummaryDto } from '@/lib/api';
+import { api, type CoachActionDto, type CoachContextSummaryDto, type CoachUsageDto } from '@/lib/api';
 import type { LiveTranscriptTurn } from '@/lib/geminiLive';
 import { ObsidianTile } from '@/components/ObsidianTile';
 import { LiveTalkPanel } from './LiveTalkPanel';
@@ -144,6 +144,7 @@ export function CoachView({
   const [input, setInput] = useState('');
   const [interactionId, setInteractionId] = useState<string | null>(null);
   const [contextSummary, setContextSummary] = useState<CoachContextSummaryDto | null>(null);
+  const [usageOverride, setUsageOverride] = useState<CoachUsageDto | null>(null);
   const [followUps, setFollowUps] = useState<string[]>([]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -179,7 +180,8 @@ export function CoachView({
   const handleCloseLiveTalk = useCallback(() => {
     setLiveTalkOpen(false);
     setActiveRitualMode('freeform');
-  }, []);
+    void queryClient.invalidateQueries({ queryKey: ['coach-status', currentDate] });
+  }, [queryClient, currentDate]);
 
   const handleLiveTranscriptCommit = useCallback((turns: LiveTranscriptTurn[]) => {
     if (turns.length === 0) return;
@@ -288,6 +290,9 @@ export function CoachView({
       abortControllerRef.current = null;
       setInteractionId(res.interactionId);
       setContextSummary(res.contextSummary);
+      if (res.usage) {
+        setUsageOverride(res.usage);
+      }
       setFollowUps(res.suggestedFollowUps);
       if (res.mutatedTasks) {
         void queryClient.invalidateQueries({ queryKey: ['today'] });
@@ -323,6 +328,7 @@ export function CoachView({
         abortControllerRef.current = null;
         setIsGenerating(false);
         setErrorMsg(err instanceof Error ? err.message : 'Unable to reach Gemini Coach.');
+        void queryClient.invalidateQueries({ queryKey: ['coach-status', currentDate] });
       }
     }
   };
@@ -444,6 +450,18 @@ export function CoachView({
   const modelName = statusQuery.data?.model || 'gemini-4-hydrogen';
   const liveModelName = statusQuery.data?.liveModel || 'gemini-4-live';
   const liveVoices = statusQuery.data?.liveVoices ?? COACH_LIVE_VOICES;
+  const coachUsage =
+    usageOverride && usageOverride.date === currentDate
+      ? usageOverride
+      : (statusQuery.data?.usage ?? null);
+  const usageFillColor =
+    coachUsage?.status === 'exhausted' || coachUsage?.status === 'critical'
+      ? '#ef4444'
+      : coachUsage?.status === 'warning'
+        ? '#f59e0b'
+        : 'var(--os-signal)';
+  const formatCompactTokens = (n: number) =>
+    n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : `${n}`;
   const liveHistoryPayload = useMemo(
     () => messages.slice(-10).map((m) => ({ role: m.role, content: m.content })),
     [messages],
@@ -573,6 +591,49 @@ export function CoachView({
               {contextSummary && (
                 <span className="os-mono px-2 py-0.5 well" style={{ color: 'var(--os-ink-muted)' }}>
                   Workouts: {contextSummary.recentWorkouts} · Vault: {contextSummary.pinnedNotes} pinned
+                </span>
+              )}
+              {coachUsage && (
+                <span
+                  className="os-mono px-2 py-0.5 well inline-flex items-center gap-2"
+                  title={
+                    coachUsage.rateLimited
+                      ? `Gemini rate limit reached (${coachUsage.requestsUsed}/${coachUsage.requestLimit} requests · ${formatCompactTokens(coachUsage.totalTokens)}/${formatCompactTokens(coachUsage.tokenLimit)} tokens today)`
+                      : `Daily Gemini usage: ${coachUsage.usedPercent}% used (${coachUsage.remainingPercent}% left) · ${coachUsage.requestsUsed}/${coachUsage.requestLimit} requests · ${formatCompactTokens(coachUsage.totalTokens)}/${formatCompactTokens(coachUsage.tokenLimit)} tokens today`
+                  }
+                  style={{
+                    color:
+                      coachUsage.status === 'exhausted' || coachUsage.status === 'critical'
+                        ? '#ef4444'
+                        : coachUsage.status === 'warning'
+                          ? '#f59e0b'
+                          : 'var(--os-ink-secondary)',
+                    borderColor:
+                      coachUsage.status === 'exhausted' || coachUsage.status === 'critical'
+                        ? 'rgba(239, 68, 68, 0.45)'
+                        : coachUsage.status === 'warning'
+                          ? 'rgba(245, 158, 11, 0.4)'
+                          : undefined,
+                  }}
+                >
+                  <span>
+                    {coachUsage.rateLimited ? 'AI Limit' : 'AI Usage'}: {coachUsage.usedPercent}%
+                  </span>
+                  <span
+                    className="w-12 h-1.5 rounded-full overflow-hidden inline-block"
+                    style={{ background: 'var(--os-border-strong)' }}
+                  >
+                    <span
+                      className="block h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${Math.max(coachUsage.usedPercent > 0 ? 6 : 0, Math.min(100, coachUsage.usedPercent))}%`,
+                        background: usageFillColor,
+                      }}
+                    />
+                  </span>
+                  <span className="hidden sm:inline" style={{ color: 'var(--os-ink-dim)' }}>
+                    {coachUsage.requestsUsed}/{coachUsage.requestLimit}
+                  </span>
                 </span>
               )}
             </div>

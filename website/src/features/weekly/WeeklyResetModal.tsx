@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AudioLines, Check, Plus, Sparkles, X } from 'lucide-react';
@@ -45,8 +45,15 @@ export function WeeklyResetModal({
     }
   }, [open]);
 
+  const initializedWeekRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (!open || !data) return;
+    if (!open) {
+      initializedWeekRef.current = null;
+      return;
+    }
+    if (!data || initializedWeekRef.current === data.weekKey) return;
+    initializedWeekRef.current = data.weekKey;
     setTopWin(data.topWin || data.reflections[0]?.win || '');
     setTopBlocker(data.topBlocker || data.reflections.find((r) => r.blocker)?.blocker || '');
     const initialPrune: Record<string, PruneAction> = {};
@@ -95,7 +102,7 @@ export function WeeklyResetModal({
   const handleSeal = () => {
     if (!data || commitMutation.isPending) return;
     const pendingDraft = targetDraft.trim();
-    const finalTargets = pendingDraft ? [...newTargets, pendingDraft] : newTargets;
+    const finalTargets = (pendingDraft ? [...newTargets, pendingDraft] : newTargets).slice(0, 6);
     commitMutation.mutate({
       weekKey: data.weekKey,
       nextWeekKey: data.nextWeekKey,

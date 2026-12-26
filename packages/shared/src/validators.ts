@@ -1,6 +1,28 @@
 import { z } from 'zod';
 
-export const isoDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD');
+export const isoDateSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD')
+  .refine((val) => {
+    const [y, m, d] = val.split('-').map(Number);
+    if (!y || !m || !d) return false;
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    return (
+      dt.getUTCFullYear() === y &&
+      dt.getUTCMonth() === m - 1 &&
+      dt.getUTCDate() === d
+    );
+  }, 'Invalid calendar date');
+
+export const isoMonthSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}$/, 'Expected YYYY-MM')
+  .refine((val) => {
+    const [y, m] = val.split('-').map(Number);
+    return Boolean(y && m && m >= 1 && m <= 12);
+  }, 'Invalid calendar month');
+
+export const uuidSchema = z.string().uuid();
 
 export const updateSettingsSchema = z.object({
   dayResetHour: z.number().int().min(0).max(12).optional(),
@@ -32,7 +54,7 @@ export const createHabitSchema = z.object({
   name: z.string().trim().min(1).max(120),
   groupName: z.string().trim().min(1).max(60).default('Daily'),
   type: z.enum(['binary', 'numeric']).default('binary'),
-  targetValue: z.number().positive().default(1),
+  targetValue: z.number().positive().max(999999.99).default(1),
   unit: z.string().max(24).default(''),
   scheduleDays: z.array(z.number().int().min(1).max(7)).min(1).default([1, 2, 3, 4, 5, 6, 7]),
   targetPerWeek: z.number().int().min(1).max(7).nullable().optional(),
@@ -40,13 +62,13 @@ export const createHabitSchema = z.object({
   position: z.number().optional(),
 });
 
-export const updateHabitSchema = createHabitSchema.partial().extend({
+export const updateHabitSchema = createHabitSchema.omit({ id: true }).partial().extend({
   active: z.boolean().optional(),
 });
 
 export const upsertHabitLogSchema = z.object({
   date: isoDateSchema,
-  value: z.number().min(0).optional(),
+  value: z.number().min(0).max(999999.99).optional(),
   completed: z.boolean().optional(),
 });
 
@@ -59,7 +81,7 @@ export const createProjectSchema = z.object({
   notesMd: z.string().optional().default(''),
 });
 
-export const updateProjectSchema = createProjectSchema.partial();
+export const updateProjectSchema = createProjectSchema.omit({ id: true }).partial();
 
 export const createTaskSchema = z.object({
   id: z.string().uuid().optional(),
@@ -159,7 +181,7 @@ export const createLibraryItemSchema = z.object({
   finishedAt: isoDateSchema.nullable().optional(),
 });
 
-export const updateLibraryItemSchema = createLibraryItemSchema.partial();
+export const updateLibraryItemSchema = createLibraryItemSchema.omit({ id: true }).partial();
 
 export const updateLibraryProgressSchema = z.object({
   delta: z.number().int().optional(),
@@ -176,7 +198,7 @@ export const createVaultNoteSchema = z.object({
   pinned: z.boolean().optional().default(false),
 });
 
-export const updateVaultNoteSchema = createVaultNoteSchema.partial();
+export const updateVaultNoteSchema = createVaultNoteSchema.omit({ id: true }).partial();
 
 export const createFocusSessionSchema = z.object({
   id: z.string().uuid().optional(),

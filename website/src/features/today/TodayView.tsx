@@ -120,16 +120,22 @@ export function TodayView({
       if (ctx?.prev) queryClient.setQueryData(todayKey, ctx.prev);
     },
     onSuccess: (res) => {
-      queryClient.setQueryData<TodayPayloadDto>(todayKey, (cur) =>
-        cur
-          ? {
-              ...cur,
-              dailyLog: res.dailyLog,
-              screenTime: { ...cur.screenTime, totalMins: res.dailyLog.phoneMinsManual },
-              latestBodyweightKg: res.dailyLog.bodyweightKg ?? cur.latestBodyweightKg,
-            }
-          : cur,
-      );
+      // Preserve existing cached fields when offline-queued fallback returns partial defaults
+      if (!res.offlineQueued) {
+        queryClient.setQueryData<TodayPayloadDto>(todayKey, (cur) =>
+          cur
+            ? {
+                ...cur,
+                dailyLog: res.dailyLog,
+                screenTime:
+                  cur.screenTime.source === 'manual'
+                    ? { ...cur.screenTime, totalMins: res.dailyLog.phoneMinsManual }
+                    : cur.screenTime,
+                latestBodyweightKg: res.dailyLog.bodyweightKg ?? cur.latestBodyweightKg,
+              }
+            : cur,
+        );
+      }
       void queryClient.invalidateQueries({ queryKey: ['calendar'] });
       void queryClient.invalidateQueries({ queryKey: ['day-dossier', date] });
     },
@@ -264,7 +270,13 @@ export function TodayView({
         let nextTop3 = prev.top3.map(applyPatch);
         let nextToday = prev.todayTasks.map(applyPatch);
 
-        if ('isTop3' in patch) {
+        const removingFromToday =
+          patch.status === 'dropped' || patch.scheduledDate === null;
+
+        if (removingFromToday) {
+          nextTop3 = nextTop3.filter((t) => t.id !== taskId);
+          nextToday = nextToday.filter((t) => t.id !== taskId);
+        } else if ('isTop3' in patch) {
           if (patch.isTop3 === true) {
             const target = prev.todayTasks.find((t) => t.id === taskId);
             if (target && prev.top3.length < 3) {

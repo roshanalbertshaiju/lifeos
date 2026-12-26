@@ -12,7 +12,8 @@ import {
   signOutSupabase,
   syncCachedSession,
 } from '@/lib/supabase';
-import { useOfflineSync } from '@/lib/offlineQueue';
+import { clearOfflineQueue, useOfflineSync } from '@/lib/offlineQueue';
+import { del } from 'idb-keyval';
 import { AppShell, type NavTab } from '@/components/AppShell';
 import { GlobalFocusPill } from '@/components/GlobalFocusPill';
 import { FocusZenOverlay } from '@/features/today/FocusZenOverlay';
@@ -128,14 +129,23 @@ export function App() {
       return;
     }
     let active = true;
-    void supabase.auth.getSession().then(({ data }) => {
-      if (!active) return;
-      const nextSession = data.session ?? null;
-      syncCachedSession(nextSession);
-      lastUserIdRef.current = nextSession?.user.id ?? null;
-      setSession(nextSession);
-      setAuthReady(true);
-    });
+    void supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!active) return;
+        const nextSession = data.session ?? null;
+        syncCachedSession(nextSession);
+        lastUserIdRef.current = nextSession?.user.id ?? null;
+        setSession(nextSession);
+        setAuthReady(true);
+      })
+      .catch(() => {
+        if (!active) return;
+        syncCachedSession(null);
+        lastUserIdRef.current = null;
+        setSession(null);
+        setAuthReady(true);
+      });
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, nextSession) => {
@@ -143,8 +153,17 @@ export function App() {
       setSession(nextSession);
       setAuthReady(true);
       const nextUserId = nextSession?.user.id ?? null;
-      // Only invalidate cached queries when the authenticated user actually changes
-      if (event === 'SIGNED_OUT' || (event === 'SIGNED_IN' && nextUserId !== lastUserIdRef.current)) {
+      if (event === 'SIGNED_OUT') {
+        lastUserIdRef.current = null;
+        queryClient.clear();
+        void del('daily-os-query-cache-v1').catch(() => undefined);
+        void clearOfflineQueue().catch(() => undefined);
+        try {
+          localStorage.removeItem('daily-os-focus-timer-v1');
+        } catch {
+          // ignore storage errors
+        }
+      } else if (event === 'SIGNED_IN' && nextUserId !== lastUserIdRef.current) {
         lastUserIdRef.current = nextUserId;
         void queryClient.invalidateQueries();
       } else {
@@ -176,7 +195,7 @@ export function App() {
     }
     if (isOnline && flushedForUserRef.current !== uid) {
       flushedForUserRef.current = uid;
-      void flushNow();
+      void flushNow().catch(() => undefined);
     }
   }, [session?.user.id, isOnline, flushNow]);
 
@@ -317,7 +336,7 @@ export function App() {
         authMode={healthQuery.data?.authMode}
         driver={healthQuery.data?.driver}
         userEmail={session?.user.email ?? null}
-        onSignOut={session ? () => void signOutSupabase() : undefined}
+        onSignOut={session ? () => void signOutSupabase().catch(() => undefined) : undefined}
         isOnline={isOnline}
         pendingSyncCount={pendingCount}
         isSyncing={isSyncing}
@@ -376,6 +395,7 @@ export function App() {
             onNavigate={setActiveTab}
             onOpenShutdown={() => setShutdownOpen(true)}
             onStartLiveTalk={() => {
+              setCoachLiveRitual('freeform');
               setOpenCoachLive(true);
               setActiveTab('coach');
             }}

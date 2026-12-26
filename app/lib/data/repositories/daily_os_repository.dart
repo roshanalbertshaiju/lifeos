@@ -270,25 +270,29 @@ ParsedQuickTask parseQuickTask(String raw, String currentDate) {
   String? scheduledDate;
   var isTop3 = false;
 
-  final tokens = raw.trim().split(RegExp(r'\s+'));
+  final tokens = raw.trim().split(RegExp(r'\s+')).where((t) => t.isNotEmpty);
   final kept = <String>[];
   for (final tok in tokens) {
-    if (tok.toLowerCase() == '!top3') {
+    final lower = tok.toLowerCase();
+    if (lower == '!top3' || lower == '!top') {
       isTop3 = true;
       scheduledDate ??= currentDate;
-    } else if (tok.startsWith('#') && tok.length > 1) {
+    } else if (RegExp(r'^#[a-zA-Z0-9_-]+$').hasMatch(tok)) {
       final tag = tok.substring(1);
       listName = '${tag[0].toUpperCase()}${tag.substring(1)}';
-    } else if (tok.toLowerCase() == '@today') {
+    } else if (lower == '@today') {
       scheduledDate = currentDate;
-    } else if (tok.toLowerCase() == '@tomorrow') {
+    } else if (lower == '@tomorrow' || lower == '@tmrw') {
       scheduledDate = DailyOsDate.addDays(currentDate, 1);
+    } else if (RegExp(r'^@\d{4}-\d{2}-\d{2}$').hasMatch(tok)) {
+      scheduledDate = tok.substring(1);
     } else {
       kept.add(tok);
     }
   }
+  final resolvedTitle = kept.join(' ').trim();
   return ParsedQuickTask(
-    title: kept.join(' ').trim(),
+    title: resolvedTitle.isNotEmpty ? resolvedTitle : raw.trim(),
     listName: listName,
     scheduledDate: scheduledDate,
     isTop3: isTop3,
@@ -378,12 +382,13 @@ class DailyOsRepository {
   Future<({bool ok, String driver, String authMode, bool dbReachable, bool aiConfigured})>
       getHealth() async {
     final json = await _api.getJson('/health');
+    final ok = json['ok'] == true;
     return (
-      ok: (json['ok'] ?? false) as bool,
+      ok: ok,
       driver: (json['driver'] ?? 'pglite').toString(),
       authMode: (json['authMode'] ?? 'dev-bypass').toString(),
-      dbReachable: (json['dbReachable'] ?? json['ok'] ?? false) as bool,
-      aiConfigured: (json['aiConfigured'] ?? false) as bool,
+      dbReachable: json['dbReachable'] is bool ? json['dbReachable'] as bool : ok,
+      aiConfigured: json['aiConfigured'] == true,
     );
   }
 
@@ -621,9 +626,10 @@ class DailyOsRepository {
   }
 
   Future<InsightsPayload> getInsights(String range, {String? exerciseId}) async {
+    final encodedRange = Uri.encodeQueryComponent(range);
     final qs = exerciseId != null && exerciseId.isNotEmpty
-        ? '?range=$range&exerciseId=${Uri.encodeQueryComponent(exerciseId)}'
-        : '?range=$range';
+        ? '?range=$encodedRange&exerciseId=${Uri.encodeQueryComponent(exerciseId)}'
+        : '?range=$encodedRange';
     final json = await _api.getJson('/insights$qs');
     return InsightsPayload.fromJson(json);
   }

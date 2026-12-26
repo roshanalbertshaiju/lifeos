@@ -9,6 +9,7 @@ import {
   updateTargetSchema,
 } from '@daily-os/shared';
 import { getDb } from '../db/client.js';
+import { isPgErrorCode, parseJsonBody, parseUuidParam } from '../lib/http.js';
 import type { AuthVariables } from '../middleware/auth.js';
 import { getOrCreateSettings } from './settings.js';
 
@@ -50,11 +51,10 @@ targetRoutes.get('/targets', async (c) => {
 
 targetRoutes.post('/targets', async (c) => {
   const userId = c.get('userId');
-  const body = await c.req.json();
-  const parsed = createTargetSchema.safeParse(body);
-  if (!parsed.success) {
-    return c.json({ error: 'Invalid target payload', issues: parsed.error.issues }, 400);
-  }
+  const parsed = await parseJsonBody(c, createTargetSchema, {
+    invalidMessage: 'Invalid target payload',
+  });
+  if (!parsed.ok) return parsed.response;
 
   const db = getDb();
   const d = parsed.data;
@@ -67,30 +67,38 @@ targetRoutes.post('/targets', async (c) => {
     position = Number(row?.maxPos ?? 0) + 1000;
   }
 
-  const [created] = await db
-    .insert(targets)
-    .values({
-      id: d.id,
-      userId,
-      title: d.title,
-      periodType: d.periodType,
-      periodKey: d.periodKey,
-      completed: d.completed,
-      position,
-    })
-    .returning();
+  try {
+    const [created] = await db
+      .insert(targets)
+      .values({
+        id: d.id,
+        userId,
+        title: d.title,
+        periodType: d.periodType,
+        periodKey: d.periodKey,
+        completed: d.completed,
+        position,
+      })
+      .returning();
 
-  return c.json({ target: created }, 201);
+    return c.json({ target: created }, 201);
+  } catch (err) {
+    if (isPgErrorCode(err, '23505')) {
+      return c.json({ error: 'Resource with this id already exists' }, 409);
+    }
+    throw err;
+  }
 });
 
 targetRoutes.patch('/targets/:id', async (c) => {
   const userId = c.get('userId');
-  const id = c.req.param('id');
-  const body = await c.req.json();
-  const parsed = updateTargetSchema.safeParse(body);
-  if (!parsed.success) {
-    return c.json({ error: 'Invalid target update payload', issues: parsed.error.issues }, 400);
-  }
+  const idRes = parseUuidParam(c, 'id');
+  if (!idRes.ok) return idRes.response;
+  const id = idRes.id;
+  const parsed = await parseJsonBody(c, updateTargetSchema, {
+    invalidMessage: 'Invalid target update payload',
+  });
+  if (!parsed.ok) return parsed.response;
 
   const db = getDb();
   const [updated] = await db
@@ -105,7 +113,9 @@ targetRoutes.patch('/targets/:id', async (c) => {
 
 targetRoutes.delete('/targets/:id', async (c) => {
   const userId = c.get('userId');
-  const id = c.req.param('id');
+  const idRes = parseUuidParam(c, 'id');
+  if (!idRes.ok) return idRes.response;
+  const id = idRes.id;
   const db = getDb();
 
   const [deleted] = await db

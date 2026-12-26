@@ -135,9 +135,21 @@ class _LiveTalkPanelState extends State<LiveTalkPanel> {
   void dispose() {
     _attemptSeq++;
     _clockTimer?.cancel();
-    unawaited(_service?.disconnect());
+    final svc = _service;
     _service = null;
-    _commitNewTurns();
+    if (svc != null) {
+      unawaited(svc.disconnect().catchError((_) {}));
+    }
+    // Never synchronously call parent setState() during dispose (widget tree is locked)
+    final fresh = _turns.where((t) => !_committedTurnIds.contains(t.id)).toList();
+    if (fresh.isNotEmpty) {
+      for (final t in fresh) {
+        _committedTurnIds.add(t.id);
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        widget.onTranscriptCommit(fresh);
+      });
+    }
     _nudgeCtrl.dispose();
     _transcriptScroll.dispose();
     super.dispose();
@@ -210,7 +222,7 @@ class _LiveTalkPanelState extends State<LiveTalkPanel> {
         _scrollTranscript();
       },
       onTurn: (turn) {
-        if (!mounted) return;
+        if (!mounted || seq != _attemptSeq) return;
         setState(() => _turns.add(turn));
         _scrollTranscript();
       },
@@ -220,8 +232,9 @@ class _LiveTalkPanelState extends State<LiveTalkPanel> {
       },
       onToolCall: _handleToolCall,
       onAutoHangup: () {
+        if (!mounted || seq != _attemptSeq) return;
         _commitNewTurns();
-        if (mounted) widget.onClose();
+        widget.onClose();
       },
       onNotice: (msg) {
         if (!mounted || seq != _attemptSeq) return;
@@ -268,7 +281,9 @@ class _LiveTalkPanelState extends State<LiveTalkPanel> {
         service.sendText(kickoff);
       }
     } catch (e) {
-      await service.disconnect();
+      try {
+        await service.disconnect();
+      } catch (_) {}
       if (!mounted || seq != _attemptSeq) return;
       setState(() {
         _error = e.toString().replaceFirst('Exception: ', '');
@@ -362,7 +377,9 @@ class _LiveTalkPanelState extends State<LiveTalkPanel> {
       text: (rawArgs['scheduledDate'] ?? (tool == 'create_task' ? 'today' : '')).toString(),
     );
     var listName = (rawArgs['listName'] ?? (tool == 'create_task' ? 'Inbox' : '')).toString();
-    var status = (rawArgs['status'] ?? '').toString();
+    const allowedStatuses = ['', 'done', 'todo', 'dropped'];
+    final rawStatus = (rawArgs['status'] ?? '').toString();
+    var status = allowedStatuses.contains(rawStatus) ? rawStatus : '';
     var top3Mode = rawArgs['isTop3'] is bool
         ? ((rawArgs['isTop3'] as bool) ? 'true' : 'false')
         : (tool == 'create_task' ? 'false' : 'keep');
@@ -767,7 +784,13 @@ class _LiveTalkPanelState extends State<LiveTalkPanel> {
         out['scheduledDate'] = schedCtrl.text.trim().isEmpty ? 'today' : schedCtrl.text.trim();
         out['isTop3'] = top3Mode == 'true';
       } else if (tool == 'update_task') {
-        if (taskTitleCtrl.text.trim().isNotEmpty) out['taskTitle'] = taskTitleCtrl.text.trim();
+        final nextTitle = taskTitleCtrl.text.trim();
+        if (nextTitle.isNotEmpty) {
+          if (nextTitle != (rawArgs['taskTitle'] ?? '').toString().trim()) {
+            out.remove('taskId');
+          }
+          out['taskTitle'] = nextTitle;
+        }
         if (newTitleCtrl.text.trim().isNotEmpty) {
           out['newTitle'] = newTitleCtrl.text.trim();
         } else {
@@ -784,16 +807,31 @@ class _LiveTalkPanelState extends State<LiveTalkPanel> {
           out.remove('scheduledDate');
         }
       } else if (tool == 'delete_task') {
-        if (taskTitleCtrl.text.trim().isNotEmpty) out['taskTitle'] = taskTitleCtrl.text.trim();
+        final nextTitle = taskTitleCtrl.text.trim();
+        if (nextTitle.isNotEmpty) {
+          if (nextTitle != (rawArgs['taskTitle'] ?? '').toString().trim()) {
+            out.remove('taskId');
+          }
+          out['taskTitle'] = nextTitle;
+        }
       } else if (tool == 'create_habit') {
         out['name'] = habitNameCtrl.text.trim();
-        out['groupName'] = habitGroupCtrl.text.trim().isEmpty ? 'Supplements' : habitGroupCtrl.text.trim();
+        out['groupName'] = habitGroupCtrl.text.trim().isEmpty ? 'Daily' : habitGroupCtrl.text.trim();
         out['type'] = habitType;
       } else if (tool == 'log_habit') {
-        out['habitName'] = habitNameCtrl.text.trim();
+        final nextName = habitNameCtrl.text.trim();
+        if (nextName != (rawArgs['habitName'] ?? rawArgs['name'] ?? '').toString().trim()) {
+          out.remove('habitId');
+        }
+        out['habitName'] = nextName;
         out['completed'] = habitCompleted;
+        if (!habitCompleted) out.remove('value');
       } else if (tool == 'delete_habit') {
-        out['habitName'] = habitNameCtrl.text.trim();
+        final nextName = habitNameCtrl.text.trim();
+        if (nextName != (rawArgs['habitName'] ?? rawArgs['name'] ?? '').toString().trim()) {
+          out.remove('habitId');
+        }
+        out['habitName'] = nextName;
       } else if (tool == 'create_target') {
         out['title'] = titleCtrl.text.trim();
         out['periodType'] = targetPeriodType;
@@ -900,12 +938,26 @@ class _LiveTalkPanelState extends State<LiveTalkPanel> {
                 ),
               ),
               const SizedBox(width: 8),
-              Text('Live AI Talk', style: OsTheme.display(context, size: 15)),
+              Flexible(
+                child: Text(
+                  'Live AI Talk',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: OsTheme.display(context, size: 15),
+                ),
+              ),
               const SizedBox(width: 8),
-              CarvedWell(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                radius: 7,
-                child: Text(widget.liveModel, style: OsTheme.mono(context, size: 10, color: p.inkMuted)),
+              Flexible(
+                child: CarvedWell(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                  radius: 7,
+                  child: Text(
+                    widget.liveModel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: OsTheme.mono(context, size: 10, color: p.inkMuted),
+                  ),
+                ),
               ),
               if (_isActive) ...[
                 const SizedBox(width: 8),
@@ -914,7 +966,7 @@ class _LiveTalkPanelState extends State<LiveTalkPanel> {
                   style: OsTheme.mono(context, size: 11, color: p.inkSecondary),
                 ),
               ],
-              const Spacer(),
+              const SizedBox(width: 8),
               CarvedWell(
                 padding: const EdgeInsets.all(5),
                 radius: 8,

@@ -152,27 +152,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const SectionMonoLabel('API Server Connection'),
-                        CarvedWell(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                          borderColor: c.isConnected ? p.borderStrong : null,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Container(
-                                width: 6,
-                                height: 6,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: c.isConnected ? p.signal : p.inkDim,
+                        const Expanded(
+                          child: SectionMonoLabel('API Server Connection'),
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: CarvedWell(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            borderColor: c.isConnected ? p.borderStrong : null,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 6,
+                                  height: 6,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: c.isConnected ? p.signal : p.inkDim,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                c.isConnected ? 'Online · ${c.healthDriver}' : 'Offline',
-                                style: OsTheme.mono(context, size: 10.5, color: p.inkSecondary),
-                              ),
-                            ],
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    c.isConnected ? 'Online · ${c.healthDriver}' : 'Offline',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: OsTheme.mono(context, size: 10.5, color: p.inkSecondary),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ],
@@ -219,21 +228,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       runSpacing: 8,
                       alignment: WrapAlignment.spaceBetween,
                       children: [
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            CarvedWell(
-                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-                              onTap: () => _saveApiUrl(SupabaseConfig.productionApiBaseUrl),
-                              child: Text('Vercel Prod', style: OsTheme.mono(context, size: 11, color: p.inkMuted)),
-                            ),
-                            const SizedBox(width: 6),
-                            CarvedWell(
-                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-                              onTap: () => _saveApiUrl(ApiClient.localDevBaseUrl()),
-                              child: Text('Local Dev', style: OsTheme.mono(context, size: 11, color: p.inkMuted)),
-                            ),
-                          ],
+                        CarvedWell(
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                          onTap: () => _saveApiUrl(SupabaseConfig.productionApiBaseUrl),
+                          child: Text('Vercel Prod', style: OsTheme.mono(context, size: 11, color: p.inkMuted)),
+                        ),
+                        CarvedWell(
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                          onTap: () => _saveApiUrl(ApiClient.localDevBaseUrl()),
+                          child: Text('Local Dev', style: OsTheme.mono(context, size: 11, color: p.inkMuted)),
                         ),
                         PrimarySilverButton(
                           label: 'Save & Test',
@@ -256,13 +259,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('Appearance', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: p.ink)),
-                            Text('Monochrome Obsidian or Architectural Stone.', style: TextStyle(fontSize: 12, color: p.inkMuted)),
-                          ],
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('Appearance', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: p.ink)),
+                              Text('Monochrome Obsidian or Architectural Stone.', style: TextStyle(fontSize: 12, color: p.inkMuted)),
+                            ],
+                          ),
                         ),
+                        const SizedBox(width: 8),
                         CarvedWell(
                           padding: const EdgeInsets.all(2),
                           child: Row(
@@ -299,13 +305,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('Weight Unit', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: p.ink)),
-                              Text('Used for bodyweight & gym sets.', style: TextStyle(fontSize: 12, color: p.inkMuted)),
-                            ],
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('Weight Unit', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: p.ink)),
+                                Text('Used for bodyweight & gym sets.', style: TextStyle(fontSize: 12, color: p.inkMuted)),
+                              ],
+                            ),
                           ),
+                          const SizedBox(width: 8),
                           CarvedWell(
                             padding: const EdgeInsets.all(2),
                             child: Row(
@@ -331,8 +340,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       const SizedBox(height: 16),
                       Divider(color: p.borderSubtle, height: 1),
                       const SizedBox(height: 16),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -343,15 +355,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ),
                           CarvedWell(
                             padding: const EdgeInsets.all(2),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
+                            child: Wrap(
+                              spacing: 2,
+                              runSpacing: 2,
                               children: const [2000, 2500, 3000, 3500].map((ml) {
                                 final active = _settings!.waterTargetMl == ml;
                                 final label = '${(ml / 1000).toStringAsFixed(1).replaceFirst('.0', '')}L';
                                 return GestureDetector(
                                   onTap: () => unawaited(_updateRemote({'waterTargetMl': ml})),
                                   child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
                                     decoration: BoxDecoration(
                                       color: active ? p.insetActive : Colors.transparent,
                                       borderRadius: BorderRadius.circular(7),
@@ -377,17 +390,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('Day Reset Hour', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: p.ink)),
-                              Text('Logical midnight cutoff.', style: TextStyle(fontSize: 12, color: p.inkMuted)),
-                            ],
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('Day Reset Hour', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: p.ink)),
+                                Text('Logical midnight cutoff.', style: TextStyle(fontSize: 12, color: p.inkMuted)),
+                              ],
+                            ),
                           ),
+                          const SizedBox(width: 8),
                           CarvedWell(
                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
                             child: DropdownButton<int>(
-                              value: _settings!.dayResetHour,
+                              value: const [0, 1, 2, 3, 4, 5, 6].contains(_settings!.dayResetHour)
+                                  ? _settings!.dayResetHour
+                                  : 4,
                               underline: const SizedBox.shrink(),
                               dropdownColor: p.tileRaisedBottom,
                               style: OsTheme.mono(context, size: 12),

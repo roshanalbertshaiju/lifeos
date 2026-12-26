@@ -1,11 +1,12 @@
 import { Hono } from 'hono';
-import { and, asc, desc, eq, gte, inArray, lte, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, lt, lte, ne, sql } from 'drizzle-orm';
 import {
   addDays,
   dailyLogs,
   focusSessions,
   getIsoWeekday,
   getLogicalDate,
+  getLogicalDayUtcBounds,
   getWeeklyResetTarget,
   habitLogs,
   habits,
@@ -18,6 +19,7 @@ import {
   workoutSets,
 } from '@daily-os/shared';
 import { getDb } from '../db/client.js';
+import { parseJsonBody } from '../lib/http.js';
 import type { AuthVariables } from '../middleware/auth.js';
 import { getOrCreateSettings } from './settings.js';
 import { generateWeeklyResetSummary } from '../services/geminiCoach.js';
@@ -44,15 +46,17 @@ weeklyRoutes.get('/weekly-reset', async (c) => {
   if (!Number.isNaN(parsedHour) && parsedHour >= 0 && parsedHour <= 23) {
     nowDate.setHours(parsedHour);
   }
-  const today =
-    rawDate && isoDateSchema.safeParse(rawDate).success
-      ? rawDate
-      : getLogicalDate(nowDate, settings.dayResetHour);
+  if (rawDate !== undefined && !isoDateSchema.safeParse(rawDate).success) {
+    return c.json({ error: 'Invalid date' }, 400);
+  }
+  const today = rawDate || getLogicalDate(nowDate, settings.dayResetHour);
 
   const windowInfo = getWeeklyResetTarget(today, nowDate);
   const reviewEnd = windowInfo.reviewEndDate;
   const reviewStart = addDays(reviewEnd, -6);
   const dates = buildDateRange(reviewStart, 7);
+  const { start: focusWindowStart } = getLogicalDayUtcBounds(reviewStart, settings.dayResetHour);
+  const { end: focusWindowEnd } = getLogicalDayUtcBounds(reviewEnd, settings.dayResetHour);
 
   const [
     existingResetRows,
@@ -61,7 +65,6 @@ weeklyRoutes.get('/weekly-reset', async (c) => {
     habitRows,
     habitLogRows,
     workoutRows,
-    setRows,
     taskRows,
     nextTargetsRows,
   ] = await Promise.all([
@@ -96,8 +99,8 @@ weeklyRoutes.get('/weekly-reset', async (c) => {
       .where(
         and(
           eq(focusSessions.userId, userId),
-          gte(focusSessions.startedAt, new Date(`${reviewStart}T00:00:00.000Z`)),
-          lte(focusSessions.startedAt, new Date(`${addDays(reviewEnd, 1)}T04:00:00.000Z`)),
+          gte(focusSessions.startedAt, focusWindowStart),
+          lt(focusSessions.startedAt, focusWindowEnd),
         ),
       ),
     db
@@ -135,10 +138,6 @@ weeklyRoutes.get('/weekly-reset', async (c) => {
           lte(workouts.date, reviewEnd),
         ),
       ),
-    db
-      .select({ workoutId: workoutSets.workoutId, isPr: workoutSets.isPr })
-      .from(workoutSets)
-      .where(and(eq(workoutSets.userId, userId), eq(workoutSets.completed, true), eq(workoutSets.isPr, true))),
     db
       .select({
         id: tasks.id,
@@ -187,8 +186,22 @@ weeklyRoutes.get('/weekly-reset', async (c) => {
   const deepWorkMins = focusRows.reduce((acc, f) => acc + f.durationMins, 0);
   const deepWorkHours = Math.round((deepWorkMins / 60) * 10) / 10;
 
-  const workoutIds = new Set(workoutRows.map((w) => w.id));
-  const prsHit = setRows.filter((s) => workoutIds.has(s.workoutId)).length;
+  const workoutIdList = workoutRows.map((w) => w.id);
+  const setRows =
+    workoutIdList.length > 0
+      ? await db
+          .select({ workoutId: workoutSets.workoutId })
+          .from(workoutSets)
+          .where(
+            and(
+              eq(workoutSets.userId, userId),
+              inArray(workoutSets.workoutId, workoutIdList),
+              eq(workoutSets.completed, true),
+              eq(workoutSets.isPr, true),
+            ),
+          )
+      : [];
+  const prsHit = setRows.length;
 
   const tasksCompleted = taskRows.filter(
     (t) =>
@@ -278,22 +291,29 @@ weeklyRoutes.get('/weekly-reset', async (c) => {
 
 weeklyRoutes.post('/weekly-reset/commit', async (c) => {
   const userId = c.get('userId');
-  const body = await c.req.json();
-  const parsed = weeklyResetCommitSchema.safeParse(body);
-  if (!parsed.success) {
-    return c.json({ error: 'Invalid weekly reset payload', issues: parsed.error.issues }, 400);
-  }
+  const parsed = await parseJsonBody(c, weeklyResetCommitSchema, {
+    invalidMessage: 'Invalid weekly reset payload',
+  });
+  if (!parsed.ok) return parsed.response;
 
   const { weekKey, nextWeekKey, topWin, topBlocker, aiSummary, pruneTasks, nextWeekTargets } =
     parsed.data;
   const db = getDb();
   const now = new Date();
 
-  const backlogIds = pruneTasks.filter((p) => p.action === 'backlog').map((p) => p.taskId);
-  const dropIds = pruneTasks.filter((p) => p.action === 'drop').map((p) => p.taskId);
+  const pruneByTask = new Map<string, 'keep' | 'backlog' | 'drop'>();
+  for (const p of pruneTasks) {
+    pruneByTask.set(p.taskId, p.action);
+  }
+  const backlogIds: string[] = [];
+  const dropIds: string[] = [];
+  for (const [taskId, action] of pruneByTask) {
+    if (action === 'backlog') backlogIds.push(taskId);
+    else if (action === 'drop') dropIds.push(taskId);
+  }
 
-  const ops: Array<Promise<unknown>> = [
-    db
+  const createdTargets = await db.transaction(async (tx) => {
+    await tx
       .insert(weeklyResets)
       .values({
         userId,
@@ -313,54 +333,65 @@ weeklyRoutes.post('/weekly-reset/commit', async (c) => {
           sealedAt: now,
           updatedAt: now,
         },
-      }),
-  ];
+      });
 
-  if (backlogIds.length > 0) {
-    ops.push(
-      db
+    if (backlogIds.length > 0) {
+      await tx
         .update(tasks)
         .set({ scheduledDate: null, isTop3: false, updatedAt: now })
-        .where(and(eq(tasks.userId, userId), inArray(tasks.id, backlogIds))),
-    );
-  }
-  if (dropIds.length > 0) {
-    ops.push(
-      db
+        .where(and(eq(tasks.userId, userId), inArray(tasks.id, backlogIds)));
+    }
+    if (dropIds.length > 0) {
+      await tx
         .update(tasks)
         .set({ status: 'dropped', isTop3: false, updatedAt: now })
-        .where(and(eq(tasks.userId, userId), inArray(tasks.id, dropIds))),
-    );
-  }
-
-  await Promise.all(ops);
-
-  const createdTargets = [];
-  if (nextWeekTargets.length > 0) {
-    const [maxRow] = await db
-      .select({ maxPos: sql<number>`COALESCE(MAX(${targets.position}), 0)` })
-      .from(targets)
-      .where(eq(targets.userId, userId));
-    let nextPos = Number(maxRow?.maxPos ?? 0) + 1000;
-
-    for (const rawTitle of nextWeekTargets) {
-      const title = rawTitle.trim();
-      if (!title) continue;
-      const [row] = await db
-        .insert(targets)
-        .values({
-          userId,
-          title,
-          periodType: 'weekly',
-          periodKey: nextWeekKey,
-          completed: false,
-          position: nextPos,
-        })
-        .returning();
-      if (row) createdTargets.push(row);
-      nextPos += 1000;
+        .where(and(eq(tasks.userId, userId), inArray(tasks.id, dropIds)));
     }
-  }
+
+    const created = [];
+    if (nextWeekTargets.length > 0) {
+      const [existingTargets, maxRows] = await Promise.all([
+        tx
+          .select({ title: targets.title })
+          .from(targets)
+          .where(
+            and(
+              eq(targets.userId, userId),
+              eq(targets.periodType, 'weekly'),
+              eq(targets.periodKey, nextWeekKey),
+            ),
+          ),
+        tx
+          .select({ maxPos: sql<number>`COALESCE(MAX(${targets.position}), 0)` })
+          .from(targets)
+          .where(eq(targets.userId, userId)),
+      ]);
+      const seenTitles = new Set(existingTargets.map((t) => t.title.trim().toLowerCase()));
+      let nextPos = Number(maxRows[0]?.maxPos ?? 0) + 1000;
+
+      for (const rawTitle of nextWeekTargets) {
+        const title = rawTitle.trim();
+        if (!title) continue;
+        const normalized = title.toLowerCase();
+        if (seenTitles.has(normalized)) continue;
+        seenTitles.add(normalized);
+        const [row] = await tx
+          .insert(targets)
+          .values({
+            userId,
+            title,
+            periodType: 'weekly',
+            periodKey: nextWeekKey,
+            completed: false,
+            position: nextPos,
+          })
+          .returning();
+        if (row) created.push(row);
+        nextPos += 1000;
+      }
+    }
+    return created;
+  });
 
   invalidateCoachContextCache(userId);
 

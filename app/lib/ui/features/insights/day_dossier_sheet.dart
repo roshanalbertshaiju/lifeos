@@ -48,6 +48,8 @@ class _DayDossierSheetState extends State<_DayDossierSheet> {
   bool _loading = true;
   bool _graceEditing = false;
   bool _saving = false;
+  String? _error;
+  int _loadSeq = 0;
   final _winCtrl = TextEditingController();
   final _blockCtrl = TextEditingController();
   final _nextCtrl = TextEditingController();
@@ -69,20 +71,34 @@ class _DayDossierSheetState extends State<_DayDossierSheet> {
   }
 
   Future<void> _load({bool silent = false}) async {
-    if (!silent) setState(() => _loading = true);
+    final seq = ++_loadSeq;
+    final requestedDate = _date;
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
-      final res = await widget.controller.repo.getDayDossier(_date);
-      if (!mounted) return;
+      final res = await widget.controller.repo.getDayDossier(requestedDate);
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _data = res;
         _loading = false;
+        _error = null;
         if (!res.canGraceEdit) _graceEditing = false;
         _winCtrl.text = res.dailyLog.reflectionWin;
         _blockCtrl.text = res.dailyLog.reflectionBlocker;
         _nextCtrl.text = res.dailyLog.reflectionNext;
       });
-    } catch (_) {
-      if (mounted) setState(() => _loading = false);
+    } catch (e) {
+      if (!mounted || seq != _loadSeq) return;
+      setState(() {
+        _loading = false;
+        if (!silent) {
+          _error = e.toString().replaceFirst('Exception: ', '');
+        }
+      });
     }
   }
 
@@ -98,11 +114,18 @@ class _DayDossierSheetState extends State<_DayDossierSheet> {
   }
 
   Future<void> _patchLog(Map<String, dynamic> patch) async {
+    if (_saving) return;
     setState(() => _saving = true);
     try {
       await widget.controller.repo.upsertDailyLog(_date, patch);
       widget.controller.bumpRevision();
       await _load(silent: true);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text('Could not save change: ${e.toString().replaceFirst('Exception: ', '')}')),
+        );
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -122,13 +145,21 @@ class _DayDossierSheetState extends State<_DayDossierSheet> {
       nextVal = cur >= h.targetValue ? 0.0 : (cur + step).clamp(0.0, h.targetValue * 2);
       nextCompleted = nextVal >= h.targetValue;
     }
-    await widget.controller.repo.logHabit(h.id, {
-      'date': _date,
-      'completed': nextCompleted,
-      'value': nextVal,
-    });
-    widget.controller.bumpRevision();
-    await _load(silent: true);
+    try {
+      await widget.controller.repo.logHabit(h.id, {
+        'date': _date,
+        'completed': nextCompleted,
+        'value': nextVal,
+      });
+      widget.controller.bumpRevision();
+      await _load(silent: true);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text('Could not update habit: ${e.toString().replaceFirst('Exception: ', '')}')),
+        );
+      }
+    }
   }
 
   String _tierLabel(String tier) {
@@ -143,7 +174,10 @@ class _DayDossierSheetState extends State<_DayDossierSheet> {
     final p = OsPalette.of(context);
     final mq = MediaQuery.of(context);
     final bottomSpace = math.max(mq.viewInsets.bottom, mq.viewPadding.bottom) + 16;
-    final maxH = (mq.size.height - bottomSpace - 32).clamp(320.0, mq.size.height * 0.88);
+    final maxH = math.min(
+      mq.size.height * 0.88,
+      math.max(180.0, mq.size.height - bottomSpace - 32),
+    );
     final data = _data;
     final isEditing = (data?.canGraceEdit ?? false) && _graceEditing;
     final canNext = data != null && _date.compareTo(data.logicalToday) < 0;
@@ -253,12 +287,34 @@ class _DayDossierSheetState extends State<_DayDossierSheet> {
 
               // Scrollable Dossier Content
               Flexible(
-                child: _loading || data == null
+                child: _loading
                     ? const Padding(
                         padding: EdgeInsets.all(40),
                         child: Center(child: CircularProgressIndicator(strokeWidth: 1.8)),
                       )
-                    : SingleChildScrollView(
+                    : _error != null && data == null
+                        ? Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  _error!,
+                                  textAlign: TextAlign.center,
+                                  style: OsTheme.mono(context, size: 11, color: p.inkSecondary),
+                                ),
+                                const SizedBox(height: 12),
+                                PrimarySilverButton(
+                                  label: 'Retry',
+                                  compact: true,
+                                  onPressed: () => unawaited(_load()),
+                                ),
+                              ],
+                            ),
+                          )
+                        : data == null
+                            ? const SizedBox.shrink()
+                            : SingleChildScrollView(
                         padding: const EdgeInsets.all(16),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,

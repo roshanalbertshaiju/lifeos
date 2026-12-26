@@ -130,15 +130,19 @@ interface CoachDbSnapshot {
 }
 
 const CONTEXT_CACHE_TTL_MS = 30_000;
+const CONTEXT_CACHE_MAX_SIZE = 256;
 const contextCache = new Map<string, { value: BuiltCoachContext; expiresAt: number }>();
+const contextVersions = new Map<string, number>();
 const inflightBuilds = new Map<string, Promise<BuiltCoachContext>>();
 
 export function invalidateCoachContextCache(userId?: string): void {
   if (!userId) {
     contextCache.clear();
+    contextVersions.clear();
     inflightBuilds.clear();
     return;
   }
+  contextVersions.set(userId, (contextVersions.get(userId) ?? 0) + 1);
   const prefix = `${userId}:`;
   for (const key of contextCache.keys()) {
     if (key.startsWith(prefix)) contextCache.delete(key);
@@ -202,7 +206,7 @@ async function fetchCoachSnapshotSingleRoundtrip(params: {
             FROM (
               SELECT DISTINCT e.name AS ex_name
               FROM workout_sets ws2
-              JOIN exercises e ON e.id = ws2.exercise_id
+              JOIN exercises e ON e.id = ws2.exercise_id AND e.user_id = ${params.userId}
               WHERE ws2.workout_id = rw.id
                 AND ws2.user_id = ${params.userId}
                 AND ws2.completed = true
@@ -409,6 +413,7 @@ export async function buildDailyOsCoachContext(
     }
   }
 
+  const startVersion = contextVersions.get(userId) ?? 0;
   const buildPromise = (async (): Promise<BuiltCoachContext> => {
     const weekFrom = addDays(date, -6);
     const tomorrowDate = addDays(date, 1);
@@ -656,10 +661,22 @@ export async function buildDailyOsCoachContext(
       },
     };
 
-    contextCache.set(cacheKey, {
-      value: built,
-      expiresAt: Date.now() + CONTEXT_CACHE_TTL_MS,
-    });
+    const nowMs = Date.now();
+    if (contextCache.size >= CONTEXT_CACHE_MAX_SIZE && !contextCache.has(cacheKey)) {
+      for (const [k, v] of contextCache) {
+        if (v.expiresAt <= nowMs) contextCache.delete(k);
+      }
+      if (contextCache.size >= CONTEXT_CACHE_MAX_SIZE) {
+        const oldest = contextCache.keys().next().value;
+        if (oldest) contextCache.delete(oldest);
+      }
+    }
+    if ((contextVersions.get(userId) ?? 0) === startVersion) {
+      contextCache.set(cacheKey, {
+        value: built,
+        expiresAt: nowMs + CONTEXT_CACHE_TTL_MS,
+      });
+    }
     return built;
   })();
 

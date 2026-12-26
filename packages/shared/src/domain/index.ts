@@ -121,14 +121,47 @@ export function computeNextRecurrenceDate(
 
   if (normalized === 'monthly') {
     const [y, m, d] = baseDate.split('-').map(Number);
-    const dt = new Date(Date.UTC(y!, m!, d!)); // m is 1-based so this advances 1 month
-    const yy = dt.getUTCFullYear();
-    const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
-    const dd = String(dt.getUTCDate()).padStart(2, '0');
+    const targetYear = m! === 12 ? y! + 1 : y!;
+    const targetMonth = m! === 12 ? 1 : m! + 1;
+    const daysInTargetMonth = new Date(Date.UTC(targetYear, targetMonth, 0)).getUTCDate();
+    const clampedDay = Math.min(d!, daysInTargetMonth);
+    const yy = String(targetYear).padStart(4, '0');
+    const mm = String(targetMonth).padStart(2, '0');
+    const dd = String(clampedDay).padStart(2, '0');
     return `${yy}-${mm}-${dd}`;
   }
 
   return null;
+}
+
+/**
+ * Returns a half-open `[start, end)` UTC timestamp window for a logical calendar day
+ * respecting `dayResetHour` (default 4 AM). Adjacent days never overlap or double-count.
+ */
+export function getLogicalDayUtcBounds(
+  isoDate: string,
+  dayResetHour = 4,
+): { start: Date; end: Date } {
+  const hour = Math.max(0, Math.min(23, Math.floor(dayResetHour)));
+  const hh = String(hour).padStart(2, '0');
+  const nextDate = addDays(isoDate, 1);
+  return {
+    start: new Date(`${isoDate}T${hh}:00:00.000Z`),
+    end: new Date(`${nextDate}T${hh}:00:00.000Z`),
+  };
+}
+
+/**
+ * Maps a UTC timestamp back to its logical `YYYY-MM-DD` date respecting `dayResetHour`.
+ * Mirrors `getLogicalDayUtcBounds` so bucketing and range queries always agree.
+ */
+export function getLogicalDateFromUtcTimestamp(ts: Date, dayResetHour = 4): string {
+  const hour = Math.max(0, Math.min(23, Math.floor(dayResetHour)));
+  const shifted = new Date(ts.getTime() - hour * 3_600_000);
+  const y = shifted.getUTCFullYear();
+  const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(shifted.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
 }
 
 /** Calculates sleep duration in whole minutes from ISO timestamps. */

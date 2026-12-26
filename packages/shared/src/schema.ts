@@ -376,6 +376,26 @@ export const weeklyResets = pgTable(
   ],
 );
 
+// 16. Daily Gemini AI Usage Tracking
+export const aiUsageDaily = pgTable(
+  'ai_usage_daily',
+  {
+    userId: uuid('user_id').notNull(),
+    date: date('date', { mode: 'string' }).notNull(),
+    requestsUsed: integer('requests_used').notNull().default(0),
+    inputTokens: integer('input_tokens').notNull().default(0),
+    outputTokens: integer('output_tokens').notNull().default(0),
+    totalTokens: integer('total_tokens').notNull().default(0),
+    lastRateLimitedAt: timestamp('last_rate_limited_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.date] }),
+    index('idx_ai_usage_daily_user_date').on(table.userId, table.date),
+  ],
+);
+
 export const schema = {
   userSettings,
   dailyLogs,
@@ -392,4 +412,5 @@ export const schema = {
   libraryItems,
   vaultNotes,
   weeklyResets,
+  aiUsageDaily,
 };

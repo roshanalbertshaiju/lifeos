@@ -93,8 +93,25 @@ class DeviceSignalsBridge {
     });
   }
 
+  void clearSignalTapHandlers() {
+    _channel.setMethodCallHandler(null);
+  }
+
   void setShutdownTapHandler(VoidCallback? handler) {
     setSignalTapHandlers(onShutdownTap: handler);
+  }
+
+  Future<void> markWorkoutLoggedToday(String isoDate) async {
+    if (!isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('markWorkoutLoggedToday', {
+        'isoDate': isoDate,
+      });
+    } on MissingPluginException {
+      // Safe no-op
+    } catch (_) {
+      // Ignore
+    }
   }
 
   Future<bool> hasUsageAccess() async {

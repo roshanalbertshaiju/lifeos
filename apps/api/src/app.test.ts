@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import JSZip from 'jszip';
 
 process.env.PGLITE_DATA_DIR = 'memory';
 process.env.DEV_AUTH_BYPASS = 'true';
@@ -486,14 +487,25 @@ describe('Daily OS Milestone 1 API', () => {
         return {
           text: `Grounded plan for: ${params.message}`,
           interactionId: params.previousInteractionId ? 'v1_turn_2' : 'v1_turn_1',
+          usage: {
+            requests: 1,
+            inputTokens: 20000,
+            outputTokens: 5000,
+            totalTokens: 25000,
+          },
         };
       });
 
-      const statusRes = await app.request('/api/coach/status');
+      const statusRes = await app.request('/api/coach/status?date=2026-12-25');
       expect(statusRes.status).toBe(200);
       const statusData = await readJson(statusRes);
       expect(statusData.configured).toBe(true);
       expect(statusData.model).toBe('gemini-4-hydrogen');
+      expect(statusData.usage).toBeDefined();
+      expect(statusData.usage.requestsUsed).toBe(0);
+      expect(statusData.usage.usedPercent).toBe(0);
+      expect(statusData.usage.remainingPercent).toBe(100);
+      expect(statusData.usage.status).toBe('ok');
 
       // Turn 1
       const turn1 = await app.request('/api/coach/chat', {
@@ -507,6 +519,11 @@ describe('Daily OS Milestone 1 API', () => {
       expect(t1Data.interactionId).toBe('v1_turn_1');
       expect(t1Data.contextDate).toBe('2026-12-25');
       expect(t1Data.contextSummary.todayFocusMins).toBeGreaterThanOrEqual(50);
+      expect(t1Data.usage.requestsUsed).toBe(1);
+      expect(t1Data.usage.totalTokens).toBe(25000);
+      expect(t1Data.usage.usedPercent).toBe(10);
+      expect(t1Data.usage.remainingPercent).toBe(90);
+      expect(t1Data.usage.status).toBe('ok');
       expect(capturedSystemPrompt).toContain('LIVE DAILY OS SNAPSHOT');
       expect(capturedSystemPrompt).toContain('Unique Milestone Two Signal');
       expect(capturedSystemPrompt).toContain('The Pragmatic Programmer');
@@ -530,6 +547,34 @@ describe('Daily OS Milestone 1 API', () => {
       expect(capturedPrevId).toBe('v1_turn_1');
       expect(t2Data.interactionId).toBe('v1_turn_2');
       expect(t2Data.suggestedFollowUps.length).toBeGreaterThan(0);
+      expect(t2Data.usage.requestsUsed).toBe(2);
+      expect(t2Data.usage.totalTokens).toBe(50000);
+      expect(t2Data.usage.usedPercent).toBe(20);
+
+      // Status persists accumulated daily usage
+      const statusAfterRes = await app.request('/api/coach/status?date=2026-12-25');
+      expect(statusAfterRes.status).toBe(200);
+      const statusAfter = await readJson(statusAfterRes);
+      expect(statusAfter.usage.requestsUsed).toBe(2);
+      expect(statusAfter.usage.usedPercent).toBe(20);
+
+      // 429 rate-limit marks usage as exhausted (100%)
+      setCoachModelRunnerForTesting(async () => {
+        const err = new Error('Quota exceeded') as Error & { status?: number };
+        err.status = 429;
+        throw err;
+      });
+      const rateLimitRes = await app.request('/api/coach/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: 'Trigger limit', date: '2026-12-25' }),
+      });
+      expect(rateLimitRes.status).toBe(429);
+      const statusLimitedRes = await app.request('/api/coach/status?date=2026-12-25');
+      const statusLimited = await readJson(statusLimitedRes);
+      expect(statusLimited.usage.rateLimited).toBe(true);
+      expect(statusLimited.usage.usedPercent).toBe(100);
+      expect(statusLimited.usage.status).toBe('exhausted');
 
       // Live Talk: status exposes liveModel + liveVoices
       expect(statusData.liveModel).toBe('gemini-4-live');
@@ -622,6 +667,7 @@ describe('Daily OS Milestone 1 API', () => {
             taskTitle: 'Stretch Routine',
             status: 'done',
             scheduledDate: 'tomorrow',
+            isTop3: false,
           },
         }),
       });
@@ -964,5 +1010,139 @@ describe('Daily OS Milestone 1 API', () => {
       setCoachModelRunnerForTesting(null);
       setCoachLiveTokenRunnerForTesting(null);
     }
+  });
+
+  it('rejects malformed JSON, invalid UUIDs, and calendar-invalid dates with 400 (never 500)', async () => {
+    const badJson = await app.request('/api/tasks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{invalid-json',
+    });
+    expect(badJson.status).toBe(400);
+
+    const badUuidPath = await app.request('/api/tasks/not-a-uuid', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Test' }),
+    });
+    expect(badUuidPath.status).toBe(400);
+
+    const badUuidQuery = await app.request('/api/tasks?projectId=not-a-uuid');
+    expect(badUuidQuery.status).toBe(400);
+
+    const badDateQuery = await app.request('/api/today?date=2026-02-31');
+    expect(badDateQuery.status).toBe(400);
+
+    const badMonthQuery = await app.request('/api/calendar?month=2026-13');
+    expect(badMonthQuery.status).toBe(400);
+
+    const badDossierDate = await app.request('/api/day/2026-02-31');
+    expect(badDossierDate.status).toBe(400);
+  });
+
+  it('enforces PK immutability on PATCH, 409 on duplicate POST id, and Top-3 cap on reschedule', async () => {
+    const fixedId = '99999999-1111-4111-8111-999999999999';
+    const createdProject = await app.request('/api/projects', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: fixedId, title: 'Immutability Test' }),
+    });
+    expect(createdProject.status).toBe(201);
+
+    const dupProject = await app.request('/api/projects', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: fixedId, title: 'Duplicate ID' }),
+    });
+    expect(dupProject.status).toBe(409);
+
+    const otherId = '88888888-1111-4111-8111-888888888888';
+    const patched = await app.request(`/api/projects/${fixedId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: otherId, title: 'Renamed Safely' }),
+    });
+    expect(patched.status).toBe(200);
+    const patchedBody = await readJson(patched);
+    expect(patchedBody.project.id).toBe(fixedId);
+    expect(patchedBody.project.title).toBe('Renamed Safely');
+
+    // Fill Top 3 on 2026-11-10
+    for (let i = 1; i <= 3; i++) {
+      const r = await app.request('/api/tasks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: `Full Top3 #${i}`, scheduledDate: '2026-11-10', isTop3: true }),
+      });
+      expect(r.status).toBe(201);
+    }
+
+    // Create a Top 3 task on another day and attempt to reschedule it onto the full day
+    const otherTop3Res = await app.request('/api/tasks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Mover Top3', scheduledDate: '2026-11-09', isTop3: true }),
+    });
+    expect(otherTop3Res.status).toBe(201);
+    const otherTop3 = (await readJson(otherTop3Res)).task;
+
+    const rescheduleRes = await app.request(`/api/tasks/${otherTop3.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scheduledDate: '2026-11-10' }),
+    });
+    expect(rescheduleRes.status).toBe(409);
+
+    // Reject cross-user/non-existent FK on task creation
+    const badFkTask = await app.request('/api/tasks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Bad FK Task',
+        projectId: '77777777-1111-4111-8111-777777777777',
+      }),
+    });
+    expect(badFkTask.status).toBe(400);
+  });
+
+  it('does not double-count focus sessions between 00:00Z and 04:00Z across adjacent days', async () => {
+    const r = await app.request('/api/focus-sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        startedAt: '2026-10-15T02:15:00.000Z',
+        durationMins: 35,
+        mode: 'pomodoro',
+        note: 'Late night sprint',
+      }),
+    });
+    expect(r.status).toBe(201);
+
+    const prevDay = await readJson(await app.request('/api/today?date=2026-10-14&hour=12'));
+    const nextDay = await readJson(await app.request('/api/today?date=2026-10-15&hour=12'));
+    expect(prevDay.todayFocusMins).toBe(35);
+    expect(nextDay.todayFocusMins).toBe(0);
+  });
+
+  it('includes weekly_resets and deduplicates slug collisions in export ZIP', async () => {
+    await app.request('/api/vault', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Same Title', contentMd: 'First', tags: ['#Idea', 'idea'] }),
+    });
+    await app.request('/api/vault', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Same Title', contentMd: 'Second', tags: ['#'] }),
+    });
+
+    const expRes = await app.request('/api/export');
+    expect(expRes.status).toBe(200);
+    const buf = Buffer.from(await expRes.arrayBuffer());
+    const zip = await JSZip.loadAsync(buf);
+    const vaultFiles = Object.keys(zip.files).filter((k) => k.startsWith('vault/') && k.endsWith('.md'));
+    expect(vaultFiles.length).toBeGreaterThanOrEqual(2);
+    const snapshot = JSON.parse(await zip.file('data.json')!.async('string'));
+    expect(Array.isArray(snapshot.tables.weekly_resets)).toBe(true);
   });
 });

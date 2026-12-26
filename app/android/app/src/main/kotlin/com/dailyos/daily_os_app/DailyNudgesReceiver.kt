@@ -307,6 +307,13 @@ object DailyNudgesManager {
         editor.apply()
     }
 
+    fun markWorkoutLoggedToday(context: Context, isoDate: String) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_WORKOUT_DONE_DATE, isoDate).apply()
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.cancel(NOTIF_WORKOUT)
+    }
+
     fun scheduleWorkoutRestTimer(context: Context, durationSec: Int) {
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val pi = buildAlarmPi(context, KIND_REST, REQ_REST)
@@ -408,7 +415,12 @@ object DailyNudgesManager {
             firstDayOfWeek = Calendar.MONDAY
             minimalDaysInFirstWeek = 4
         }
-        return String.format(Locale.US, "%04d-W%02d", cal.get(Calendar.YEAR), cal.get(Calendar.WEEK_OF_YEAR))
+        val weekYear = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            cal.weekYear
+        } else {
+            cal.get(Calendar.YEAR)
+        }
+        return String.format(Locale.US, "%04d-W%02d", weekYear, cal.get(Calendar.WEEK_OF_YEAR))
     }
 
     fun cancelNotification(context: Context, id: Int) {

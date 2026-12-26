@@ -3,7 +3,8 @@ import { serve } from '@hono/node-server';
 import { app } from './app.js';
 import { closeDb, ensureDbReady, getDriverMode } from './db/client.js';
 
-const port = Number(process.env.PORT ?? 3001);
+const rawPort = Number.parseInt(process.env.PORT ?? '3001', 10);
+const port = Number.isFinite(rawPort) && rawPort > 0 && rawPort <= 65535 ? rawPort : 3001;
 
 async function main() {
   await ensureDbReady();
@@ -18,7 +19,9 @@ async function main() {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`[daily-os/api] Received ${signal}, closing connections...`);
-    server.close();
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+    });
     try {
       await closeDb();
     } catch (err) {

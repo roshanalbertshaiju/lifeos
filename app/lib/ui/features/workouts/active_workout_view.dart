@@ -60,6 +60,28 @@ class _ActiveWorkoutViewState extends State<ActiveWorkoutView> {
       t.cancel();
     }
     _setDebounceTimers.clear();
+    if (_pendingSets.isNotEmpty) {
+      final toFlush = _pendingSets.values.toList();
+      _pendingSets.clear();
+      for (final s in toFlush) {
+        unawaited(
+          widget.controller.repo
+              .upsertWorkoutSet(widget.workout.id, {
+                'id': s.id,
+                'exerciseId': s.exerciseId,
+                'exerciseOrder': s.exerciseOrder,
+                'setNo': s.setNo,
+                'supersetGroup': s.supersetGroup,
+                'weightKg': s.weightKg,
+                'reps': s.reps,
+                'durationSec': s.durationSec,
+                'tag': s.tag,
+                'completed': s.completed,
+              })
+              .catchError((_) {}),
+        );
+      }
+    }
     _bwCtrl.dispose();
     _notesCtrl.dispose();
     super.dispose();
@@ -185,6 +207,7 @@ class _ActiveWorkoutViewState extends State<ActiveWorkoutView> {
     await _persistSet(
       latest.copyWith(weightKg: weight, reps: reps, durationSec: dur, completed: nextCompleted),
     );
+    if (!mounted) return;
     if (nextCompleted) {
       _startRest(ex?.defaultRestSec ?? 90);
     }
@@ -210,6 +233,7 @@ class _ActiveWorkoutViewState extends State<ActiveWorkoutView> {
   }
 
   Future<void> _finish() async {
+    if (_finishing) return;
     setState(() => _finishing = true);
     try {
       await _flushPendingSets();
@@ -220,7 +244,15 @@ class _ActiveWorkoutViewState extends State<ActiveWorkoutView> {
       });
       _restTimer?.cancel();
       widget.controller.bumpRevision();
-      widget.onFinished(summary);
+      if (mounted) {
+        widget.onFinished(summary);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text('Could not finish workout: ${e.toString().replaceFirst('Exception: ', '')}')),
+        );
+      }
     } finally {
       if (mounted) setState(() => _finishing = false);
     }

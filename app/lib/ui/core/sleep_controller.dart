@@ -373,8 +373,17 @@ class SleepSessionController extends ChangeNotifier {
     }
   }
 
+  bool _disposed = false;
+
+  @override
+  void notifyListeners() {
+    if (_disposed) return;
+    super.notifyListeners();
+  }
+
   @override
   void dispose() {
+    _disposed = true;
     _bridge.setNotificationTapHandler(null);
     super.dispose();
   }

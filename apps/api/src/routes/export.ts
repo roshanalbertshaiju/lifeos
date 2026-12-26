@@ -14,6 +14,7 @@ import {
   tasks,
   userSettings,
   vaultNotes,
+  weeklyResets,
   workouts,
   workoutSets,
   workoutTemplates,
@@ -31,6 +32,17 @@ function slugify(input: string): string {
       .replace(/^-|-$/g, '')
       .slice(0, 60) || 'untitled'
   );
+}
+
+function uniqueSlug(used: Set<string>, title: string, id: string): string {
+  const base = slugify(title);
+  if (!used.has(base)) {
+    used.add(base);
+    return base;
+  }
+  const withId = `${base}-${id.slice(0, 8)}`;
+  used.add(withId);
+  return withId;
 }
 
 exportRoutes.get('/export', async (c) => {
@@ -52,6 +64,7 @@ exportRoutes.get('/export', async (c) => {
     setRows,
     libraryRows,
     vaultRows,
+    weeklyResetRows,
   ] = await Promise.all([
     db.select().from(userSettings).where(eq(userSettings.userId, userId)),
     db.select().from(dailyLogs).where(eq(dailyLogs.userId, userId)),
@@ -67,10 +80,11 @@ exportRoutes.get('/export', async (c) => {
     db.select().from(workoutSets).where(eq(workoutSets.userId, userId)),
     db.select().from(libraryItems).where(eq(libraryItems.userId, userId)),
     db.select().from(vaultNotes).where(eq(vaultNotes.userId, userId)),
+    db.select().from(weeklyResets).where(eq(weeklyResets.userId, userId)),
   ]);
 
   const exportedAt = new Date().toISOString();
-  const dateStamp = getLogicalDate(new Date(), 4);
+  const dateStamp = getLogicalDate(new Date(), settingsRows[0]?.dayResetHour ?? 4);
 
   const zip = new JSZip();
 
@@ -96,6 +110,7 @@ exportRoutes.get('/export', async (c) => {
           workout_sets: setRows,
           library_items: libraryRows,
           vault_notes: vaultRows,
+          weekly_resets: weeklyResetRows,
         },
       },
       null,
@@ -128,6 +143,7 @@ exportRoutes.get('/export', async (c) => {
   }
 
   const projectsFolder = zip.folder('projects')!;
+  const projectSlugs = new Set<string>();
   for (const p of projectRows) {
     const md = [
       `# ${p.title}`,
@@ -139,10 +155,11 @@ exportRoutes.get('/export', async (c) => {
       p.notesMd || '',
       '',
     ].join('\n');
-    projectsFolder.file(`${slugify(p.title)}.md`, md);
+    projectsFolder.file(`${uniqueSlug(projectSlugs, p.title, p.id)}.md`, md);
   }
 
   const libraryFolder = zip.folder('library')!;
+  const librarySlugs = new Set<string>();
   for (const item of libraryRows) {
     const md = [
       `# ${item.title}`,
@@ -159,10 +176,11 @@ exportRoutes.get('/export', async (c) => {
     ]
       .filter((line) => line !== null)
       .join('\n');
-    libraryFolder.file(`${slugify(item.title)}.md`, md);
+    libraryFolder.file(`${uniqueSlug(librarySlugs, item.title, item.id)}.md`, md);
   }
 
   const vaultFolder = zip.folder('vault')!;
+  const vaultSlugs = new Set<string>();
   for (const note of vaultRows) {
     const md = [
       `# ${note.title}`,
@@ -175,7 +193,7 @@ exportRoutes.get('/export', async (c) => {
     ]
       .filter((line) => line !== null)
       .join('\n');
-    vaultFolder.file(`${slugify(note.title)}.md`, md);
+    vaultFolder.file(`${uniqueSlug(vaultSlugs, note.title, note.id)}.md`, md);
   }
 
   const buffer = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });

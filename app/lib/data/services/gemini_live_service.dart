@@ -195,6 +195,10 @@ class GeminiLiveService {
       await _startNativeAudio();
       _setState(_muted ? LiveVoiceState.muted : LiveVoiceState.listening);
     } catch (e) {
+      if (_closingIntentionally) {
+        _teardown(LiveVoiceState.closed);
+        return;
+      }
       final msg = e.toString().replaceFirst('Exception: ', '');
       onError?.call(msg);
       _teardown(LiveVoiceState.error);
@@ -283,41 +287,51 @@ class GeminiLiveService {
   }
 
   Future<void> _startNativeAudio() async {
-    _audioSub?.cancel();
-    _audioSub = _eventChannel.receiveBroadcastStream().listen((dynamic event) {
-      if (event is! Map) return;
-      final type = event['type']?.toString();
-      if (type == 'mic') {
-        if (_muted || !_setupReady) return;
-        final pcm = event['pcm'];
-        final rms = (event['rms'] as num?)?.toDouble() ?? 0.0;
-        _inputLevel = (rms * 5.2).clamp(0.0, 1.0);
-        onLevels?.call(_inputLevel, _outputLevel);
-        if (pcm is Uint8List) {
-          _handleMicPcmChunk(pcm, rms);
+    final prevSub = _audioSub;
+    _audioSub = null;
+    if (prevSub != null) unawaited(prevSub.cancel());
+    _audioSub = _eventChannel.receiveBroadcastStream().listen(
+      (dynamic event) {
+        if (event is! Map) return;
+        final type = event['type']?.toString();
+        if (type == 'mic') {
+          if (_muted || !_setupReady) return;
+          final pcm = event['pcm'];
+          final rms = (event['rms'] as num?)?.toDouble() ?? 0.0;
+          _inputLevel = rms.isFinite ? (rms * 5.2).clamp(0.0, 1.0) : 0.0;
+          onLevels?.call(_inputLevel, _outputLevel);
+          if (pcm is Uint8List) {
+            _handleMicPcmChunk(pcm, rms.isFinite ? rms : 0.0);
+          }
+        } else if (type == 'outputLevel') {
+          final playing = (event['playing'] as bool?) ?? false;
+          final rawLevel = (event['level'] as num?)?.toDouble() ?? 0.0;
+          final level = rawLevel.isFinite ? rawLevel.clamp(0.0, 1.0) : 0.0;
+          _aiPlaying = playing;
+          _outputLevel = playing ? level : 0.0;
+          onLevels?.call(_inputLevel, _outputLevel);
+          if (playing) {
+            if (_state != LiveVoiceState.speaking &&
+                _state != LiveVoiceState.error &&
+                _state != LiveVoiceState.closed) {
+              _setState(LiveVoiceState.speaking);
+            }
+          } else {
+            if (_state == LiveVoiceState.speaking) {
+              _setState(_muted ? LiveVoiceState.muted : LiveVoiceState.listening);
+            }
+            if (_hangupPending && _hangupTurnDone) {
+              _maybeCompleteHangup(delayMs: 280);
+            }
+          }
         }
-      } else if (type == 'outputLevel') {
-        final playing = (event['playing'] as bool?) ?? false;
-        final level = (event['level'] as num?)?.toDouble() ?? 0.0;
-        _aiPlaying = playing;
-        _outputLevel = playing ? level : 0.0;
-        onLevels?.call(_inputLevel, _outputLevel);
-        if (playing) {
-          if (_state != LiveVoiceState.speaking &&
-              _state != LiveVoiceState.error &&
-              _state != LiveVoiceState.closed) {
-            _setState(LiveVoiceState.speaking);
-          }
-        } else {
-          if (_state == LiveVoiceState.speaking) {
-            _setState(_muted ? LiveVoiceState.muted : LiveVoiceState.listening);
-          }
-          if (_hangupPending && _hangupTurnDone) {
-            _maybeCompleteHangup(delayMs: 280);
-          }
+      },
+      onError: (Object _) {
+        if (!_closingIntentionally) {
+          onNotice?.call('Audio stream interrupted.');
         }
-      }
-    });
+      },
+    );
 
     final ok = await _methodChannel.invokeMethod<bool>('start') ?? false;
     if (!ok) {
@@ -388,7 +402,11 @@ class GeminiLiveService {
     if (raw is String) {
       text = raw;
     } else if (raw is List<int>) {
-      text = utf8.decode(raw);
+      try {
+        text = utf8.decode(raw, allowMalformed: true);
+      } catch (_) {
+        return;
+      }
     } else {
       return;
     }
@@ -465,13 +483,18 @@ class GeminiLiveService {
         if (part is! Map<String, dynamic>) continue;
         final inlineData = part['inlineData'];
         if (inlineData is Map<String, dynamic>) {
+          final mime = inlineData['mimeType']?.toString() ?? 'audio/pcm';
           final b64 = inlineData['data']?.toString();
-          if (b64 != null && b64.isNotEmpty) {
+          if (b64 != null && b64.isNotEmpty && mime.startsWith('audio/pcm')) {
             if (_userCaption.trim().isNotEmpty) _flushUserCaption();
-            final pcm = base64Decode(b64);
-            unawaited(
-              _methodChannel.invokeMethod('writePlaybackPcm', {'pcm': pcm}).catchError((_) {}),
-            );
+            try {
+              final pcm = base64Decode(b64);
+              unawaited(
+                _methodChannel.invokeMethod('writePlaybackPcm', {'pcm': pcm}).catchError((_) {}),
+              );
+            } catch (_) {
+              // Skip malformed audio frame instead of crashing async zone
+            }
           }
         }
       }
@@ -587,11 +610,19 @@ class GeminiLiveService {
 
   void _teardown(LiveVoiceState finalState) {
     _clearHangupTimers();
-    _wsSub?.cancel();
+    final wsSub = _wsSub;
     _wsSub = null;
-    _audioSub?.cancel();
+    if (wsSub != null) unawaited(wsSub.cancel());
+    final audioSub = _audioSub;
     _audioSub = null;
+    if (audioSub != null) unawaited(audioSub.cancel());
+    final ws = _ws;
     _ws = null;
+    if (ws != null) {
+      try {
+        unawaited(ws.close(1000).catchError((_) => null));
+      } catch (_) {}
+    }
     _setupReady = false;
     _audioPrepared = false;
     _aiPlaying = false;

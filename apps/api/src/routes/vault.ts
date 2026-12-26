@@ -7,7 +7,18 @@ import {
   vaultNotes,
 } from '@daily-os/shared';
 import { getDb } from '../db/client.js';
+import { isPgErrorCode, parseJsonBody, parseUuidParam } from '../lib/http.js';
 import type { AuthVariables } from '../middleware/auth.js';
+
+function normalizeTags(tags: string[]): string[] {
+  return Array.from(
+    new Set(
+      tags
+        .map((t) => t.replace(/^#/, '').trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  );
+}
 
 export const vaultRoutes = new Hono<{ Variables: AuthVariables }>();
 
@@ -70,44 +81,51 @@ vaultRoutes.get('/vault', async (c) => {
 
 vaultRoutes.post('/vault', async (c) => {
   const userId = c.get('userId');
-  const body = await c.req.json();
-  const parsed = createVaultNoteSchema.safeParse(body);
-  if (!parsed.success) {
-    return c.json({ error: 'Invalid vault note payload', issues: parsed.error.issues }, 400);
-  }
+  const parsed = await parseJsonBody(c, createVaultNoteSchema, {
+    invalidMessage: 'Invalid vault note payload',
+  });
+  if (!parsed.ok) return parsed.response;
 
   const db = getDb();
   const d = parsed.data;
-  const [created] = await db
-    .insert(vaultNotes)
-    .values({
-      id: d.id,
-      userId,
-      title: d.title,
-      contentMd: d.contentMd,
-      tags: d.tags.map((t) => t.replace(/^#/, '').toLowerCase()),
-      url: d.url ? d.url : null,
-      pinned: d.pinned,
-    })
-    .returning();
+  try {
+    const [created] = await db
+      .insert(vaultNotes)
+      .values({
+        id: d.id,
+        userId,
+        title: d.title,
+        contentMd: d.contentMd,
+        tags: normalizeTags(d.tags),
+        url: d.url ? d.url : null,
+        pinned: d.pinned,
+      })
+      .returning();
 
-  return c.json({ note: created }, 201);
+    return c.json({ note: created }, 201);
+  } catch (err) {
+    if (isPgErrorCode(err, '23505')) {
+      return c.json({ error: 'Resource with this id already exists' }, 409);
+    }
+    throw err;
+  }
 });
 
 vaultRoutes.patch('/vault/:id', async (c) => {
   const userId = c.get('userId');
-  const id = c.req.param('id');
-  const body = await c.req.json();
-  const parsed = updateVaultNoteSchema.safeParse(body);
-  if (!parsed.success) {
-    return c.json({ error: 'Invalid vault note update payload', issues: parsed.error.issues }, 400);
-  }
+  const idRes = parseUuidParam(c, 'id');
+  if (!idRes.ok) return idRes.response;
+  const id = idRes.id;
+  const parsed = await parseJsonBody(c, updateVaultNoteSchema, {
+    invalidMessage: 'Invalid vault note update payload',
+  });
+  if (!parsed.ok) return parsed.response;
 
   const db = getDb();
   const d = parsed.data;
   const patch: Record<string, unknown> = { ...d, updatedAt: new Date() };
   if (d.url !== undefined) patch.url = d.url ? d.url : null;
-  if (d.tags !== undefined) patch.tags = d.tags.map((t) => t.replace(/^#/, '').toLowerCase());
+  if (d.tags !== undefined) patch.tags = normalizeTags(d.tags);
 
   const [updated] = await db
     .update(vaultNotes)
@@ -121,7 +139,9 @@ vaultRoutes.patch('/vault/:id', async (c) => {
 
 vaultRoutes.delete('/vault/:id', async (c) => {
   const userId = c.get('userId');
-  const id = c.req.param('id');
+  const idRes = parseUuidParam(c, 'id');
+  if (!idRes.ok) return idRes.response;
+  const id = idRes.id;
   const db = getDb();
 
   const [deleted] = await db

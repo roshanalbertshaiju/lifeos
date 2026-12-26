@@ -8,6 +8,7 @@ let runtimePublishableKey: string | undefined;
 let cachedAccessToken: string | null = null;
 let cachedExpiresAtMs: number | null = null;
 let tokenHydrated = false;
+let inflightSessionHydration: Promise<void> | null = null;
 let inflightRefresh: Promise<string | null> | null = null;
 
 const RUNTIME_CONFIG_KEY = 'daily-os-runtime-config-v1';
@@ -94,12 +95,16 @@ export async function refreshAccessToken(): Promise<string | null> {
     try {
       const { data, error } = await supabase.auth.refreshSession();
       if (error || !data.session) {
-        return cachedAccessToken;
+        cachedAccessToken = null;
+        cachedExpiresAtMs = null;
+        return null;
       }
       syncCachedSession(data.session);
       return data.session.access_token;
     } catch {
-      return cachedAccessToken;
+      cachedAccessToken = null;
+      cachedExpiresAtMs = null;
+      return null;
     } finally {
       inflightRefresh = null;
     }
@@ -115,8 +120,20 @@ export async function getAccessToken(options?: { forceRefresh?: boolean }): Prom
     return refreshAccessToken();
   }
   if (!tokenHydrated) {
-    const { data } = await supabase.auth.getSession();
-    syncCachedSession(data.session ?? null);
+    if (!inflightSessionHydration) {
+      inflightSessionHydration = supabase.auth
+        .getSession()
+        .then(({ data }) => {
+          syncCachedSession(data.session ?? null);
+        })
+        .catch(() => {
+          syncCachedSession(null);
+        })
+        .finally(() => {
+          inflightSessionHydration = null;
+        });
+    }
+    await inflightSessionHydration;
   }
   if (
     cachedAccessToken &&

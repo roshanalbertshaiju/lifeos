@@ -410,8 +410,17 @@ export async function executeCoachTaskTool(params: {
         : current.scheduledDate;
     const effectiveTop3 =
       typeof patch.isTop3 === 'boolean' ? patch.isTop3 : current.isTop3;
+    const effectiveStatus =
+      typeof patch.status === 'string' ? patch.status : current.status;
+    const needsTop3Check =
+      effectiveTop3 &&
+      effectiveStatus !== 'dropped' &&
+      Boolean(effectiveScheduled) &&
+      (!current.isTop3 ||
+        current.scheduledDate !== effectiveScheduled ||
+        current.status === 'dropped');
 
-    if (effectiveTop3 && !current.isTop3 && effectiveScheduled) {
+    if (needsTop3Check && effectiveScheduled) {
       const existingTop3 = await db
         .select({ id: tasks.id, title: tasks.title })
         .from(tasks)
@@ -420,6 +429,8 @@ export async function executeCoachTaskTool(params: {
             eq(tasks.userId, params.userId),
             eq(tasks.scheduledDate, effectiveScheduled),
             eq(tasks.isTop3, true),
+            ne(tasks.status, 'dropped'),
+            ne(tasks.id, current.id),
           ),
         );
       if (existingTop3.length >= 3) {
@@ -527,11 +538,11 @@ export async function executeCoachTaskTool(params: {
     const groupName =
       typeof args.groupName === 'string' && args.groupName.trim().length > 0
         ? args.groupName.trim().slice(0, 60)
-        : 'Supplements';
+        : 'Daily';
     const type = args.type === 'numeric' ? 'numeric' : 'binary';
     const targetNum =
       typeof args.targetValue === 'number' && Number.isFinite(args.targetValue) && args.targetValue > 0
-        ? args.targetValue
+        ? Math.min(999999.99, args.targetValue)
         : 1;
     const unit = typeof args.unit === 'string' ? args.unit.trim().slice(0, 24) : '';
 
@@ -591,7 +602,7 @@ export async function executeCoachTaskTool(params: {
     const completedArg = typeof args.completed === 'boolean' ? args.completed : undefined;
     const valueArg =
       typeof args.value === 'number' && Number.isFinite(args.value) && args.value >= 0
-        ? args.value
+        ? Math.min(999999.99, args.value)
         : undefined;
 
     const nextValue =

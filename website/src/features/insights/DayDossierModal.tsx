@@ -210,7 +210,18 @@ export function DayDossierModal({
   const commitSleepGrace = (bed: string, wake: string) => {
     const [bh, bm] = bed.split(':').map(Number);
     const [wh, wm] = wake.split(':').map(Number);
-    if (bh == null || bm == null || wh == null || wm == null) return;
+    if (
+      bh == null ||
+      bm == null ||
+      wh == null ||
+      wm == null ||
+      !Number.isFinite(bh) ||
+      !Number.isFinite(bm) ||
+      !Number.isFinite(wh) ||
+      !Number.isFinite(wm)
+    ) {
+      return;
+    }
     const bedDate = bh >= 12 ? addDays(date, -1) : date;
     const start = new Date(`${bedDate}T${String(bh).padStart(2, '0')}:${String(bm).padStart(2, '0')}:00.000Z`);
     let end = new Date(`${date}T${String(wh).padStart(2, '0')}:${String(wm).padStart(2, '0')}:00.000Z`);

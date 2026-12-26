@@ -25,7 +25,7 @@ export function ScratchpadRail({
   const [win, setWin] = useState(dailyLog.reflectionWin);
   const [blocker, setBlocker] = useState(dailyLog.reflectionBlocker);
   const [nextMove, setNextMove] = useState(dailyLog.reflectionNext);
-  const [saveState, setSaveState] = useState<'Saved' | 'Saving...'>('Saved');
+  const [saveState, setSaveState] = useState<'Saved' | 'Saving...' | 'Save failed'>('Saved');
   const [toast, setToast] = useState<string | null>(null);
   const hasReflection = Boolean(
     dailyLog.reflectionWin.trim() ||
@@ -36,6 +36,10 @@ export function ScratchpadRail({
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const debounceRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const pendingPatchRef = useRef<Record<string, unknown>>({});
+  const onSaveRef = useRef(onSaveDailyLog);
+  onSaveRef.current = onSaveDailyLog;
 
   useEffect(() => {
     setText(dailyLog.scratchpadMd);
@@ -51,11 +55,34 @@ export function ScratchpadRail({
     }
   }, [dayPeriod]);
 
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      if (debounceRef.current) {
+        window.clearTimeout(debounceRef.current);
+        debounceRef.current = null;
+      }
+      const pending = pendingPatchRef.current;
+      if (Object.keys(pending).length > 0) {
+        pendingPatchRef.current = {};
+        void onSaveRef.current(pending).catch(() => undefined);
+      }
+    };
+  }, []);
+
   const scheduleSave = (patch: Record<string, unknown>) => {
+    pendingPatchRef.current = { ...pendingPatchRef.current, ...patch };
     setSaveState('Saving...');
     if (debounceRef.current) window.clearTimeout(debounceRef.current);
     debounceRef.current = window.setTimeout(() => {
-      void onSaveDailyLog(patch).then(() => setSaveState('Saved'));
+      debounceRef.current = null;
+      const merged = pendingPatchRef.current;
+      pendingPatchRef.current = {};
+      if (Object.keys(merged).length === 0) return;
+      void onSaveRef
+        .current(merged)
+        .then(() => setSaveState('Saved'))
+        .catch(() => setSaveState('Save failed'));
     }, 450);
   };
 
@@ -76,15 +103,23 @@ export function ScratchpadRail({
 
   const flashToast = (msg: string) => {
     setToast(msg);
-    window.setTimeout(() => setToast(null), 2200);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setToast(null);
+    }, 2200);
   };
 
   const handlePromoteTask = async () => {
     const block = getActiveBlock();
     if (!block) return;
     const firstLine = block.split('\n')[0]?.trim() || block;
-    await onPromoteToTask(firstLine.slice(0, 220));
-    flashToast('Promoted to Today Task');
+    try {
+      await onPromoteToTask(firstLine.slice(0, 220));
+      flashToast('Promoted to Today Task');
+    } catch {
+      flashToast('Could not promote task');
+    }
   };
 
   const handlePromoteVault = async () => {
@@ -93,8 +128,12 @@ export function ScratchpadRail({
     const lines = block.split('\n');
     const title = (lines[0] || `Note · ${date}`).replace(/^#+\s*/, '').slice(0, 120);
     const body = lines.length > 1 ? lines.slice(1).join('\n').trim() : block;
-    await onPromoteToVault(title, body);
-    flashToast('Saved to Idea Vault');
+    try {
+      await onPromoteToVault(title, body);
+      flashToast('Saved to Idea Vault');
+    } catch {
+      flashToast('Could not save note');
+    }
   };
 
   return (

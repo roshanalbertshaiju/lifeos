@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'api_client.dart';
@@ -38,6 +39,19 @@ class OfflineOutbox {
   static const _maxEntries = 100;
 
   bool _flushing = false;
+  Future<void> _opChain = Future<void>.value();
+
+  Future<T> _serialize<T>(Future<T> Function() op) {
+    final completer = Completer<T>();
+    _opChain = _opChain.then((_) async {
+      try {
+        completer.complete(await op());
+      } catch (err, st) {
+        completer.completeError(err, st);
+      }
+    });
+    return completer.future;
+  }
 
   Future<List<QueuedMutation>> _readAll() async {
     try {
@@ -78,36 +92,37 @@ class OfflineOutbox {
     required String method,
     required String path,
     Map<String, dynamic>? body,
-  }) async {
-    final items = await _readAll();
-    items.add(
-      QueuedMutation(
-        method: method.toUpperCase(),
-        path: path,
-        body: body,
-        createdAtMs: DateTime.now().millisecondsSinceEpoch,
-      ),
-    );
-    if (items.length > _maxEntries) {
-      items.removeRange(0, items.length - _maxEntries);
-    }
-    await _writeAll(items);
-  }
+  }) =>
+      _serialize(() async {
+        final items = await _readAll();
+        items.add(
+          QueuedMutation(
+            method: method.toUpperCase(),
+            path: path,
+            body: body,
+            createdAtMs: DateTime.now().millisecondsSinceEpoch,
+          ),
+        );
+        if (items.length > _maxEntries) {
+          items.removeRange(0, items.length - _maxEntries);
+        }
+        await _writeAll(items);
+      });
 
-  Future<void> clear() async {
-    await _writeAll(const []);
-  }
+  Future<void> clear() => _serialize(() => _writeAll(const []));
 
   Future<({int synced, int remaining})> flush(ApiClient api) async {
     if (_flushing) {
       return (synced: 0, remaining: await pendingCount());
     }
-    final queue = await _readAll();
+    final queue = await _serialize(_readAll);
     if (queue.isEmpty) return (synced: 0, remaining: 0);
 
     _flushing = true;
     var synced = 0;
-    final remaining = <QueuedMutation>[];
+    final processedCount = queue.length;
+    final retryableRemainder = <QueuedMutation>[];
+    var finalRemaining = processedCount;
     try {
       for (var i = 0; i < queue.length; i++) {
         final item = queue[i];
@@ -117,20 +132,31 @@ class OfflineOutbox {
         } on ApiException catch (e) {
           if (e.isRetryable || e.isAuthError) {
             // Preserve remainder on 401/408/429/5xx — never drop user data
-            remaining.addAll(queue.sublist(i));
+            retryableRemainder.addAll(queue.sublist(i));
             break;
           }
           // Unrecoverable 4xx (e.g. 400/404) — skip so queue doesn't deadlock
         } catch (_) {
           // Network/timeout error — still offline, preserve remainder
-          remaining.addAll(queue.sublist(i));
+          retryableRemainder.addAll(queue.sublist(i));
           break;
         }
       }
-      await _writeAll(remaining);
+      // Preserve any new mutations appended while this flush was in flight
+      finalRemaining = await _serialize(() async {
+        final latest = await _readAll();
+        final newlyQueued =
+            latest.length > processedCount ? latest.sublist(processedCount) : <QueuedMutation>[];
+        final merged = <QueuedMutation>[...retryableRemainder, ...newlyQueued];
+        if (merged.length > _maxEntries) {
+          merged.removeRange(0, merged.length - _maxEntries);
+        }
+        await _writeAll(merged);
+        return merged.length;
+      });
     } finally {
       _flushing = false;
     }
-    return (synced: synced, remaining: remaining.length);
+    return (synced: synced, remaining: finalRemaining);
   }
 }

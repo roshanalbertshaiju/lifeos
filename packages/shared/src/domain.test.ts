@@ -21,6 +21,8 @@ import {
   getIsoWeekday,
   getIsoWeekKey,
   getLogicalDate,
+  getLogicalDateFromUtcTimestamp,
+  getLogicalDayUtcBounds,
   getMonthKey,
   getRemainingDayMinutes,
   getSleepTargetDate,
@@ -33,6 +35,16 @@ import {
   shouldPromptMorningCheckin,
   toWallClockUtcIso,
 } from './domain/index.js';
+import {
+  createHabitSchema,
+  isoDateSchema,
+  isoMonthSchema,
+  updateHabitSchema,
+  updateLibraryItemSchema,
+  updateProjectSchema,
+  updateVaultNoteSchema,
+  upsertHabitLogSchema,
+} from './validators.js';
 
 describe('domain utilities', () => {
   it('respects logical day reset hour past midnight', () => {
@@ -403,5 +415,42 @@ describe('domain utilities', () => {
       },
     });
     expect(suppressed).toEqual([]);
+  });
+
+  it('rejects calendar-invalid dates and months while accepting valid ones', () => {
+    expect(isoDateSchema.safeParse('2026-12-27').success).toBe(true);
+    expect(isoDateSchema.safeParse('2024-02-29').success).toBe(true);
+    expect(isoDateSchema.safeParse('2026-02-31').success).toBe(false);
+    expect(isoDateSchema.safeParse('2026-13-01').success).toBe(false);
+    expect(isoMonthSchema.safeParse('2026-01').success).toBe(true);
+    expect(isoMonthSchema.safeParse('2026-12').success).toBe(true);
+    expect(isoMonthSchema.safeParse('2026-00').success).toBe(false);
+    expect(isoMonthSchema.safeParse('2026-13').success).toBe(false);
+  });
+
+  it('clamps monthly recurrence dates to month end without overflow', () => {
+    expect(computeNextRecurrenceDate('monthly', '2026-01-31')).toBe('2026-02-28');
+    expect(computeNextRecurrenceDate('monthly', '2024-01-31')).toBe('2024-02-29');
+    expect(computeNextRecurrenceDate('monthly', '2026-12-31')).toBe('2027-01-31');
+  });
+
+  it('strips id from PATCH update schemas and enforces numeric(8,2) bounds', () => {
+    const fakeId = '11111111-1111-4111-8111-111111111111';
+    expect('id' in updateHabitSchema.parse({ id: fakeId, name: 'Read' })).toBe(false);
+    expect('id' in updateProjectSchema.parse({ id: fakeId, title: 'Ship' })).toBe(false);
+    expect('id' in updateLibraryItemSchema.parse({ id: fakeId, title: 'Book' })).toBe(false);
+    expect('id' in updateVaultNoteSchema.parse({ id: fakeId, title: 'Note' })).toBe(false);
+
+    expect(createHabitSchema.safeParse({ name: 'Big', targetValue: 1_000_000 }).success).toBe(false);
+    expect(upsertHabitLogSchema.safeParse({ date: '2026-12-27', value: 1_000_000 }).success).toBe(false);
+    expect(upsertHabitLogSchema.safeParse({ date: '2026-12-27', value: 999_999.99 }).success).toBe(true);
+  });
+
+  it('produces non-overlapping half-open logical day UTC bounds', () => {
+    const day1 = getLogicalDayUtcBounds('2026-12-25', 4);
+    const day2 = getLogicalDayUtcBounds('2026-12-26', 4);
+    expect(day1.end.toISOString()).toBe(day2.start.toISOString());
+    expect(getLogicalDateFromUtcTimestamp(new Date('2026-12-26T02:30:00.000Z'), 4)).toBe('2026-12-25');
+    expect(getLogicalDateFromUtcTimestamp(new Date('2026-12-26T04:00:00.000Z'), 4)).toBe('2026-12-26');
   });
 });

@@ -76,11 +76,18 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 } catch (_: Exception) {
                     // Graceful fallback
                 }
-                MainActivity.dispatchLiveSignal("onSleepWatchStartedFromNotif", mapOf(
+                val delivered = MainActivity.dispatchLiveSignal("onSleepWatchStartedFromNotif", mapOf(
                     "bedtimeEpochMs" to nowMs,
                     "bedtimeIso" to wallUtcIso,
                     "targetDate" to targetDate,
                 ))
+                if (delivered) {
+                    cuePrefs.edit()
+                        .remove(BedtimeCueReceiver.KEY_PENDING_STARTED_FROM_NOTIF_MS)
+                        .remove(BedtimeCueReceiver.KEY_PENDING_STARTED_TARGET_DATE)
+                        .remove(BedtimeCueReceiver.KEY_PENDING_STARTED_ISO)
+                        .apply()
+                }
             }
 
             FocusTimerNotifier.ACTION_PAUSE_RESUME -> {
