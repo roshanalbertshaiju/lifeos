@@ -55,19 +55,31 @@ class DailyOsApp extends StatelessWidget {
     return ValueListenableBuilder<({bool initialized, ThemeMode themeMode, bool requiresSignIn})>(
       valueListenable: controller.appShellState,
       builder: (context, shell, _) {
-        return MaterialApp(
-          title: 'Daily OS',
-          debugShowCheckedModeBanner: false,
-          themeMode: shell.themeMode,
-          theme: OsTheme.lightTheme,
-          darkTheme: OsTheme.darkTheme,
-          home: !shell.initialized
-              ? const Scaffold(
-                  body: Center(child: CircularProgressIndicator(strokeWidth: 1.8)),
-                )
-              : shell.requiresSignIn
-                  ? AuthScreen(controller: controller)
-                  : DailyOsShell(controller: controller),
+        final isDark = shell.themeMode == ThemeMode.dark;
+        final overlayStyle = SystemUiOverlayStyle(
+          statusBarColor: Colors.transparent,
+          statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+          statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
+          systemNavigationBarColor: isDark ? const Color(0xFF070709) : const Color(0xFFE6E6EA),
+          systemNavigationBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+          systemNavigationBarDividerColor: Colors.transparent,
+        );
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: overlayStyle,
+          child: MaterialApp(
+            title: 'Daily OS',
+            debugShowCheckedModeBanner: false,
+            themeMode: shell.themeMode,
+            theme: OsTheme.lightTheme,
+            darkTheme: OsTheme.darkTheme,
+            home: !shell.initialized
+                ? const Scaffold(
+                    body: Center(child: CircularProgressIndicator(strokeWidth: 1.8)),
+                  )
+                : shell.requiresSignIn
+                    ? AuthScreen(controller: controller)
+                    : DailyOsShell(controller: controller),
+          ),
         );
       },
     );

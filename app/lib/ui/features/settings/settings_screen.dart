@@ -91,8 +91,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       body: ListenableBuilder(
         listenable: c,
         builder: (context, _) {
+          final bottomPad = MediaQuery.paddingOf(context).bottom;
           return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
+            padding: EdgeInsets.fromLTRB(16, 12, 16, 48 + bottomPad),
             children: [
               // Account / Supabase Session Card
               if (c.isAuthenticated) ...[
@@ -356,7 +357,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   .map((h) => DropdownMenuItem(value: h, child: Text(h == 0 ? '12:00 AM' : '$h:00 AM')))
                                   .toList(),
                               onChanged: (v) {
-                                if (v != null) unawaited(_updateRemote({'dayResetHour': v}));
+                                if (v != null) {
+                                  unawaited(_updateRemote({'dayResetHour': v}));
+                                  c.syncLogicalTodayIfStale(dayResetHour: v);
+                                  if (c.shutdownReminderEnabled) {
+                                    unawaited(c.setShutdownReminder(enabled: true, dayResetHour: v));
+                                  }
+                                }
                               },
                             ),
                           ),

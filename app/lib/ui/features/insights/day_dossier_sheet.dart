@@ -17,6 +17,7 @@ Future<void> showDayDossierSheet(
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     backgroundColor: Colors.transparent,
     builder: (_) => _DayDossierSheet(
       controller: controller,
@@ -140,15 +141,16 @@ class _DayDossierSheetState extends State<_DayDossierSheet> {
   @override
   Widget build(BuildContext context) {
     final p = OsPalette.of(context);
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-    final maxH = MediaQuery.of(context).size.height * 0.88;
+    final mq = MediaQuery.of(context);
+    final bottomSpace = math.max(mq.viewInsets.bottom, mq.viewPadding.bottom) + 16;
+    final maxH = (mq.size.height - bottomSpace - 32).clamp(320.0, mq.size.height * 0.88);
     final data = _data;
     final isEditing = (data?.canGraceEdit ?? false) && _graceEditing;
     final canNext = data != null && _date.compareTo(data.logicalToday) < 0;
     final blue = p.isDark ? HydrationRingGauge.waterBlue : HydrationRingGauge.waterBlueLightMode;
 
     return Padding(
-      padding: EdgeInsets.only(bottom: bottomInset, left: 10, right: 10, top: 36),
+      padding: EdgeInsets.only(bottom: bottomSpace, left: 10, right: 10, top: 20),
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxH),
         child: ObsidianCard(
@@ -158,78 +160,92 @@ class _DayDossierSheetState extends State<_DayDossierSheet> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // Top Bar
+              // Top Bar (spacious on narrow phones: nav + date + close on Row 1, status + Grace Edit on Row 2)
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 14, 12),
-                child: Row(
+                padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    CarvedWell(
-                      padding: const EdgeInsets.all(6),
-                      onTap: () => _stepDay(-1),
-                      child: Icon(Icons.chevron_left_rounded, size: 17, color: p.inkMuted),
-                    ),
-                    const SizedBox(width: 6),
-                    Opacity(
-                      opacity: canNext ? 1.0 : 0.3,
-                      child: CarvedWell(
-                        padding: const EdgeInsets.all(6),
-                        onTap: canNext ? () => _stepDay(1) : null,
-                        child: Icon(Icons.chevron_right_rounded, size: 17, color: p.inkMuted),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
+                    Row(
+                      children: [
+                        CarvedWell(
+                          padding: const EdgeInsets.all(6),
+                          onTap: () => _stepDay(-1),
+                          child: Icon(Icons.chevron_left_rounded, size: 17, color: p.inkMuted),
+                        ),
+                        const SizedBox(width: 6),
+                        Opacity(
+                          opacity: canNext ? 1.0 : 0.3,
+                          child: CarvedWell(
+                            padding: const EdgeInsets.all(6),
+                            onTap: canNext ? () => _stepDay(1) : null,
+                            child: Icon(Icons.chevron_right_rounded, size: 17, color: p.inkMuted),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
                             DailyOsDate.readable(_date),
                             overflow: TextOverflow.ellipsis,
-                            style: OsTheme.display(context, size: 16),
+                            style: OsTheme.display(context, size: 16.5),
                           ),
-                          if (data != null)
-                            Text(
+                        ),
+                        const SizedBox(width: 8),
+                        CarvedWell(
+                          padding: const EdgeInsets.all(6),
+                          onTap: () => Navigator.of(context).pop(),
+                          child: Icon(Icons.close_rounded, size: 16, color: p.inkMuted),
+                        ),
+                      ],
+                    ),
+                    if (data != null) ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          CarvedWell(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            borderColor: data.canGraceEdit ? p.borderStrong : null,
+                            child: Text(
                               data.isToday
                                   ? 'Today · Live'
                                   : data.canGraceEdit
                                       ? 'Yesterday · Grace Window'
                                       : 'Sealed · Read-Only',
-                              style: OsTheme.mono(context, size: 10, color: p.inkDim),
+                              style: OsTheme.mono(
+                                context,
+                                size: 10,
+                                color: data.canGraceEdit ? p.ink : p.inkDim,
+                              ),
+                            ),
+                          ),
+                          if (data.canGraceEdit)
+                            GestureDetector(
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                setState(() => _graceEditing = !_graceEditing);
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+                                decoration: BoxDecoration(
+                                  color: isEditing ? p.chromeTop : p.wellBg,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: p.borderStrong),
+                                ),
+                                child: Text(
+                                  isEditing ? 'Done Editing' : 'Grace Edit',
+                                  style: OsTheme.mono(
+                                    context,
+                                    size: 10.5,
+                                    weight: FontWeight.w600,
+                                    color: isEditing ? p.chromeInk : p.ink,
+                                  ),
+                                ),
+                              ),
                             ),
                         ],
                       ),
-                    ),
-                    if (data?.canGraceEdit ?? false) ...[
-                      GestureDetector(
-                        onTap: () {
-                          HapticFeedback.selectionClick();
-                          setState(() => _graceEditing = !_graceEditing);
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: isEditing ? p.chromeTop : p.wellBg,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: p.borderStrong),
-                          ),
-                          child: Text(
-                            isEditing ? 'Done' : 'Grace Edit',
-                            style: OsTheme.mono(
-                              context,
-                              size: 10.5,
-                              weight: FontWeight.w600,
-                              color: isEditing ? p.chromeInk : p.ink,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
                     ],
-                    CarvedWell(
-                      padding: const EdgeInsets.all(6),
-                      onTap: () => Navigator.of(context).pop(),
-                      child: Icon(Icons.close_rounded, size: 16, color: p.inkMuted),
-                    ),
                   ],
                 ),
               ),

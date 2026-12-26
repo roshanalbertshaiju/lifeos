@@ -285,6 +285,16 @@ class AppController extends ChangeNotifier {
     if (await signals.consumePendingOpenShutdown()) {
       _shutdownPromptTick++;
     }
+    // Re-arm daily evening Shutdown alarm on app start so phone reboots never silently drop it
+    if (_shutdownReminderEnabled) {
+      unawaited(
+        signals.scheduleShutdownReminder(
+          enabled: true,
+          hour: _shutdownReminderHour,
+          minute: _shutdownReminderMinute,
+        ),
+      );
+    }
 
     if (supabaseEnabled) {
       final auth = Supabase.instance.client.auth;

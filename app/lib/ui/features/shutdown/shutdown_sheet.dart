@@ -16,6 +16,7 @@ Future<void> showShutdownSheet(
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     backgroundColor: Colors.transparent,
     builder: (_) => _ShutdownSheetContent(controller: controller, todayData: todayData),
   );
@@ -212,14 +213,15 @@ class _ShutdownSheetContentState extends State<_ShutdownSheetContent> {
   @override
   Widget build(BuildContext context) {
     final p = OsPalette.of(context);
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final mq = MediaQuery.of(context);
+    final bottomSpace = math.max(mq.viewInsets.bottom, mq.viewPadding.bottom) + 16;
 
     if (_receipt != null) {
-      return _buildSealedReceipt(context, _receipt!, p, bottomInset);
+      return _buildSealedReceipt(context, _receipt!, p, bottomSpace);
     }
 
     return Padding(
-      padding: EdgeInsets.only(bottom: bottomInset, left: 12, right: 12, top: 40),
+      padding: EdgeInsets.only(bottom: bottomSpace, left: 12, right: 12, top: 24),
       child: ObsidianCard(
         variant: ObsidianSurfaceVariant.raised,
         padding: const EdgeInsets.all(20),
@@ -335,9 +337,9 @@ class _ShutdownSheetContentState extends State<_ShutdownSheetContent> {
     );
   }
 
-  Widget _buildSealedReceipt(BuildContext context, _SealedReceipt r, OsPalette p, double bottomInset) {
+  Widget _buildSealedReceipt(BuildContext context, _SealedReceipt r, OsPalette p, double bottomSpace) {
     return Padding(
-      padding: EdgeInsets.only(bottom: bottomInset + 16, left: 16, right: 16, top: 40),
+      padding: EdgeInsets.only(bottom: bottomSpace, left: 16, right: 16, top: 24),
       child: ObsidianCard(
         variant: ObsidianSurfaceVariant.raised,
         padding: const EdgeInsets.all(24),

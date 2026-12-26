@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../../data/models/daily_os_models.dart';
 import '../../../data/repositories/daily_os_repository.dart';
 import '../../core/app_controller.dart';
@@ -31,7 +32,8 @@ class _TodayScreenState extends State<TodayScreen> {
   bool _loading = true;
   String? _error;
 
-  final _phoneCtrl = TextEditingController();
+  static const _kBriefDismissedDateKey = 'daily_os_brief_dismissed_date';
+
   final _weightCtrl = TextEditingController();
   final _quickTop3Ctrl = TextEditingController();
   final _quickTaskCtrl = TextEditingController();
@@ -42,7 +44,7 @@ class _TodayScreenState extends State<TodayScreen> {
 
   final Set<String> _collapsedGroups = {};
   bool _showRestHabits = false;
-  bool _briefDismissed = false;
+  String? _dismissedBriefDate;
   bool _reflectionOpen = false;
   String _saveState = 'Saved';
   Timer? _debounce;
@@ -53,14 +55,36 @@ class _TodayScreenState extends State<TodayScreen> {
   void initState() {
     super.initState();
     widget.controller.addListener(_onControllerChange);
+    unawaited(_loadBriefDismissed());
     unawaited(_load());
+  }
+
+  Future<void> _loadBriefDismissed() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(_kBriefDismissedDateKey);
+      if (mounted && saved != null) {
+        setState(() => _dismissedBriefDate = saved);
+      }
+    } catch (_) {
+      // Non-fatal
+    }
+  }
+
+  Future<void> _dismissBriefForDate(String date) async {
+    setState(() => _dismissedBriefDate = date);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_kBriefDismissedDateKey, date);
+    } catch (_) {
+      // Non-fatal
+    }
   }
 
   @override
   void dispose() {
     widget.controller.removeListener(_onControllerChange);
     _debounce?.cancel();
-    _phoneCtrl.dispose();
     _weightCtrl.dispose();
     _quickTop3Ctrl.dispose();
     _quickTaskCtrl.dispose();
@@ -143,7 +167,6 @@ class _TodayScreenState extends State<TodayScreen> {
   }
 
   void _syncControllers(TodayPayload d) {
-    _phoneCtrl.text = d.dailyLog.phoneMinsManual?.toString() ?? '';
     _weightCtrl.text = d.dailyLog.bodyweightKg?.toString() ?? '';
     _scratchpadCtrl.text = d.dailyLog.scratchpadMd;
     _winCtrl.text = d.dailyLog.reflectionWin;
@@ -192,6 +215,12 @@ class _TodayScreenState extends State<TodayScreen> {
       if (mounted && prev != null) {
         setState(() => _data = prev);
         widget.controller.repo.putMemoryToday(prev);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text("Couldn't save — check connection"),
+            duration: Duration(seconds: 2),
+          ),
+        );
       }
     }
   }
@@ -289,6 +318,12 @@ class _TodayScreenState extends State<TodayScreen> {
       if (mounted && prev != null) {
         setState(() => _data = prev);
         widget.controller.repo.putMemoryToday(prev);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text("Couldn't log habit — check connection"),
+            duration: Duration(seconds: 2),
+          ),
+        );
       }
     }
   }
@@ -569,13 +604,6 @@ class _TodayScreenState extends State<TodayScreen> {
                     ),
                   ),
                 ],
-                if (dayPeriod == 'evening' && !data.dailyLog.shutdownDone) ...[
-                  const SizedBox(width: 7),
-                  Text(
-                    '${remHrs}h left',
-                    style: OsTheme.mono(context, size: 10, color: p.inkDim),
-                  ),
-                ],
               ],
             ),
             actions: [
@@ -651,7 +679,9 @@ class _TodayScreenState extends State<TodayScreen> {
                           ),
                           const SizedBox(width: 8),
                           Text(
-                            '${(dailyPct * 100).round()}%',
+                            dayPeriod == 'evening' && !data.dailyLog.shutdownDone
+                                ? '${(dailyPct * 100).round()}% · ${remHrs}h left'
+                                : '${(dailyPct * 100).round()}%',
                             style: OsTheme.mono(context, size: 11, color: p.inkSecondary),
                           ),
                         ],
@@ -1378,13 +1408,27 @@ class _TodayScreenState extends State<TodayScreen> {
                           ],
                         ),
                         const SizedBox(height: 6),
-                        Text(
-                          DailyOsDate.formatCompactHm(phoneMins),
-                          style: OsTheme.mono(
-                            context,
-                            size: 19,
-                            weight: FontWeight.w600,
-                            color: phoneMins > 0 ? p.ink : p.inkDim,
+                        GestureDetector(
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            unawaited(_openPhoneInputDialog(phoneMins));
+                          },
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Text(
+                                DailyOsDate.formatCompactHm(phoneMins),
+                                style: OsTheme.mono(
+                                  context,
+                                  size: 19,
+                                  weight: FontWeight.w600,
+                                  color: phoneMins > 0 ? p.ink : p.inkDim,
+                                ),
+                              ),
+                              const SizedBox(width: 5),
+                              Icon(Icons.edit_rounded, size: 11, color: p.inkDim),
+                            ],
                           ),
                         ),
                         const SizedBox(height: 8),
@@ -1676,110 +1720,172 @@ class _TodayScreenState extends State<TodayScreen> {
                     CarvedWell(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                       borderColor: c.focusActive ? p.borderStrong : null,
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 8,
-                            height: 8,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: c.focusActive ? p.signal : p.inkDim,
+                      child: c.focusActive
+                          ? Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Row(
+                                  children: [
+                                    Container(
+                                      width: 8,
+                                      height: 8,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: c.focusRunning ? p.signal : p.inkDim,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        c.focusLabel,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w500,
+                                          color: p.ink,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    GestureDetector(
+                                      onTap: c.toggleFocusMode,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                        decoration: BoxDecoration(
+                                          borderRadius: BorderRadius.circular(6),
+                                          border: Border.all(color: p.border),
+                                        ),
+                                        child: Text(
+                                          c.focusMode == 'pomodoro' ? 'Pomo' : 'Watch',
+                                          style: OsTheme.mono(context, size: 10, color: p.inkMuted),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(clock, style: OsTheme.mono(context, size: 15, weight: FontWeight.w600)),
+                                  ],
+                                ),
+                                const SizedBox(height: 10),
+                                Row(
+                                  children: [
+                                    PrimarySilverButton(
+                                      label: c.focusRunning ? 'Pause' : 'Resume',
+                                      compact: true,
+                                      onPressed: () {
+                                        HapticFeedback.selectionClick();
+                                        c.toggleFocusPause();
+                                      },
+                                    ),
+                                    const SizedBox(width: 6),
+                                    CarvedWell(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                      borderColor: p.borderStrong,
+                                      onTap: c.focusLogging
+                                          ? null
+                                          : () {
+                                              HapticFeedback.mediumImpact();
+                                              unawaited(c.logFocusSession());
+                                            },
+                                      child: Text('Log', style: OsTheme.mono(context, size: 11, color: p.inkSecondary)),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    CarvedWell(
+                                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                                      onTap: () => unawaited(showFocusZenScreen(context, controller: c)),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(Icons.open_in_full_rounded, size: 12, color: p.inkSecondary),
+                                          const SizedBox(width: 4),
+                                          Text('Zen', style: OsTheme.mono(context, size: 11, color: p.inkSecondary)),
+                                        ],
+                                      ),
+                                    ),
+                                    const Spacer(),
+                                    CarvedWell(
+                                      padding: const EdgeInsets.all(6),
+                                      onTap: () {
+                                        HapticFeedback.selectionClick();
+                                        c.discardFocus();
+                                      },
+                                      child: Icon(Icons.stop_rounded, size: 16, color: p.inkDim),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            )
+                          : Row(
+                              children: [
+                                Container(
+                                  width: 8,
+                                  height: 8,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: p.inkDim,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Focus Timer',
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w500,
+                                      color: p.inkMuted,
+                                    ),
+                                  ),
+                                ),
+                                GestureDetector(
+                                  onTap: c.toggleFocusMode,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(color: p.border),
+                                    ),
+                                    child: Text(
+                                      c.focusMode == 'pomodoro' ? 'Pomo' : 'Watch',
+                                      style: OsTheme.mono(context, size: 10.5, color: p.inkMuted),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(clock, style: OsTheme.mono(context, size: 15, weight: FontWeight.w600)),
+                                const SizedBox(width: 8),
+                                PrimarySilverButton(
+                                  label: 'Start',
+                                  compact: true,
+                                  onPressed: () {
+                                    HapticFeedback.selectionClick();
+                                    final firstTodo = data.top3.where((t) => !t.isDone).firstOrNull;
+                                    c.startFocus(
+                                      taskId: firstTodo?.id,
+                                      projectId: firstTodo?.projectId,
+                                      label: firstTodo?.title ?? 'Deep Work',
+                                      pomodoroMins: data.settings.pomodoroMins,
+                                    );
+                                  },
+                                ),
+                                const SizedBox(width: 6),
+                                CarvedWell(
+                                  padding: const EdgeInsets.all(6),
+                                  onTap: () {
+                                    HapticFeedback.lightImpact();
+                                    final firstTodo = data.top3.where((t) => !t.isDone).firstOrNull;
+                                    c.startFocus(
+                                      taskId: firstTodo?.id,
+                                      projectId: firstTodo?.projectId,
+                                      label: firstTodo?.title ?? 'Deep Work',
+                                      pomodoroMins: data.settings.pomodoroMins,
+                                    );
+                                    unawaited(showFocusZenScreen(context, controller: c));
+                                  },
+                                  child: Icon(Icons.open_in_full_rounded, size: 14, color: p.inkMuted),
+                                ),
+                              ],
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              c.focusActive ? c.focusLabel : 'Focus Timer',
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w500,
-                                color: c.focusActive ? p.ink : p.inkMuted,
-                              ),
-                            ),
-                          ),
-                          GestureDetector(
-                            onTap: c.toggleFocusMode,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(color: p.border),
-                              ),
-                              child: Text(
-                                c.focusMode == 'pomodoro' ? 'Pomo' : 'Watch',
-                                style: OsTheme.mono(context, size: 10.5, color: p.inkMuted),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(clock, style: OsTheme.mono(context, size: 15, weight: FontWeight.w600)),
-                          const SizedBox(width: 8),
-                          if (!c.focusActive) ...[
-                            PrimarySilverButton(
-                              label: 'Start',
-                              compact: true,
-                              onPressed: () {
-                                HapticFeedback.selectionClick();
-                                final firstTodo = data.top3.where((t) => !t.isDone).firstOrNull;
-                                c.startFocus(
-                                  taskId: firstTodo?.id,
-                                  projectId: firstTodo?.projectId,
-                                  label: firstTodo?.title ?? 'Deep Work',
-                                  pomodoroMins: data.settings.pomodoroMins,
-                                );
-                              },
-                            ),
-                            const SizedBox(width: 6),
-                            CarvedWell(
-                              padding: const EdgeInsets.all(6),
-                              onTap: () {
-                                HapticFeedback.lightImpact();
-                                final firstTodo = data.top3.where((t) => !t.isDone).firstOrNull;
-                                c.startFocus(
-                                  taskId: firstTodo?.id,
-                                  projectId: firstTodo?.projectId,
-                                  label: firstTodo?.title ?? 'Deep Work',
-                                  pomodoroMins: data.settings.pomodoroMins,
-                                );
-                                unawaited(showFocusZenScreen(context, controller: c));
-                              },
-                              child: Icon(Icons.open_in_full_rounded, size: 14, color: p.inkMuted),
-                            ),
-                          ] else ...[
-                            PrimarySilverButton(
-                              label: c.focusRunning ? 'Pause' : 'Resume',
-                              compact: true,
-                              onPressed: () {
-                                HapticFeedback.selectionClick();
-                                c.toggleFocusPause();
-                              },
-                            ),
-                            const SizedBox(width: 6),
-                            CarvedWell(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                              borderColor: p.borderStrong,
-                              onTap: c.focusLogging
-                                  ? null
-                                  : () {
-                                      HapticFeedback.mediumImpact();
-                                      unawaited(c.logFocusSession());
-                                    },
-                              child: Text('Log', style: OsTheme.mono(context, size: 11, color: p.inkSecondary)),
-                            ),
-                            const SizedBox(width: 4),
-                            GestureDetector(
-                              onTap: () => unawaited(showFocusZenScreen(context, controller: c)),
-                              child: Icon(Icons.open_in_full_rounded, size: 16, color: p.inkSecondary),
-                            ),
-                            const SizedBox(width: 4),
-                            GestureDetector(
-                              onTap: c.discardFocus,
-                              child: Icon(Icons.stop_rounded, size: 18, color: p.inkDim),
-                            ),
-                          ],
-                        ],
-                      ),
                     ),
                     if (c.focusActive && c.focusMode == 'pomodoro')
                       Positioned(
@@ -2351,7 +2457,7 @@ class _TodayScreenState extends State<TodayScreen> {
     String dailyTier,
     OsPalette p,
   ) {
-    if (_briefDismissed) return const SizedBox.shrink();
+    if (_dismissedBriefDate == data.date) return const SizedBox.shrink();
     final yesterdayNext = data.yesterdayNext.trim();
     final alreadyInTop3 = yesterdayNext.isNotEmpty &&
         data.top3.any((t) => t.title.toLowerCase() == yesterdayNext.toLowerCase());
@@ -2406,7 +2512,7 @@ class _TodayScreenState extends State<TodayScreen> {
                   ),
                 ),
                 GestureDetector(
-                  onTap: () => setState(() => _briefDismissed = true),
+                  onTap: () => unawaited(_dismissBriefForDate(data.date)),
                   child: Padding(
                     padding: const EdgeInsets.all(4),
                     child: Icon(Icons.close_rounded, size: 15, color: p.inkDim),
@@ -2471,6 +2577,81 @@ class _TodayScreenState extends State<TodayScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _openPhoneInputDialog(int currentMins) async {
+    final hrsCtrl = TextEditingController(text: '${currentMins ~/ 60}');
+    final minsCtrl = TextEditingController(text: '${currentMins % 60}');
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) {
+          final dp = OsPalette.of(ctx);
+          return AlertDialog(
+            title: Text('Screen Time', style: OsTheme.display(ctx, size: 16)),
+            content: Row(
+              children: [
+                Expanded(
+                  child: CarvedWell(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: hrsCtrl,
+                            autofocus: true,
+                            textAlign: TextAlign.center,
+                            keyboardType: TextInputType.number,
+                            style: OsTheme.mono(ctx, size: 18, weight: FontWeight.w600),
+                            decoration: const InputDecoration(border: InputBorder.none, isDense: true),
+                            onSubmitted: (_) => Navigator.pop(ctx, true),
+                          ),
+                        ),
+                        Text('h', style: OsTheme.mono(ctx, size: 12, color: dp.inkDim)),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: CarvedWell(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: minsCtrl,
+                            textAlign: TextAlign.center,
+                            keyboardType: TextInputType.number,
+                            style: OsTheme.mono(ctx, size: 18, weight: FontWeight.w600),
+                            decoration: const InputDecoration(border: InputBorder.none, isDense: true),
+                            onSubmitted: (_) => Navigator.pop(ctx, true),
+                          ),
+                        ),
+                        Text('m', style: OsTheme.mono(ctx, size: 12, color: dp.inkDim)),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+              PrimarySilverButton(label: 'Save', compact: true, onPressed: () => Navigator.pop(ctx, true)),
+            ],
+          );
+        },
+      );
+      if (ok == true) {
+        final h = (int.tryParse(hrsCtrl.text.trim()) ?? 0).clamp(0, 24);
+        final m = (int.tryParse(minsCtrl.text.trim()) ?? 0).clamp(0, 59);
+        final total = (h * 60 + m).clamp(0, 1440);
+        await _patchDailyLog({'phoneMinsManual': total});
+      }
+    } finally {
+      hrsCtrl.dispose();
+      minsCtrl.dispose();
+    }
   }
 
   Future<void> _openWeightInputDialog(double current, String unit) async {

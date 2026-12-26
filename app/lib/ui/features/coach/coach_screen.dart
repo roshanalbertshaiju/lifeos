@@ -573,12 +573,15 @@ class _CoachScreenState extends State<CoachScreen> {
 
         // Bottom Composer
         Container(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
           decoration: BoxDecoration(
             color: p.sidebar,
             border: Border(top: BorderSide(color: p.border)),
           ),
-          child: Row(
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+              child: Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Expanded(
@@ -616,6 +619,8 @@ class _CoachScreenState extends State<CoachScreen> {
                   onPressed: configured ? () => unawaited(_send(_inputCtrl.text)) : null,
                 ),
             ],
+          ),
+            ),
           ),
         ),
       ],
