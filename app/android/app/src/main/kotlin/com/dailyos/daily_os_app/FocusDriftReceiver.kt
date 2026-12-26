@@ -34,10 +34,19 @@ class FocusDriftReceiver : BroadcastReceiver() {
         const val KEY_PROGRESS_DATE = "progress_date"
         const val KEY_NOTIFIED_DATE = "notified_date"
         const val KEY_PENDING_OPEN_FOCUS = "pending_open_focus"
+        const val KEY_LATE_NIGHT_ENABLED = "late_night_enabled"
+        const val KEY_LATE_NIGHT_HOUR = "late_night_hour"
+        const val KEY_LATE_NIGHT_MINUTE = "late_night_minute"
+        const val KEY_LATE_NIGHT_NOTIFIED_DATE = "late_night_notified_date"
 
         const val CHANNEL_ID = "daily_os_focus_drift"
         const val NOTIF_ID = 4130
+        const val NOTIF_LATE_NIGHT_ID = 4133
         const val REQ_ALARM = 4131
+        const val REQ_LATE_NIGHT_ALARM = 4132
+        const val EXTRA_STAGE = "drift_stage"
+        const val STAGE_AFTERNOON = "afternoon"
+        const val STAGE_LATE_NIGHT = "late_night"
         const val EXTRA_OPEN_FOCUS_ZEN = "com.dailyos.EXTRA_OPEN_FOCUS_ZEN"
         const val EXTRA_OPEN_VOICE_RITUAL = "com.dailyos.EXTRA_OPEN_VOICE_RITUAL"
         const val KEY_PENDING_VOICE_RITUAL = "pending_voice_ritual"
@@ -63,6 +72,9 @@ class FocusDriftReceiver : BroadcastReceiver() {
             minute: Int = 0,
             limitMins: Int = 120,
             dayResetHour: Int = 4,
+            lateNightEnabled: Boolean = false,
+            lateNightHour: Int = 22,
+            lateNightMinute: Int = 30,
         ) {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             prefs.edit()
@@ -71,15 +83,24 @@ class FocusDriftReceiver : BroadcastReceiver() {
                 .putInt(KEY_MINUTE, minute.coerceIn(0, 59))
                 .putInt(KEY_LIMIT_MINS, limitMins.coerceIn(30, 600))
                 .putInt(KEY_RESET_HOUR, dayResetHour.coerceIn(0, 6))
+                .putBoolean(KEY_LATE_NIGHT_ENABLED, lateNightEnabled)
+                .putInt(KEY_LATE_NIGHT_HOUR, lateNightHour.coerceIn(0, 23))
+                .putInt(KEY_LATE_NIGHT_MINUTE, lateNightMinute.coerceIn(0, 59))
                 .apply()
 
             if (!enabled) {
-                cancel(context)
-                return
+                cancelAfternoon(context)
+            } else {
+                ensureChannel(context)
+                scheduleNextAlarm(context, hour.coerceIn(0, 23), minute.coerceIn(0, 59), STAGE_AFTERNOON, REQ_ALARM)
             }
 
-            ensureChannel(context)
-            scheduleNextAlarm(context, hour.coerceIn(0, 23), minute.coerceIn(0, 59))
+            if (!lateNightEnabled) {
+                cancelLateNight(context)
+            } else {
+                ensureChannel(context)
+                scheduleNextAlarm(context, lateNightHour.coerceIn(0, 23), lateNightMinute.coerceIn(0, 59), STAGE_LATE_NIGHT, REQ_LATE_NIGHT_ALARM)
+            }
         }
 
         fun markProgressActive(context: Context, isoDate: String) {
@@ -93,22 +114,48 @@ class FocusDriftReceiver : BroadcastReceiver() {
         fun cancelNotification(context: Context) {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.cancel(NOTIF_ID)
+            nm.cancel(NOTIF_LATE_NIGHT_ID)
+        }
+
+        fun cancelAfternoon(context: Context) {
+            val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            am.cancel(buildAlarmPendingIntent(context, STAGE_AFTERNOON, REQ_ALARM))
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(NOTIF_ID)
+        }
+
+        fun cancelLateNight(context: Context) {
+            val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            am.cancel(buildAlarmPendingIntent(context, STAGE_LATE_NIGHT, REQ_LATE_NIGHT_ALARM))
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(NOTIF_LATE_NIGHT_ID)
         }
 
         fun cancel(context: Context) {
-            val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            am.cancel(buildAlarmPendingIntent(context))
-            cancelNotification(context)
+            cancelAfternoon(context)
+            cancelLateNight(context)
         }
 
-        private fun buildAlarmPendingIntent(context: Context): PendingIntent {
-            val intent = Intent(context, FocusDriftReceiver::class.java)
+        private fun buildAlarmPendingIntent(
+            context: Context,
+            stage: String = STAGE_AFTERNOON,
+            reqCode: Int = REQ_ALARM,
+        ): PendingIntent {
+            val intent = Intent(context, FocusDriftReceiver::class.java).apply {
+                putExtra(EXTRA_STAGE, stage)
+            }
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
-            return PendingIntent.getBroadcast(context, REQ_ALARM, intent, flags)
+            return PendingIntent.getBroadcast(context, reqCode, intent, flags)
         }
 
-        private fun scheduleNextAlarm(context: Context, hour: Int, minute: Int) {
+        private fun scheduleNextAlarm(
+            context: Context,
+            hour: Int,
+            minute: Int,
+            stage: String = STAGE_AFTERNOON,
+            reqCode: Int = REQ_ALARM,
+        ) {
             val now = Calendar.getInstance()
             val target = Calendar.getInstance().apply {
                 set(Calendar.HOUR_OF_DAY, hour)
@@ -120,7 +167,7 @@ class FocusDriftReceiver : BroadcastReceiver() {
                 }
             }
             val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            val pi = buildAlarmPendingIntent(context)
+            val pi = buildAlarmPendingIntent(context, stage, reqCode)
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target.timeInMillis, pi)
@@ -222,17 +269,64 @@ class FocusDriftReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val stage = intent?.getStringExtra(EXTRA_STAGE) ?: STAGE_AFTERNOON
+        val resetHour = prefs.getInt(KEY_RESET_HOUR, 4)
+        val todayIso = currentLogicalIsoDate(resetHour)
+        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+
+        if (stage == STAGE_LATE_NIGHT) {
+            if (!prefs.getBoolean(KEY_LATE_NIGHT_ENABLED, false)) return
+            val lh = prefs.getInt(KEY_LATE_NIGHT_HOUR, 22)
+            val lm = prefs.getInt(KEY_LATE_NIGHT_MINUTE, 30)
+            scheduleNextAlarm(context, lh, lm, STAGE_LATE_NIGHT, REQ_LATE_NIGHT_ALARM)
+
+            val sleepPrefs = context.getSharedPreferences(SleepWatchService.PREFS_NAME, Context.MODE_PRIVATE)
+            if (sleepPrefs.getBoolean(SleepWatchService.KEY_ACTIVE, false)) return
+            if (prefs.getString(KEY_LATE_NIGHT_NOTIFIED_DATE, null) == todayIso) return
+            val limitMins = prefs.getInt(KEY_LIMIT_MINS, 120)
+            val screenMins = queryTodayScreenTimeMins(context, resetHour) ?: return
+            if (screenMins < limitMins) return
+            prefs.edit().putString(KEY_LATE_NIGHT_NOTIFIED_DATE, todayIso).apply()
+
+            ensureChannel(context)
+            val startSleepIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+                action = BedtimeCueReceiver.ACTION_START_SLEEP_WATCH
+            }
+            val startSleepPi = PendingIntent.getBroadcast(context, BedtimeCueReceiver.REQ_ACTION_START + 10, startSleepIntent, piFlags)
+            val openIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(BedtimeCueReceiver.EXTRA_OPEN_BEDTIME, true)
+            }
+            val openPi = PendingIntent.getActivity(context, NOTIF_LATE_NIGHT_ID, openIntent, piFlags)
+            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(context, CHANNEL_ID)
+            } else {
+                @Suppress("DEPRECATION") Notification.Builder(context)
+            }
+            @Suppress("DEPRECATION")
+            val notif = builder
+                .setSmallIcon(R.drawable.ic_sleep_moon)
+                .setContentTitle("Late-night screen check · Protect sleep")
+                .setContentText("Park your phone and tap to start Sleep Watch.")
+                .setAutoCancel(true)
+                .setContentIntent(openPi)
+                .addAction(0, "Start Sleep Watch", startSleepPi)
+                .build()
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            try { nm.notify(NOTIF_LATE_NIGHT_ID, notif) } catch (_: SecurityException) {}
+            return
+        }
+
         if (!prefs.getBoolean(KEY_ENABLED, false)) return
 
         val hour = prefs.getInt(KEY_HOUR, 15)
         val minute = prefs.getInt(KEY_MINUTE, 0)
         val limitMins = prefs.getInt(KEY_LIMIT_MINS, 120)
-        val resetHour = prefs.getInt(KEY_RESET_HOUR, 4)
 
         // Always arm tomorrow's afternoon check
-        scheduleNextAlarm(context, hour, minute)
+        scheduleNextAlarm(context, hour, minute, STAGE_AFTERNOON, REQ_ALARM)
 
-        val todayIso = currentLogicalIsoDate(resetHour)
         if (prefs.getString(KEY_PROGRESS_DATE, null) == todayIso) return
         if (prefs.getString(KEY_NOTIFIED_DATE, null) == todayIso) return
 
@@ -254,8 +348,6 @@ class FocusDriftReceiver : BroadcastReceiver() {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(EXTRA_OPEN_FOCUS_ZEN, true)
         }
-        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
         val contentPi = PendingIntent.getActivity(context, NOTIF_ID, launchIntent, piFlags)
 
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

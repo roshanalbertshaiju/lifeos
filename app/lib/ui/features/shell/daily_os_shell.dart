@@ -15,6 +15,7 @@ import '../sleep/sleep_sheets.dart';
 import '../tasks/tasks_projects_screen.dart';
 import '../today/focus_zen_screen.dart';
 import '../today/today_screen.dart';
+import '../weekly/weekly_reset_sheet.dart';
 import '../workouts/workout_screen.dart';
 
 class DailyOsShell extends StatefulWidget {
@@ -35,6 +36,9 @@ class _DailyOsShellState extends State<DailyOsShell> with WidgetsBindingObserver
   int _lastHandledWakeTick = 0;
   int _lastHandledShutdownTick = 0;
   int _lastHandledFocusDriftTick = 0;
+  int _lastHandledBedtimeTick = 0;
+  int _lastHandledWorkoutTick = 0;
+  int _lastHandledWeeklyTick = 0;
   int _lastHandledVoiceRitualTick = 0;
   int _lastHandledCoachPromptTick = 0;
 
@@ -45,6 +49,9 @@ class _DailyOsShellState extends State<DailyOsShell> with WidgetsBindingObserver
     _lastHandledWakeTick = widget.controller.sleep.wakePromptRequestTick;
     _lastHandledShutdownTick = widget.controller.shutdownPromptTick;
     _lastHandledFocusDriftTick = widget.controller.focusDriftPromptTick;
+    _lastHandledBedtimeTick = widget.controller.bedtimePromptTick;
+    _lastHandledWorkoutTick = widget.controller.workoutPromptTick;
+    _lastHandledWeeklyTick = widget.controller.weeklyPromptTick;
     _lastHandledVoiceRitualTick = widget.controller.voiceRitualTick;
     _lastHandledCoachPromptTick = widget.controller.coachPromptTick;
     widget.controller.sleep.addListener(_onSleepChange);
@@ -55,6 +62,12 @@ class _DailyOsShellState extends State<DailyOsShell> with WidgetsBindingObserver
         unawaited(_presentShutdownFromReminder());
       } else if (widget.controller.focusDriftPromptTick > 0) {
         unawaited(_presentFocusZenFromDrift());
+      } else if (widget.controller.bedtimePromptTick > 0) {
+        unawaited(_presentBedtimeFromCue());
+      } else if (widget.controller.workoutPromptTick > 0) {
+        _selectTab(2);
+      } else if (widget.controller.weeklyPromptTick > 0) {
+        unawaited(showWeeklyResetSheet(context, controller: widget.controller));
       } else if (widget.controller.voiceRitualTick > 0) {
         _selectTab(5);
       }
@@ -88,6 +101,21 @@ class _DailyOsShellState extends State<DailyOsShell> with WidgetsBindingObserver
       _lastHandledFocusDriftTick = driftTick;
       unawaited(_presentFocusZenFromDrift());
     }
+    final bedtimeTick = widget.controller.bedtimePromptTick;
+    if (bedtimeTick != _lastHandledBedtimeTick) {
+      _lastHandledBedtimeTick = bedtimeTick;
+      unawaited(_presentBedtimeFromCue());
+    }
+    final workoutTick = widget.controller.workoutPromptTick;
+    if (workoutTick != _lastHandledWorkoutTick) {
+      _lastHandledWorkoutTick = workoutTick;
+      _selectTab(2);
+    }
+    final weeklyTick = widget.controller.weeklyPromptTick;
+    if (weeklyTick != _lastHandledWeeklyTick) {
+      _lastHandledWeeklyTick = weeklyTick;
+      unawaited(showWeeklyResetSheet(context, controller: widget.controller));
+    }
     final ritualTick = widget.controller.voiceRitualTick;
     if (ritualTick != _lastHandledVoiceRitualTick) {
       _lastHandledVoiceRitualTick = ritualTick;
@@ -103,10 +131,25 @@ class _DailyOsShellState extends State<DailyOsShell> with WidgetsBindingObserver
   Future<void> _presentFocusZenFromDrift() async {
     if (!mounted) return;
     _selectTab(0);
+    final task = widget.controller.consumePendingFocusTask();
     if (!widget.controller.focusActive) {
-      widget.controller.startFocus(label: 'Deep Work Reset', pomodoroMins: 25);
+      widget.controller.startFocus(
+        taskId: task.taskId,
+        label: (task.taskTitle != null && task.taskTitle!.isNotEmpty)
+            ? task.taskTitle!
+            : 'Deep Work Reset',
+        pomodoroMins: 25,
+      );
     }
     await showFocusZenScreen(context, controller: widget.controller);
+  }
+
+  Future<void> _presentBedtimeFromCue() async {
+    if (!mounted) return;
+    _selectTab(0);
+    if (!widget.controller.sleep.isSleeping) {
+      await showGoingToSleepSheet(context, controller: widget.controller);
+    }
   }
 
   Future<void> _presentShutdownFromReminder() async {

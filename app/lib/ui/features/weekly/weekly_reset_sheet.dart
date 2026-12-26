@@ -99,6 +99,7 @@ class _WeeklyResetSheetState extends State<_WeeklyResetSheet> {
         ],
         'nextWeekTargets': finalTargets,
       });
+      await widget.controller.signals.markWeeklyReviewDone(d.weekKey);
       widget.controller.bumpRevision();
       HapticFeedback.mediumImpact();
       if (mounted) {

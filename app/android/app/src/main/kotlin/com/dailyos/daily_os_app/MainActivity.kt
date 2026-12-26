@@ -27,6 +27,19 @@ class MainActivity : FlutterActivity() {
         private const val LIVE_AUDIO_EVENTS = "com.dailyos.daily_os_app/live_audio_events"
         private const val REQ_POST_NOTIFICATIONS = 4109
         private const val REQ_RECORD_AUDIO = 4110
+
+        @Volatile
+        private var liveSignalsChannel: MethodChannel? = null
+
+        fun dispatchLiveSignal(method: String, arguments: Any? = true): Boolean {
+            val ch = liveSignalsChannel ?: return false
+            return try {
+                ch.invokeMethod(method, arguments)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
     }
 
     private var sleepChannel: MethodChannel? = null
@@ -96,6 +109,7 @@ class MainActivity : FlutterActivity() {
         }
 
         signalsChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SIGNALS_CHANNEL).apply {
+            liveSignalsChannel = this
             setMethodCallHandler { call, result ->
                 when (call.method) {
                     "hasUsageAccess" -> result.success(hasUsageStatsAccess())
@@ -161,12 +175,10 @@ class MainActivity : FlutterActivity() {
                         val minute = (call.argument<Number>("minute"))?.toInt() ?: 0
                         val limitMins = (call.argument<Number>("limitMins"))?.toInt() ?: 120
                         val resetHour = (call.argument<Number>("dayResetHour"))?.toInt() ?: 4
-                        if (enabled &&
-                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                        ) {
-                            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_POST_NOTIFICATIONS)
-                        }
+                        val lateNightEnabled = call.argument<Boolean>("lateNightEnabled") ?: false
+                        val lateNightHour = (call.argument<Number>("lateNightHour"))?.toInt() ?: 22
+                        val lateNightMinute = (call.argument<Number>("lateNightMinute"))?.toInt() ?: 30
+                        if (enabled || lateNightEnabled) requestNotifPermissionIfNeeded()
                         FocusDriftReceiver.schedule(
                             context = this@MainActivity,
                             enabled = enabled,
@@ -174,8 +186,165 @@ class MainActivity : FlutterActivity() {
                             minute = minute,
                             limitMins = limitMins,
                             dayResetHour = resetHour,
+                            lateNightEnabled = lateNightEnabled,
+                            lateNightHour = lateNightHour,
+                            lateNightMinute = lateNightMinute,
                         )
                         result.success(true)
+                    }
+
+                    "scheduleBedtimeCue" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        val bedtimeHour = (call.argument<Number>("bedtimeHour"))?.toInt() ?: 23
+                        val bedtimeMinute = (call.argument<Number>("bedtimeMinute"))?.toInt() ?: 0
+                        val leadMins = (call.argument<Number>("leadMins"))?.toInt() ?: 30
+                        val resetHour = (call.argument<Number>("dayResetHour"))?.toInt() ?: 4
+                        if (enabled) requestNotifPermissionIfNeeded()
+                        BedtimeCueReceiver.schedule(
+                            context = this@MainActivity,
+                            enabled = enabled,
+                            bedtimeHour = bedtimeHour,
+                            bedtimeMinute = bedtimeMinute,
+                            leadMins = leadMins,
+                            dayResetHour = resetHour,
+                        )
+                        result.success(true)
+                    }
+
+                    "updateFocusTimerNotification" -> {
+                        val active = call.argument<Boolean>("active") ?: false
+                        if (active) requestNotifPermissionIfNeeded()
+                        FocusTimerNotifier.update(
+                            context = this@MainActivity,
+                            active = active,
+                            running = call.argument<Boolean>("running") ?: false,
+                            mode = call.argument<String>("mode") ?: "pomodoro",
+                            label = call.argument<String>("label") ?: "Deep Work",
+                            taskId = call.argument<String>("taskId"),
+                            targetSec = (call.argument<Number>("targetSec"))?.toInt() ?: 1500,
+                            elapsedSec = (call.argument<Number>("elapsedSec"))?.toInt() ?: 0,
+                        )
+                        result.success(true)
+                    }
+
+                    "consumePendingFocusAction" -> {
+                        val prefs = getSharedPreferences(FocusTimerNotifier.PREFS_NAME, Context.MODE_PRIVATE)
+                        val action = prefs.getString(FocusTimerNotifier.KEY_PENDING_ACTION, null)
+                        if (action != null) {
+                            prefs.edit().remove(FocusTimerNotifier.KEY_PENDING_ACTION).apply()
+                        }
+                        result.success(action)
+                    }
+
+                    "scheduleMorningTop3" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        if (enabled) requestNotifPermissionIfNeeded()
+                        DailyNudgesManager.scheduleMorningTop3(
+                            context = this@MainActivity,
+                            enabled = enabled,
+                            hour = (call.argument<Number>("hour"))?.toInt() ?: 8,
+                            minute = (call.argument<Number>("minute"))?.toInt() ?: 30,
+                            dayResetHour = (call.argument<Number>("dayResetHour"))?.toInt() ?: 4,
+                        )
+                        result.success(true)
+                    }
+
+                    "scheduleTaskReminder" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        if (enabled) requestNotifPermissionIfNeeded()
+                        DailyNudgesManager.scheduleTaskReminder(
+                            context = this@MainActivity,
+                            enabled = enabled,
+                            hour = (call.argument<Number>("hour"))?.toInt() ?: 17,
+                            minute = (call.argument<Number>("minute"))?.toInt() ?: 0,
+                            dayResetHour = (call.argument<Number>("dayResetHour"))?.toInt() ?: 4,
+                        )
+                        result.success(true)
+                    }
+
+                    "syncTodayNudgeContext" -> {
+                        DailyNudgesManager.syncTodayContext(
+                            context = this@MainActivity,
+                            isoDate = call.argument<String>("isoDate") ?: "",
+                            top3Title = call.argument<String>("top3Title"),
+                            top3TaskId = call.argument<String>("top3TaskId"),
+                            top3StartedOrDone = call.argument<Boolean>("top3StartedOrDone") ?: false,
+                            dueTaskId = call.argument<String>("dueTaskId"),
+                            dueTaskTitle = call.argument<String>("dueTaskTitle"),
+                            dueTaskCount = (call.argument<Number>("dueTaskCount"))?.toInt() ?: 0,
+                            workoutLogged = call.argument<Boolean>("workoutLogged") ?: false,
+                        )
+                        result.success(true)
+                    }
+
+                    "scheduleWorkoutRestTimer" -> {
+                        val durationSec = (call.argument<Number>("durationSec"))?.toInt() ?: 0
+                        if (durationSec > 0) requestNotifPermissionIfNeeded()
+                        DailyNudgesManager.scheduleWorkoutRestTimer(this@MainActivity, durationSec)
+                        result.success(true)
+                    }
+
+                    "scheduleWorkoutCue" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        if (enabled) requestNotifPermissionIfNeeded()
+                        DailyNudgesManager.scheduleWorkoutCue(
+                            context = this@MainActivity,
+                            enabled = enabled,
+                            hour = (call.argument<Number>("hour"))?.toInt() ?: 18,
+                            minute = (call.argument<Number>("minute"))?.toInt() ?: 0,
+                            dayResetHour = (call.argument<Number>("dayResetHour"))?.toInt() ?: 4,
+                        )
+                        result.success(true)
+                    }
+
+                    "scheduleWeeklyReview" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        if (enabled) requestNotifPermissionIfNeeded()
+                        DailyNudgesManager.scheduleWeeklyReview(
+                            context = this@MainActivity,
+                            enabled = enabled,
+                            dayOfWeek = (call.argument<Number>("dayOfWeek"))?.toInt() ?: java.util.Calendar.SUNDAY,
+                            hour = (call.argument<Number>("hour"))?.toInt() ?: 19,
+                            minute = (call.argument<Number>("minute"))?.toInt() ?: 0,
+                        )
+                        result.success(true)
+                    }
+
+                    "markWeeklyReviewDone" -> {
+                        val weekKey = call.argument<String>("weekKey") ?: ""
+                        if (weekKey.isNotEmpty()) {
+                            DailyNudgesManager.markWeeklyReviewDone(this@MainActivity, weekKey)
+                        }
+                        result.success(true)
+                    }
+
+                    "consumePendingProactiveNav" -> {
+                        val nPrefs = getSharedPreferences(DailyNudgesManager.PREFS_NAME, Context.MODE_PRIVATE)
+                        val bPrefs = getSharedPreferences(BedtimeCueReceiver.PREFS_NAME, Context.MODE_PRIVATE)
+                        val out = mapOf(
+                            "openWorkout" to nPrefs.getBoolean(DailyNudgesManager.KEY_PENDING_OPEN_WORKOUT, false),
+                            "openWeekly" to nPrefs.getBoolean(DailyNudgesManager.KEY_PENDING_OPEN_WEEKLY, false),
+                            "openBedtime" to bPrefs.getBoolean(BedtimeCueReceiver.KEY_PENDING_OPEN_BEDTIME, false),
+                            "doneTaskId" to nPrefs.getString(DailyNudgesManager.KEY_PENDING_DONE_TASK_ID, null),
+                            "focusTaskId" to nPrefs.getString(DailyNudgesManager.KEY_PENDING_FOCUS_TASK_ID, null),
+                            "focusTaskTitle" to nPrefs.getString(DailyNudgesManager.KEY_PENDING_FOCUS_TASK_TITLE, null),
+                            "startedSleepIso" to bPrefs.getString(BedtimeCueReceiver.KEY_PENDING_STARTED_ISO, null),
+                            "startedSleepTargetDate" to bPrefs.getString(BedtimeCueReceiver.KEY_PENDING_STARTED_TARGET_DATE, null),
+                        )
+                        nPrefs.edit()
+                            .putBoolean(DailyNudgesManager.KEY_PENDING_OPEN_WORKOUT, false)
+                            .putBoolean(DailyNudgesManager.KEY_PENDING_OPEN_WEEKLY, false)
+                            .remove(DailyNudgesManager.KEY_PENDING_DONE_TASK_ID)
+                            .remove(DailyNudgesManager.KEY_PENDING_FOCUS_TASK_ID)
+                            .remove(DailyNudgesManager.KEY_PENDING_FOCUS_TASK_TITLE)
+                            .apply()
+                        bPrefs.edit()
+                            .putBoolean(BedtimeCueReceiver.KEY_PENDING_OPEN_BEDTIME, false)
+                            .remove(BedtimeCueReceiver.KEY_PENDING_STARTED_ISO)
+                            .remove(BedtimeCueReceiver.KEY_PENDING_STARTED_TARGET_DATE)
+                            .remove(BedtimeCueReceiver.KEY_PENDING_STARTED_FROM_NOTIF_MS)
+                            .apply()
+                        result.success(out)
                     }
 
                     "markTodayProgressActive" -> {
@@ -393,13 +562,70 @@ class MainActivity : FlutterActivity() {
         val openFocusZen = intent.getBooleanExtra(FocusDriftReceiver.EXTRA_OPEN_FOCUS_ZEN, false)
         if (openFocusZen) {
             intent.removeExtra(FocusDriftReceiver.EXTRA_OPEN_FOCUS_ZEN)
+            val focusTaskId = intent.getStringExtra(DailyNudgesManager.EXTRA_FOCUS_TASK_ID)
+            val focusTaskTitle = intent.getStringExtra(DailyNudgesManager.EXTRA_FOCUS_TASK_TITLE)
+            intent.removeExtra(DailyNudgesManager.EXTRA_FOCUS_TASK_ID)
+            intent.removeExtra(DailyNudgesManager.EXTRA_FOCUS_TASK_TITLE)
             FocusDriftReceiver.cancelNotification(this)
+            DailyNudgesManager.cancelNotification(this, DailyNudgesManager.NOTIF_MORNING)
+            DailyNudgesManager.cancelNotification(this, DailyNudgesManager.NOTIF_TASK)
             if (notifyFlutter && signalsChannel != null) {
-                signalsChannel?.invokeMethod("onFocusDriftNotificationTapped", true)
+                signalsChannel?.invokeMethod("onFocusDriftNotificationTapped", mapOf(
+                    "taskId" to focusTaskId,
+                    "taskTitle" to focusTaskTitle,
+                ))
             } else {
                 getSharedPreferences(FocusDriftReceiver.PREFS_NAME, Context.MODE_PRIVATE)
                     .edit()
                     .putBoolean(FocusDriftReceiver.KEY_PENDING_OPEN_FOCUS, true)
+                    .apply()
+                if (!focusTaskId.isNullOrEmpty() || !focusTaskTitle.isNullOrEmpty()) {
+                    getSharedPreferences(DailyNudgesManager.PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit()
+                        .putString(DailyNudgesManager.KEY_PENDING_FOCUS_TASK_ID, focusTaskId)
+                        .putString(DailyNudgesManager.KEY_PENDING_FOCUS_TASK_TITLE, focusTaskTitle)
+                        .apply()
+                }
+            }
+        }
+
+        if (intent.getBooleanExtra(BedtimeCueReceiver.EXTRA_OPEN_BEDTIME, false)) {
+            intent.removeExtra(BedtimeCueReceiver.EXTRA_OPEN_BEDTIME)
+            BedtimeCueReceiver.cancelNotification(this)
+            FocusDriftReceiver.cancelLateNight(this)
+            if (notifyFlutter && signalsChannel != null) {
+                signalsChannel?.invokeMethod("onBedtimeCueNotificationTapped", true)
+            } else {
+                getSharedPreferences(BedtimeCueReceiver.PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(BedtimeCueReceiver.KEY_PENDING_OPEN_BEDTIME, true)
+                    .apply()
+            }
+        }
+
+        if (intent.getBooleanExtra(DailyNudgesManager.EXTRA_OPEN_WORKOUT, false)) {
+            intent.removeExtra(DailyNudgesManager.EXTRA_OPEN_WORKOUT)
+            DailyNudgesManager.cancelNotification(this, DailyNudgesManager.NOTIF_REST)
+            DailyNudgesManager.cancelNotification(this, DailyNudgesManager.NOTIF_WORKOUT)
+            if (notifyFlutter && signalsChannel != null) {
+                signalsChannel?.invokeMethod("onWorkoutNotificationTapped", true)
+            } else {
+                getSharedPreferences(DailyNudgesManager.PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(DailyNudgesManager.KEY_PENDING_OPEN_WORKOUT, true)
+                    .apply()
+            }
+        }
+
+        if (intent.getBooleanExtra(DailyNudgesManager.EXTRA_OPEN_WEEKLY, false)) {
+            intent.removeExtra(DailyNudgesManager.EXTRA_OPEN_WEEKLY)
+            DailyNudgesManager.cancelNotification(this, DailyNudgesManager.NOTIF_WEEKLY)
+            if (notifyFlutter && signalsChannel != null) {
+                signalsChannel?.invokeMethod("onWeeklyReviewNotificationTapped", true)
+            } else {
+                getSharedPreferences(DailyNudgesManager.PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(DailyNudgesManager.KEY_PENDING_OPEN_WEEKLY, true)
                     .apply()
             }
         }
@@ -441,14 +667,19 @@ class MainActivity : FlutterActivity() {
 
         SleepWatchService.ensureChannels(this)
         SleepWatchService.cancelWakeNotification(this)
+        BedtimeCueReceiver.cancelNotification(this)
 
+        requestNotifPermissionIfNeeded()
+
+        launchSleepService()
+    }
+
+    private fun requestNotifPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_POST_NOTIFICATIONS)
         }
-
-        launchSleepService()
     }
 
     private fun launchSleepService() {
@@ -519,6 +750,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        liveSignalsChannel = null
         liveAudioEngine.stop()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         super.onDestroy()

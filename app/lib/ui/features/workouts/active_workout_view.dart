@@ -69,6 +69,7 @@ class _ActiveWorkoutViewState extends State<ActiveWorkoutView> {
     _restTimer?.cancel();
     final dur = sec.clamp(5, 600);
     _restState.value = (left: dur, total: dur);
+    unawaited(widget.controller.signals.scheduleWorkoutRestTimer(dur));
     _restTimer = Timer.periodic(const Duration(seconds: 1), (t) {
       if (!mounted) {
         t.cancel();
@@ -91,11 +92,13 @@ class _ActiveWorkoutViewState extends State<ActiveWorkoutView> {
     if (next <= 0) {
       _restTimer?.cancel();
       _restState.value = (left: 0, total: cur.total);
+      unawaited(widget.controller.signals.scheduleWorkoutRestTimer(0));
     } else {
       _restState.value = (
         left: next,
         total: next > cur.total ? next : cur.total,
       );
+      unawaited(widget.controller.signals.scheduleWorkoutRestTimer(next));
     }
   }
 

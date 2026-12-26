@@ -585,6 +585,429 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       Divider(color: p.borderSubtle, height: 1),
                       const SizedBox(height: 14),
 
+                      // Bedtime Wind-down Cue
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Bedtime Wind-down Cue',
+                                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: p.ink),
+                                ),
+                                Text(
+                                  'Gentle cue before bedtime with Start Sleep Watch action.',
+                                  style: TextStyle(fontSize: 12, color: p.inkMuted),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Switch.adaptive(
+                            value: c.bedtimeCueEnabled,
+                            activeTrackColor: p.signal,
+                            onChanged: (v) => unawaited(
+                              c.setBedtimeCue(
+                                enabled: v,
+                                dayResetHour: _settings?.dayResetHour ?? 4,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (c.bedtimeCueEnabled) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text('Target bedtime & lead', style: TextStyle(fontSize: 12.5, color: p.inkMuted)),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                CarvedWell(
+                                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                                  onTap: () async {
+                                    final picked = await showTimePicker(
+                                      context: context,
+                                      initialTime: TimeOfDay(
+                                        hour: c.bedtimeCueHour,
+                                        minute: c.bedtimeCueMinute,
+                                      ),
+                                    );
+                                    if (picked != null) {
+                                      await c.setBedtimeCue(
+                                        enabled: true,
+                                        bedtimeHour: picked.hour,
+                                        bedtimeMinute: picked.minute,
+                                        dayResetHour: _settings?.dayResetHour ?? 4,
+                                      );
+                                    }
+                                  },
+                                  child: Text(
+                                    '${c.bedtimeCueHour.toString().padLeft(2, '0')}:${c.bedtimeCueMinute.toString().padLeft(2, '0')}',
+                                    style: OsTheme.mono(context, size: 11.5, color: p.ink),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                CarvedWell(
+                                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                                  onTap: () {
+                                    const leads = [15, 30, 45, 60];
+                                    final idx = leads.indexOf(c.bedtimeCueLeadMins);
+                                    final next = leads[(idx + 1) % leads.length];
+                                    unawaited(
+                                      c.setBedtimeCue(
+                                        enabled: true,
+                                        leadMins: next,
+                                        dayResetHour: _settings?.dayResetHour ?? 4,
+                                      ),
+                                    );
+                                  },
+                                  child: Text(
+                                    '-${c.bedtimeCueLeadMins}m',
+                                    style: OsTheme.mono(context, size: 11.5, color: p.inkSecondary),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ],
+
+                      const SizedBox(height: 14),
+                      Divider(color: p.borderSubtle, height: 1),
+                      const SizedBox(height: 14),
+
+                      // Late-night Screen Check (Stage 2 Focus Drift)
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Late-Night Doomscroll Check',
+                                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: p.ink),
+                                ),
+                                Text(
+                                  'Optional stage-2 nudge if still scrolling before Sleep Watch.',
+                                  style: TextStyle(fontSize: 12, color: p.inkMuted),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Switch.adaptive(
+                            value: c.lateNightDriftEnabled,
+                            activeTrackColor: p.signal,
+                            onChanged: (v) => unawaited(
+                              c.setFocusDriftReminder(
+                                enabled: c.focusDriftEnabled,
+                                lateNightEnabled: v,
+                                dayResetHour: _settings?.dayResetHour ?? 4,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (c.lateNightDriftEnabled) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text('Check time', style: TextStyle(fontSize: 12.5, color: p.inkMuted)),
+                            CarvedWell(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              onTap: () async {
+                                final picked = await showTimePicker(
+                                  context: context,
+                                  initialTime: TimeOfDay(
+                                    hour: c.lateNightDriftHour,
+                                    minute: c.lateNightDriftMinute,
+                                  ),
+                                );
+                                if (picked != null) {
+                                  await c.setFocusDriftReminder(
+                                    enabled: c.focusDriftEnabled,
+                                    lateNightEnabled: true,
+                                    lateNightHour: picked.hour,
+                                    lateNightMinute: picked.minute,
+                                    dayResetHour: _settings?.dayResetHour ?? 4,
+                                  );
+                                }
+                              },
+                              child: Text(
+                                '${c.lateNightDriftHour.toString().padLeft(2, '0')}:${c.lateNightDriftMinute.toString().padLeft(2, '0')}',
+                                style: OsTheme.mono(context, size: 12, color: p.ink),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+
+                      const SizedBox(height: 14),
+                      Divider(color: p.borderSubtle, height: 1),
+                      const SizedBox(height: 14),
+
+                      // Morning Top 3 Launch Nudge
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Morning Top 3 Nudge',
+                                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: p.ink),
+                                ),
+                                Text(
+                                  '20m after wake check-in or fallback time if Top 3 isn\'t started.',
+                                  style: TextStyle(fontSize: 12, color: p.inkMuted),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Switch.adaptive(
+                            value: c.morningTop3Enabled,
+                            activeTrackColor: p.signal,
+                            onChanged: (v) => unawaited(
+                              c.setMorningTop3Reminder(
+                                enabled: v,
+                                dayResetHour: _settings?.dayResetHour ?? 4,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (c.morningTop3Enabled) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text('Fallback time', style: TextStyle(fontSize: 12.5, color: p.inkMuted)),
+                            CarvedWell(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              onTap: () async {
+                                final picked = await showTimePicker(
+                                  context: context,
+                                  initialTime: TimeOfDay(hour: c.morningTop3Hour, minute: c.morningTop3Minute),
+                                );
+                                if (picked != null) {
+                                  await c.setMorningTop3Reminder(
+                                    enabled: true,
+                                    hour: picked.hour,
+                                    minute: picked.minute,
+                                    dayResetHour: _settings?.dayResetHour ?? 4,
+                                  );
+                                }
+                              },
+                              child: Text(
+                                '${c.morningTop3Hour.toString().padLeft(2, '0')}:${c.morningTop3Minute.toString().padLeft(2, '0')}',
+                                style: OsTheme.mono(context, size: 12, color: p.ink),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+
+                      const SizedBox(height: 14),
+                      Divider(color: p.borderSubtle, height: 1),
+                      const SizedBox(height: 14),
+
+                      // Due Task Reminder
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Due Task Reminder',
+                                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: p.ink),
+                                ),
+                                Text(
+                                  'Single nudge with Start Focus, Mark Done & Snooze 1h.',
+                                  style: TextStyle(fontSize: 12, color: p.inkMuted),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Switch.adaptive(
+                            value: c.taskReminderEnabled,
+                            activeTrackColor: p.signal,
+                            onChanged: (v) => unawaited(
+                              c.setTaskReminder(
+                                enabled: v,
+                                dayResetHour: _settings?.dayResetHour ?? 4,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (c.taskReminderEnabled) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text('Check time', style: TextStyle(fontSize: 12.5, color: p.inkMuted)),
+                            CarvedWell(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              onTap: () async {
+                                final picked = await showTimePicker(
+                                  context: context,
+                                  initialTime: TimeOfDay(hour: c.taskReminderHour, minute: c.taskReminderMinute),
+                                );
+                                if (picked != null) {
+                                  await c.setTaskReminder(
+                                    enabled: true,
+                                    hour: picked.hour,
+                                    minute: picked.minute,
+                                    dayResetHour: _settings?.dayResetHour ?? 4,
+                                  );
+                                }
+                              },
+                              child: Text(
+                                '${c.taskReminderHour.toString().padLeft(2, '0')}:${c.taskReminderMinute.toString().padLeft(2, '0')}',
+                                style: OsTheme.mono(context, size: 12, color: p.ink),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+
+                      const SizedBox(height: 14),
+                      Divider(color: p.borderSubtle, height: 1),
+                      const SizedBox(height: 14),
+
+                      // Workout Cue
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Workout Window Cue',
+                                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: p.ink),
+                                ),
+                                Text(
+                                  'Silenced automatically once a workout is logged today.',
+                                  style: TextStyle(fontSize: 12, color: p.inkMuted),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Switch.adaptive(
+                            value: c.workoutCueEnabled,
+                            activeTrackColor: p.signal,
+                            onChanged: (v) => unawaited(
+                              c.setWorkoutCue(
+                                enabled: v,
+                                dayResetHour: _settings?.dayResetHour ?? 4,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (c.workoutCueEnabled) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text('Cue time', style: TextStyle(fontSize: 12.5, color: p.inkMuted)),
+                            CarvedWell(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              onTap: () async {
+                                final picked = await showTimePicker(
+                                  context: context,
+                                  initialTime: TimeOfDay(hour: c.workoutCueHour, minute: c.workoutCueMinute),
+                                );
+                                if (picked != null) {
+                                  await c.setWorkoutCue(
+                                    enabled: true,
+                                    hour: picked.hour,
+                                    minute: picked.minute,
+                                    dayResetHour: _settings?.dayResetHour ?? 4,
+                                  );
+                                }
+                              },
+                              child: Text(
+                                '${c.workoutCueHour.toString().padLeft(2, '0')}:${c.workoutCueMinute.toString().padLeft(2, '0')}',
+                                style: OsTheme.mono(context, size: 12, color: p.ink),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+
+                      const SizedBox(height: 14),
+                      Divider(color: p.borderSubtle, height: 1),
+                      const SizedBox(height: 14),
+
+                      // Weekly Review Trigger
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Weekly Review Reminder',
+                                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: p.ink),
+                                ),
+                                Text(
+                                  'Sunday cue if this week\'s reset hasn\'t been sealed yet.',
+                                  style: TextStyle(fontSize: 12, color: p.inkMuted),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Switch.adaptive(
+                            value: c.weeklyReviewEnabled,
+                            activeTrackColor: p.signal,
+                            onChanged: (v) => unawaited(c.setWeeklyReviewReminder(enabled: v)),
+                          ),
+                        ],
+                      ),
+                      if (c.weeklyReviewEnabled) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text('Sunday time', style: TextStyle(fontSize: 12.5, color: p.inkMuted)),
+                            CarvedWell(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              onTap: () async {
+                                final picked = await showTimePicker(
+                                  context: context,
+                                  initialTime: TimeOfDay(hour: c.weeklyReviewHour, minute: c.weeklyReviewMinute),
+                                );
+                                if (picked != null) {
+                                  await c.setWeeklyReviewReminder(
+                                    enabled: true,
+                                    hour: picked.hour,
+                                    minute: picked.minute,
+                                  );
+                                }
+                              },
+                              child: Text(
+                                '${c.weeklyReviewHour.toString().padLeft(2, '0')}:${c.weeklyReviewMinute.toString().padLeft(2, '0')}',
+                                style: OsTheme.mono(context, size: 12, color: p.ink),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+
+                      const SizedBox(height: 14),
+                      Divider(color: p.borderSubtle, height: 1),
+                      const SizedBox(height: 14),
+
                       // Zero-Tap Android UsageStatsManager Screen Time
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,

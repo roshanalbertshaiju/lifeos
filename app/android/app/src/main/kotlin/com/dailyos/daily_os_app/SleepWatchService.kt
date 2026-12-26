@@ -191,6 +191,7 @@ class SleepWatchService : Service() {
 
         val bedtimeLabel = prefs.getString(KEY_BEDTIME_LABEL, "--:--") ?: "--:--"
         showMorningCheckinNotification(bedtimeLabel, elapsedMins, nowMs)
+        DailyNudgesManager.scheduleMorningAfterWake(this, delayMins = 20)
 
         // Hand off from ongoing sleep mode to the morning check-in notification
         try {

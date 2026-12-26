@@ -249,6 +249,7 @@ class _TodayScreenState extends State<TodayScreen> {
         _error = null;
       });
       widget.controller.sleep.syncFromServerToday(res);
+      widget.controller.syncTodayNudgeContext(res);
       if (res.dailyLog.shutdownDone) {
         unawaited(widget.controller.signals.markShutdownSealed(res.date));
       }

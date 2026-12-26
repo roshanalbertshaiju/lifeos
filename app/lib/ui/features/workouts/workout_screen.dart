@@ -167,10 +167,15 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
         ghosts: data.ghosts,
         weightUnit: _weightUnit,
         onFinished: (summary) {
+          widget.controller.markWorkoutLoggedToday(widget.controller.currentDate);
+          unawaited(widget.controller.signals.scheduleWorkoutRestTimer(0));
           setState(() => _summary = summary);
           unawaited(_load(silent: true));
         },
-        onDiscarded: () => unawaited(_load(silent: true)),
+        onDiscarded: () {
+          unawaited(widget.controller.signals.scheduleWorkoutRestTimer(0));
+          unawaited(_load(silent: true));
+        },
       );
     }
 
