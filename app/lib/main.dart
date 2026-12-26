@@ -30,11 +30,37 @@ Future<void> main() async {
     supabaseReady = true;
   }
 
+  Future<String?>? inflightRefresh;
+
+  Future<String?> refreshSupabaseToken() {
+    if (!supabaseReady) return Future.value(null);
+    if (inflightRefresh != null) return inflightRefresh!;
+    inflightRefresh = () async {
+      try {
+        final res = await Supabase.instance.client.auth.refreshSession();
+        return res.session?.accessToken;
+      } catch (_) {
+        return Supabase.instance.client.auth.currentSession?.accessToken;
+      } finally {
+        inflightRefresh = null;
+      }
+    }();
+    return inflightRefresh!;
+  }
+
   final apiClient = ApiClient(
     tokenProvider: () async {
       if (!supabaseReady) return null;
-      return Supabase.instance.client.auth.currentSession?.accessToken;
+      final session = Supabase.instance.client.auth.currentSession;
+      if (session == null) return null;
+      final expiresAtSec = session.expiresAt;
+      final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      if (session.isExpired || (expiresAtSec != null && nowSec >= expiresAtSec - 30)) {
+        return refreshSupabaseToken();
+      }
+      return session.accessToken;
     },
+    tokenRefresher: refreshSupabaseToken,
   );
 
   final controller = AppController(

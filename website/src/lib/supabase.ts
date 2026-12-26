@@ -1,12 +1,17 @@
 import { createClient, type Session, type SupabaseClient } from '@supabase/supabase-js';
 
 let client: SupabaseClient | null = null;
+let clientUrl: string | undefined;
+let clientKey: string | undefined;
 let runtimeUrl: string | undefined;
 let runtimePublishableKey: string | undefined;
 let cachedAccessToken: string | null = null;
+let cachedExpiresAtMs: number | null = null;
 let tokenHydrated = false;
+let inflightRefresh: Promise<string | null> | null = null;
 
 const RUNTIME_CONFIG_KEY = 'daily-os-runtime-config-v1';
+const TOKEN_REFRESH_SKEW_MS = 30_000;
 
 export interface CachedRuntimeConfig {
   ok: boolean;
@@ -41,12 +46,23 @@ export function saveCachedRuntimeConfig(config: CachedRuntimeConfig) {
 }
 
 export function configureSupabaseRuntime(url?: string | null, publishableKey?: string | null) {
-  if (url && !runtimeUrl) runtimeUrl = url;
-  if (publishableKey && !runtimePublishableKey) runtimePublishableKey = publishableKey;
+  const nextUrl = url?.trim() || undefined;
+  const nextKey = publishableKey?.trim() || undefined;
+  const changed =
+    (nextUrl && nextUrl !== runtimeUrl) || (nextKey && nextKey !== runtimePublishableKey);
+  if (nextUrl) runtimeUrl = nextUrl;
+  if (nextKey) runtimePublishableKey = nextKey;
+  if (changed && client && (clientUrl !== runtimeUrl || clientKey !== runtimePublishableKey)) {
+    client = null;
+    tokenHydrated = false;
+    cachedAccessToken = null;
+    cachedExpiresAtMs = null;
+  }
 }
 
 export function syncCachedSession(session: Session | null) {
   cachedAccessToken = session?.access_token ?? null;
+  cachedExpiresAtMs = session?.expires_at ? session.expires_at * 1000 : null;
   tokenHydrated = true;
 }
 
@@ -55,7 +71,9 @@ export function getSupabaseBrowserClient(): SupabaseClient | null {
   const key =
     (import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined) || runtimePublishableKey;
   if (!url || !key) return null;
-  if (!client) {
+  if (!client || clientUrl !== url || clientKey !== key) {
+    clientUrl = url;
+    clientKey = key;
     client = createClient(url, key, {
       auth: {
         persistSession: true,
@@ -67,13 +85,46 @@ export function getSupabaseBrowserClient(): SupabaseClient | null {
   return client;
 }
 
-export async function getAccessToken(): Promise<string | null> {
+export async function refreshAccessToken(): Promise<string | null> {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) return null;
-  if (tokenHydrated) return cachedAccessToken;
-  const { data } = await supabase.auth.getSession();
-  cachedAccessToken = data.session?.access_token ?? null;
-  tokenHydrated = true;
+  if (inflightRefresh) return inflightRefresh;
+
+  inflightRefresh = (async () => {
+    try {
+      const { data, error } = await supabase.auth.refreshSession();
+      if (error || !data.session) {
+        return cachedAccessToken;
+      }
+      syncCachedSession(data.session);
+      return data.session.access_token;
+    } catch {
+      return cachedAccessToken;
+    } finally {
+      inflightRefresh = null;
+    }
+  })();
+
+  return inflightRefresh;
+}
+
+export async function getAccessToken(options?: { forceRefresh?: boolean }): Promise<string | null> {
+  const supabase = getSupabaseBrowserClient();
+  if (!supabase) return null;
+  if (options?.forceRefresh) {
+    return refreshAccessToken();
+  }
+  if (!tokenHydrated) {
+    const { data } = await supabase.auth.getSession();
+    syncCachedSession(data.session ?? null);
+  }
+  if (
+    cachedAccessToken &&
+    cachedExpiresAtMs != null &&
+    Date.now() >= cachedExpiresAtMs - TOKEN_REFRESH_SKEW_MS
+  ) {
+    return refreshAccessToken();
+  }
   return cachedAccessToken;
 }
 

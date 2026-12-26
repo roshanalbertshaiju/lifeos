@@ -206,11 +206,13 @@ class AppController extends ChangeNotifier {
   String _authMode = 'supabase';
   bool _isConnected = false;
   bool _initialized = false;
+  int _pendingOutboxCount = 0;
 
   String get healthDriver => _healthDriver;
   String get authMode => _authMode;
   bool get isConnected => _isConnected;
   bool get initialized => _initialized;
+  int get pendingOutboxCount => _pendingOutboxCount;
 
   Session? _session;
   String? _lastUserId;
@@ -311,31 +313,61 @@ class AppController extends ChangeNotifier {
           _revision++;
           notifyListeners();
         }
+        if (_session != null) {
+          unawaited(flushOutboxIfNeeded());
+        }
       });
     }
 
     await sleep.init();
 
     // Boot immediately from local prefs/session without blocking on network /health
+    _pendingOutboxCount = await repo.getPendingOutboxCount();
     _initialized = true;
     _syncAppShellState();
     notifyListeners();
 
-    // Refresh server health silently in the background
+    // Refresh server health & flush any pending offline mutations silently in the background
     unawaited(checkHealth());
+  }
+
+  Future<void> flushOutboxIfNeeded() async {
+    final res = await repo.flushOfflineOutbox();
+    final changed = res.remaining != _pendingOutboxCount || res.synced > 0;
+    _pendingOutboxCount = res.remaining;
+    if (res.synced > 0) {
+      _revision++;
+    }
+    if (changed) notifyListeners();
+  }
+
+  Future<void> onAppResumed() async {
+    syncLogicalTodayIfStale();
+    unawaited(refreshUsageAccess());
+    await checkHealth();
   }
 
   Future<void> checkHealth() async {
     try {
       final h = await repo.getHealth();
-      _isConnected = h.ok;
+      _isConnected = h.ok && h.dbReachable;
       _healthDriver = h.driver;
       _authMode = h.authMode;
       final prefs = await SharedPreferences.getInstance();
       unawaited(prefs.setString(_prefAuthMode, _authMode));
       unawaited(prefs.setString(_prefDriver, _healthDriver));
+      if (_isConnected && !requiresSignIn) {
+        final flushed = await repo.flushOfflineOutbox();
+        _pendingOutboxCount = flushed.remaining;
+        if (flushed.synced > 0) {
+          _revision++;
+        }
+      } else {
+        _pendingOutboxCount = await repo.getPendingOutboxCount();
+      }
     } catch (_) {
       _isConnected = false;
+      _pendingOutboxCount = await repo.getPendingOutboxCount();
       final url = repo.client.baseUrl;
       final isLocal =
           url.contains('localhost') || url.contains('127.0.0.1') || url.contains('10.0.2.2');
@@ -354,6 +386,7 @@ class AppController extends ChangeNotifier {
     _session = res.session;
     _lastUserId = _session?.user.id;
     _syncAppShellState();
+    unawaited(flushOutboxIfNeeded());
     bumpRevision();
   }
 
@@ -376,7 +409,8 @@ class AppController extends ChangeNotifier {
     await Supabase.instance.client.auth.signOut();
     _session = null;
     _lastUserId = null;
-    await repo.clearLocalCache();
+    _pendingOutboxCount = 0;
+    await repo.clearLocalCache(includeOutbox: true);
     await sleep.clearLocalOnly();
     _syncAppShellState();
     bumpRevision();
@@ -521,6 +555,7 @@ class AppController extends ChangeNotifier {
     _authSub?.cancel();
     focusTimer.dispose();
     sleep.dispose();
+    repo.client.close();
     appShellState.dispose();
     super.dispose();
   }

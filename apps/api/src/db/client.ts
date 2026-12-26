@@ -13,9 +13,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../../../../');
 
 let dbInstance: AppDb | null = null;
+let postgresClient: ReturnType<typeof postgres> | null = null;
 let pgliteClient: PGlite | null = null;
 let driverMode: 'postgres' | 'pglite' = 'pglite';
 let initPromise: Promise<void> | null = null;
+let lastDbCheck: { ok: boolean; checkedAt: number; error?: string } | null = null;
+const DB_CHECK_CACHE_MS = 15_000;
 
 export function getDriverMode(): 'postgres' | 'pglite' {
   return process.env.DATABASE_URL ? 'postgres' : driverMode;
@@ -27,18 +30,70 @@ export function getDb(): AppDb {
   const databaseUrl = process.env.DATABASE_URL;
   if (databaseUrl) {
     driverMode = 'postgres';
-    // Supabase Supavisor Transaction Pooler (port 6543) requires prepare: false
+    // Supabase Supavisor Transaction Pooler (port 6543) requires prepare: false.
+    // On Vercel serverless, cap max connections per instance to 1 so concurrent
+    // functions do not exhaust pooler limits.
     const isLocal = databaseUrl.includes('localhost') || databaseUrl.includes('127.0.0.1');
-    const client = postgres(databaseUrl, {
+    const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+    const maxConns = Number(process.env.DB_POOL_MAX) || (isServerless ? 1 : 5);
+    postgresClient = postgres(databaseUrl, {
       prepare: false,
-      max: 5,
+      max: maxConns,
+      idle_timeout: 20,
+      connect_timeout: 10,
+      max_lifetime: 60 * 30,
       ssl: isLocal ? false : 'require',
     });
-    dbInstance = drizzlePostgres(client, { schema });
+    dbInstance = drizzlePostgres(postgresClient, { schema });
     return dbInstance;
   }
 
   throw new Error('Local PGlite database not initialized yet. Ensure ensureDbReady() has been awaited.');
+}
+
+/**
+ * Lightweight connectivity check (SELECT 1) cached for 15s unless `force` is true.
+ */
+export async function checkDbConnectivity(
+  options?: { force?: boolean },
+): Promise<{ ok: boolean; error?: string }> {
+  const now = Date.now();
+  if (!options?.force && lastDbCheck && now - lastDbCheck.checkedAt < DB_CHECK_CACHE_MS) {
+    return { ok: lastDbCheck.ok, error: lastDbCheck.error };
+  }
+
+  if (process.env.DATABASE_URL) {
+    try {
+      getDb();
+      if (!postgresClient) {
+        return { ok: false, error: 'Postgres client unavailable' };
+      }
+      await postgresClient`SELECT 1`;
+      lastDbCheck = { ok: true, checkedAt: now };
+      return { ok: true };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Database connection failed';
+      lastDbCheck = { ok: false, checkedAt: now, error: msg };
+      return { ok: false, error: msg };
+    }
+  }
+
+  // Local PGlite mode
+  return { ok: true };
+}
+
+export async function closeDb(): Promise<void> {
+  if (postgresClient) {
+    await postgresClient.end({ timeout: 5 });
+    postgresClient = null;
+  }
+  if (pgliteClient) {
+    await pgliteClient.close();
+    pgliteClient = null;
+  }
+  dbInstance = null;
+  initPromise = null;
+  lastDbCheck = null;
 }
 
 /**

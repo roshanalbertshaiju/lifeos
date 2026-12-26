@@ -40,10 +40,11 @@ import type {
   WorkoutStatus,
   WorkoutTemplateExercise,
 } from '@daily-os/shared';
-import { getAccessToken } from './supabase';
+import { getAccessToken, refreshAccessToken } from './supabase';
 import { enqueueOfflineMutation } from './offlineQueue';
 
 const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) || '/api';
+const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 
 export interface UserSettingsDto {
   userId: string;
@@ -495,18 +496,50 @@ export interface CoachChatResponseDto {
   suggestedFollowUps: string[];
 }
 
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<Response> {
+  const controller = new AbortController();
+  const externalSignal = init.signal;
+  const onExternalAbort = () => controller.abort(externalSignal?.reason);
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+  const timer = globalThis.setTimeout(
+    () => controller.abort(new DOMException('Request timed out', 'TimeoutError')),
+    timeoutMs,
+  );
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    globalThis.clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+}
+
 async function apiFetch<T>(
   path: string,
-  init?: RequestInit & { offlineFallback?: () => T },
+  init?: RequestInit & { offlineFallback?: () => T; timeoutMs?: number },
 ): Promise<T> {
   const token = await getAccessToken();
-  const headers = new Headers(init?.headers);
-  if (init?.body && !headers.has('Content-Type')) {
-    headers.set('Content-Type', 'application/json');
-  }
-  if (token) {
-    headers.set('Authorization', `Bearer ${token}`);
-  }
+  const buildHeaders = (bearer: string | null) => {
+    const h = new Headers(init?.headers);
+    if (init?.body && !h.has('Content-Type')) {
+      h.set('Content-Type', 'application/json');
+    }
+    if (bearer) {
+      h.set('Authorization', `Bearer ${bearer}`);
+    }
+    return h;
+  };
 
   const method = (init?.method || 'GET').toUpperCase();
   const canQueueOffline =
@@ -522,8 +555,21 @@ async function apiFetch<T>(
     return init!.offlineFallback!();
   }
 
+  const timeoutMs = init?.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+
   try {
-    const res = await fetch(`${API_BASE}${path}`, { ...init, headers });
+    let res = await fetchWithTimeout(`${API_BASE}${path}`, { ...init, headers: buildHeaders(token) }, timeoutMs);
+    // Single silent JWT refresh + retry if token expired while tab slept
+    if (res.status === 401 && path !== '/health') {
+      const refreshed = await refreshAccessToken();
+      if (refreshed && refreshed !== token) {
+        res = await fetchWithTimeout(
+          `${API_BASE}${path}`,
+          { ...init, headers: buildHeaders(refreshed) },
+          timeoutMs,
+        );
+      }
+    }
     if (!res.ok) {
       let message = `Request failed (${res.status})`;
       try {
@@ -536,8 +582,11 @@ async function apiFetch<T>(
     }
     return (await res.json()) as T;
   } catch (err) {
-    // Queue on genuine network failure when offlineFallback is supplied
-    if (canQueueOffline && err instanceof TypeError) {
+    // Queue on genuine network failure or timeout when offlineFallback is supplied
+    const isNetworkErr =
+      err instanceof TypeError ||
+      (err instanceof DOMException && err.name === 'TimeoutError');
+    if (canQueueOffline && isNetworkErr) {
       await enqueueOfflineMutation({
         method: method as 'POST' | 'PUT' | 'PATCH' | 'DELETE',
         path,
@@ -637,6 +686,7 @@ export const api = {
   deleteTask: (taskId: string) =>
     apiFetch<{ ok: boolean }>(`/tasks/${taskId}`, {
       method: 'DELETE',
+      offlineFallback: () => ({ ok: true }),
     }),
 
   getProjects: () => apiFetch<{ projects: ProjectDto[] }>('/projects'),
@@ -692,6 +742,7 @@ export const api = {
     apiFetch<{ ok: boolean; shutdownDone: boolean }>('/shutdown', {
       method: 'POST',
       body: JSON.stringify(payload),
+      offlineFallback: () => ({ ok: true, shutdownDone: true }),
     }),
 
   getLibrary: (filters?: { status?: string; type?: string }) => {
@@ -758,6 +809,9 @@ export const api = {
     apiFetch<{ session: { id: string; durationMins: number } }>('/focus-sessions', {
       method: 'POST',
       body: JSON.stringify(payload),
+      offlineFallback: () => ({
+        session: { id: crypto.randomUUID(), durationMins: payload.durationMins },
+      }),
     }),
 
   // Workouts (offline-safe set logging!)
@@ -868,14 +922,25 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
       signal,
+      timeoutMs: 90_000,
     }),
 
   // Export All Data (.zip containing data.json + Markdown folders)
   downloadExportArchive: async () => {
-    const token = await getAccessToken();
-    const headers = new Headers();
-    if (token) headers.set('Authorization', `Bearer ${token}`);
-    const res = await fetch(`${API_BASE}/export`, { headers });
+    let token = await getAccessToken();
+    const doFetch = (bearer: string | null) => {
+      const headers = new Headers();
+      if (bearer) headers.set('Authorization', `Bearer ${bearer}`);
+      return fetchWithTimeout(`${API_BASE}/export`, { headers }, 30_000);
+    };
+    let res = await doFetch(token);
+    if (res.status === 401) {
+      const refreshed = await refreshAccessToken();
+      if (refreshed && refreshed !== token) {
+        token = refreshed;
+        res = await doFetch(token);
+      }
+    }
     if (!res.ok) throw new Error(`Export failed (${res.status})`);
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);

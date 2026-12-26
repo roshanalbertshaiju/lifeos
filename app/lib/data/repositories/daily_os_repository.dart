@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/daily_os_models.dart';
 import '../services/api_client.dart';
+import '../services/offline_outbox.dart';
 
 /// Shared date/formatting helpers matching `@daily-os/shared`.
 class DailyOsDate {
@@ -297,14 +298,41 @@ ParsedQuickTask parseQuickTask(String raw, String currentDate) {
 /// Repository isolating API endpoints into typed domain methods with
 /// in-memory + disk caching for instant mobile cold start & tab switches.
 class DailyOsRepository {
-  DailyOsRepository({required ApiClient apiClient}) : _api = apiClient;
+  DailyOsRepository({
+    required ApiClient apiClient,
+    OfflineOutbox? outbox,
+  })  : _api = apiClient,
+        _outbox = outbox ?? OfflineOutbox();
 
   static const _todayCachePrefix = 'daily_os_today_cache_v1_';
+  static const _maxCachedTodayDays = 7;
 
   final ApiClient _api;
+  final OfflineOutbox _outbox;
   final Map<String, TodayPayload> _todayMemoryCache = {};
 
   ApiClient get client => _api;
+  OfflineOutbox get outbox => _outbox;
+
+  Future<int> getPendingOutboxCount() => _outbox.pendingCount();
+
+  Future<({int synced, int remaining})> flushOfflineOutbox() => _outbox.flush(_api);
+
+  Future<void> _sendOrQueue(
+    String method,
+    String path, {
+    Map<String, dynamic>? body,
+  }) async {
+    try {
+      await _api.sendMutation(method, path, body: body);
+    } catch (err) {
+      if (ApiClient.isNetworkException(err)) {
+        await _outbox.enqueue(method: method, path: path, body: body);
+        return;
+      }
+      rethrow;
+    }
+  }
 
   TodayPayload? getMemoryToday(String date) => _todayMemoryCache[date];
 
@@ -331,8 +359,11 @@ class DailyOsRepository {
     return null;
   }
 
-  Future<void> clearLocalCache() async {
+  Future<void> clearLocalCache({bool includeOutbox = false}) async {
     _todayMemoryCache.clear();
+    if (includeOutbox) {
+      await _outbox.clear();
+    }
     try {
       final prefs = await SharedPreferences.getInstance();
       final keys = prefs.getKeys().where((k) => k.startsWith(_todayCachePrefix)).toList();
@@ -344,12 +375,15 @@ class DailyOsRepository {
     }
   }
 
-  Future<({bool ok, String driver, String authMode})> getHealth() async {
+  Future<({bool ok, String driver, String authMode, bool dbReachable, bool aiConfigured})>
+      getHealth() async {
     final json = await _api.getJson('/health');
     return (
       ok: (json['ok'] ?? false) as bool,
       driver: (json['driver'] ?? 'pglite').toString(),
       authMode: (json['authMode'] ?? 'dev-bypass').toString(),
+      dbReachable: (json['dbReachable'] ?? json['ok'] ?? false) as bool,
+      aiConfigured: (json['aiConfigured'] ?? false) as bool,
     );
   }
 
@@ -375,17 +409,29 @@ class DailyOsRepository {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('$_todayCachePrefix$date', jsonEncode(json));
+      // Prune old daily caches beyond the last 7 days so SharedPreferences stays lean
+      final cacheKeys = prefs
+          .getKeys()
+          .where((k) => k.startsWith(_todayCachePrefix))
+          .toList()
+        ..sort();
+      if (cacheKeys.length > _maxCachedTodayDays) {
+        final toDelete = cacheKeys.sublist(0, cacheKeys.length - _maxCachedTodayDays);
+        for (final k in toDelete) {
+          await prefs.remove(k);
+        }
+      }
     } catch (_) {
       // Ignore storage quota errors
     }
   }
 
   Future<void> upsertDailyLog(String date, Map<String, dynamic> patch) async {
-    await _api.putJson('/daily-logs/$date', patch);
+    await _sendOrQueue('PUT', '/daily-logs/$date', body: patch);
   }
 
   Future<void> logHabit(String habitId, Map<String, dynamic> payload) async {
-    await _api.putJson('/habits/$habitId/log', payload);
+    await _sendOrQueue('PUT', '/habits/$habitId/log', body: payload);
   }
 
   Future<void> createHabit(Map<String, dynamic> payload) async {
@@ -413,7 +459,7 @@ class DailyOsRepository {
   }
 
   Future<void> deleteTask(String taskId) async {
-    await _api.deleteJson('/tasks/$taskId');
+    await _sendOrQueue('DELETE', '/tasks/$taskId');
   }
 
   Future<List<ProjectItem>> getProjects() async {
@@ -465,11 +511,11 @@ class DailyOsRepository {
   }
 
   Future<void> commitShutdown(Map<String, dynamic> payload) async {
-    await _api.postJson('/shutdown', payload);
+    await _sendOrQueue('POST', '/shutdown', body: payload);
   }
 
   Future<void> createFocusSession(Map<String, dynamic> payload) async {
-    await _api.postJson('/focus-sessions', payload);
+    await _sendOrQueue('POST', '/focus-sessions', body: payload);
   }
 
   Future<WorkoutsOverview> getWorkoutsOverview() async {
@@ -486,15 +532,15 @@ class DailyOsRepository {
   }
 
   Future<void> updateWorkout(String id, Map<String, dynamic> patch) async {
-    await _api.patchJson('/workouts/$id', patch);
+    await _sendOrQueue('PATCH', '/workouts/$id', body: patch);
   }
 
   Future<void> upsertWorkoutSet(String workoutId, Map<String, dynamic> payload) async {
-    await _api.putJson('/workouts/$workoutId/sets', payload);
+    await _sendOrQueue('PUT', '/workouts/$workoutId/sets', body: payload);
   }
 
   Future<void> deleteWorkoutSet(String workoutId, String setId) async {
-    await _api.deleteJson('/workouts/$workoutId/sets/$setId');
+    await _sendOrQueue('DELETE', '/workouts/$workoutId/sets/$setId');
   }
 
   Future<WorkoutFinishSummary> finishWorkout(String id, Map<String, dynamic> payload) async {

@@ -20,6 +20,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final TextEditingController _urlCtrl;
   UserSettings? _settings;
   bool _savingUrl = false;
+  String? _urlError;
 
   @override
   void initState() {
@@ -27,6 +28,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _urlCtrl = TextEditingController(text: widget.controller.repo.client.baseUrl);
     unawaited(_loadSettings());
     unawaited(widget.controller.refreshUsageAccess());
+    unawaited(widget.controller.flushOutboxIfNeeded());
   }
 
   @override
@@ -46,9 +48,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _saveApiUrl([String? override]) async {
     if (override != null) _urlCtrl.text = override;
-    setState(() => _savingUrl = true);
+    final validation = ApiClient.validateAndNormalizeBaseUrl(_urlCtrl.text);
+    if (validation.error != null || validation.url == null) {
+      setState(() => _urlError = validation.error ?? 'Invalid server URL.');
+      return;
+    }
+    _urlCtrl.text = validation.url!;
+    setState(() {
+      _savingUrl = true;
+      _urlError = null;
+    });
     try {
-      await widget.controller.setApiBaseUrl(_urlCtrl.text);
+      await widget.controller.setApiBaseUrl(validation.url!);
       await _loadSettings();
     } finally {
       if (mounted) setState(() => _savingUrl = false);
@@ -169,12 +180,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     const SizedBox(height: 10),
                     CarvedWell(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                      borderColor: _urlError != null ? p.borderStrong : null,
                       child: TextField(
                         controller: _urlCtrl,
                         style: OsTheme.mono(context, size: 12.5, color: p.ink),
                         decoration: const InputDecoration(border: InputBorder.none, isDense: true),
+                        onChanged: (_) {
+                          if (_urlError != null) setState(() => _urlError = null);
+                        },
                       ),
                     ),
+                    if (_urlError != null) ...[
+                      const SizedBox(height: 6),
+                      Text(_urlError!, style: OsTheme.mono(context, size: 11, color: p.inkSecondary)),
+                    ],
+                    if (c.pendingOutboxCount > 0) ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            '${c.pendingOutboxCount} offline change${c.pendingOutboxCount == 1 ? '' : 's'} queued',
+                            style: OsTheme.mono(context, size: 11, color: p.inkMuted),
+                          ),
+                          GestureDetector(
+                            onTap: () => unawaited(c.flushOutboxIfNeeded()),
+                            child: Text(
+                              'Sync now →',
+                              style: OsTheme.mono(context, size: 11, color: p.ink),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                     const SizedBox(height: 10),
                     Wrap(
                       spacing: 8,

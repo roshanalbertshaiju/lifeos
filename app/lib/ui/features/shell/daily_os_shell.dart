@@ -62,8 +62,7 @@ class _DailyOsShellState extends State<DailyOsShell> with WidgetsBindingObserver
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      widget.controller.syncLogicalTodayIfStale();
-      unawaited(widget.controller.refreshUsageAccess());
+      unawaited(widget.controller.onAppResumed());
       unawaited(_checkWakePromptOnEntry());
     }
   }
