@@ -18,6 +18,7 @@ import {
 import {
   COACH_LIVE_VOICES,
   COACH_TASK_TOOL_NAMES,
+  type CoachLiveRitualMode,
   type CoachLiveVoice,
   type CoachTaskToolName,
 } from '@daily-os/shared';
@@ -70,11 +71,18 @@ export interface LiveTalkPanelProps {
   liveModel: string;
   availableVoices: readonly CoachLiveVoice[];
   chatHistory: Array<{ role: 'user' | 'assistant'; content: string }>;
+  ritualMode?: CoachLiveRitualMode;
   autoStart?: boolean;
   onContextSynced?: (summary: CoachContextSummaryDto) => void;
   onTranscriptCommit: (turns: LiveTranscriptTurn[]) => void;
   onClose: () => void;
 }
+
+const RITUAL_KICKOFFS: Record<Exclude<CoachLiveRitualMode, 'freeform'>, string> = {
+  morning_brief: 'Start my 60-second morning brief now.',
+  evening_shutdown: 'Start my 60-second evening shutdown ritual now.',
+  weekly_reset: 'Start my 2-minute weekly reset ritual now.',
+};
 
 const TASK_TOOL_SET = new Set<string>(COACH_TASK_TOOL_NAMES);
 const MUTATING_TASK_TOOLS = new Set<string>([
@@ -84,6 +92,8 @@ const MUTATING_TASK_TOOLS = new Set<string>([
   'create_habit',
   'log_habit',
   'delete_habit',
+  'create_target',
+  'seal_day_shutdown',
 ]);
 
 interface LiveActionEvent {
@@ -97,6 +107,7 @@ export function LiveTalkPanel({
   liveModel,
   availableVoices,
   chatHistory,
+  ritualMode = 'freeform',
   autoStart = true,
   onContextSynced,
   onTranscriptCommit,
@@ -348,6 +359,7 @@ export function LiveTalkPanel({
             {
               date: currentDate,
               voice: selectedVoice,
+              ritualMode,
               history: chatHistoryRef.current.slice(-4),
             },
             abortController.signal,
@@ -369,6 +381,10 @@ export function LiveTalkPanel({
         });
         if (!mountedRef.current || attemptIdRef.current !== attemptId) {
           session.disconnect();
+          return;
+        }
+        if (ritualMode !== 'freeform') {
+          session.sendText(RITUAL_KICKOFFS[ritualMode]);
         }
       } catch (err) {
         window.clearTimeout(permHintTimer);
@@ -382,7 +398,7 @@ export function LiveTalkPanel({
         setState('error');
       }
     },
-    [commitNewTurns, currentDate, handleLiveToolCall],
+    [commitNewTurns, currentDate, handleLiveToolCall, ritualMode],
   );
 
   const startSessionRef = useRef(startSession);

@@ -1,9 +1,14 @@
 import type {
   CoachChatRequestInput,
+  CoachLiveRitualMode,
   CoachLiveTokenRequestInput,
   CoachLiveVoice,
   CoachTaskToolName,
   CoachToolExecuteRequestInput,
+  DailySignal,
+  MorningBriefPayload,
+  RecentSleepStats,
+  WeeklyResetCommitInput,
   CreateExerciseInput,
   CreateFocusSessionInput,
   CreateHabitInput,
@@ -215,6 +220,46 @@ export interface TodayPayloadDto {
     yesterdayShutdownDone: boolean;
   };
   yesterdayNext?: string;
+  sleepTrend?: RecentSleepStats;
+  morningBrief?: MorningBriefPayload | null;
+  weeklyReset?: {
+    active: boolean;
+    sealed: boolean;
+    reviewWeekKey: string;
+    nextWeekKey: string;
+  };
+  signals?: DailySignal[];
+}
+
+export interface WeeklyResetPayloadDto {
+  weekKey: string;
+  nextWeekKey: string;
+  fromDate: string;
+  toDate: string;
+  windowActive: boolean;
+  sealed: boolean;
+  sealedAt: string | null;
+  aiSummary: string;
+  topWin: string;
+  topBlocker: string;
+  stats: {
+    habitCompletionPct: number;
+    deepWorkHours: number;
+    tasksCompleted: number;
+    stuckCount: number;
+    workoutsCompleted: number;
+    prsHit: number;
+  };
+  habitDropoffs: Array<{ id: string; name: string; pct: number; done: number; total: number }>;
+  stuckTasks: Array<{
+    id: string;
+    title: string;
+    listName: string;
+    rolloverCount: number;
+    scheduledDate: string | null;
+  }>;
+  reflections: Array<{ date: string; win: string; blocker: string; next: string }>;
+  nextWeekTargets: TargetDto[];
 }
 
 export interface CalendarDayCellDto {
@@ -969,12 +1014,44 @@ export const api = {
     }),
 
   createCoachLiveToken: (payload?: CoachLiveTokenRequestInput, signal?: AbortSignal) =>
-    apiFetch<CoachLiveTokenResponseDto>('/coach/live/token', {
+    apiFetch<CoachLiveTokenResponseDto & { ritualMode?: CoachLiveRitualMode }>('/coach/live/token', {
       method: 'POST',
       body: JSON.stringify(payload ?? {}),
       signal,
       timeoutMs: 20_000,
     }),
+
+  getMorningBrief: (date?: string, refresh = false) => {
+    const params = new URLSearchParams();
+    if (date) params.set('date', date);
+    if (refresh) params.set('refresh', '1');
+    const qs = params.toString();
+    return apiFetch<{ brief: MorningBriefPayload }>(`/coach/brief${qs ? `?${qs}` : ''}`, {
+      timeoutMs: 35_000,
+    });
+  },
+
+  refreshMorningBrief: (date?: string) =>
+    apiFetch<{ brief: MorningBriefPayload }>('/coach/brief/refresh', {
+      method: 'POST',
+      body: JSON.stringify(date ? { date } : {}),
+      timeoutMs: 35_000,
+    }),
+
+  getWeeklyReset: (date?: string) =>
+    apiFetch<WeeklyResetPayloadDto>(
+      date ? `/weekly-reset?date=${encodeURIComponent(date)}` : '/weekly-reset',
+      { timeoutMs: 35_000 },
+    ),
+
+  commitWeeklyReset: (payload: WeeklyResetCommitInput) =>
+    apiFetch<{ ok: boolean; weekKey: string; nextWeekKey: string; sealedAt: string; createdTargets: TargetDto[] }>(
+      '/weekly-reset/commit',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
 
   executeCoachTool: (payload: CoachToolExecuteRequestInput) =>
     apiFetch<CoachToolExecuteResponseDto>('/coach/tools/execute', {

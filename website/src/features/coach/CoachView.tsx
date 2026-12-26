@@ -16,7 +16,7 @@ import {
   Square,
   X,
 } from 'lucide-react';
-import { COACH_LIVE_VOICES } from '@daily-os/shared';
+import { COACH_LIVE_VOICES, type CoachLiveRitualMode } from '@daily-os/shared';
 import { api, type CoachActionDto, type CoachContextSummaryDto } from '@/lib/api';
 import type { LiveTranscriptTurn } from '@/lib/geminiLive';
 import { ObsidianTile } from '@/components/ObsidianTile';
@@ -25,7 +25,10 @@ import { LiveTalkPanel } from './LiveTalkPanel';
 interface CoachViewProps {
   currentDate: string;
   initialOpenLive?: boolean;
+  initialLiveRitual?: CoachLiveRitualMode;
+  initialPrompt?: string | null;
   onClearInitialLive?: () => void;
+  onClearInitialPrompt?: () => void;
 }
 
 interface ChatMessage {
@@ -131,7 +134,10 @@ function CoachMarkdown({ text }: { text: string }) {
 export function CoachView({
   currentDate,
   initialOpenLive = false,
+  initialLiveRitual = 'freeform',
+  initialPrompt = null,
   onClearInitialLive,
+  onClearInitialPrompt,
 }: CoachViewProps) {
   const queryClient = useQueryClient();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -143,6 +149,7 @@ export function CoachView({
   const [isGenerating, setIsGenerating] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [liveTalkOpen, setLiveTalkOpen] = useState(initialOpenLive);
+  const [activeRitualMode, setActiveRitualMode] = useState<CoachLiveRitualMode>(initialLiveRitual);
 
   // Inline editing state for hovering/editing the last prompt (ChatGPT/Gemini style)
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
@@ -154,13 +161,24 @@ export function CoachView({
 
   useEffect(() => {
     if (initialOpenLive) {
+      setActiveRitualMode(initialLiveRitual);
       setLiveTalkOpen(true);
       onClearInitialLive?.();
     }
-  }, [initialOpenLive, onClearInitialLive]);
+  }, [initialOpenLive, initialLiveRitual, onClearInitialLive]);
+
+  useEffect(() => {
+    if (initialPrompt && initialPrompt.trim()) {
+      setLiveTalkOpen(false);
+      setInput(initialPrompt.trim());
+      onClearInitialPrompt?.();
+      window.setTimeout(() => textareaRef.current?.focus(), 40);
+    }
+  }, [initialPrompt, onClearInitialPrompt]);
 
   const handleCloseLiveTalk = useCallback(() => {
     setLiveTalkOpen(false);
+    setActiveRitualMode('freeform');
   }, []);
 
   const handleLiveTranscriptCommit = useCallback((turns: LiveTranscriptTurn[]) => {
@@ -573,10 +591,12 @@ export function CoachView({
         {/* Real-Time Gemini Live Voice Studio */}
         {liveTalkOpen && isConfigured && (
           <LiveTalkPanel
+            key={`${currentDate}-${activeRitualMode}`}
             currentDate={currentDate}
             liveModel={liveModelName}
             availableVoices={liveVoices}
             chatHistory={liveHistoryPayload}
+            ritualMode={activeRitualMode}
             autoStart={true}
             onContextSynced={setContextSummary}
             onTranscriptCommit={handleLiveTranscriptCommit}

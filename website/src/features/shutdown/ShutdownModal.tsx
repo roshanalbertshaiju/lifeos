@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Droplets, Flame, Moon, Plus, RotateCcw } from 'lucide-react';
+import { AudioLines, Check, Droplets, Flame, Moon, Plus, RotateCcw } from 'lucide-react';
 import {
   calculateSleepMinutes,
   computeDailyScore,
@@ -18,6 +18,7 @@ interface ShutdownModalProps {
   open: boolean;
   date: string;
   onClose: () => void;
+  onStartVoiceShutdown?: () => void;
 }
 
 type TriageAction = 'tomorrow' | 'backlog' | 'drop' | 'keep';
@@ -46,7 +47,12 @@ function formatCompactHm(mins: number): string {
   return m === 0 ? `${h}h` : `${h}h ${m}m`;
 }
 
-export function ShutdownModal({ open, date, onClose }: ShutdownModalProps) {
+export function ShutdownModal({
+  open,
+  date,
+  onClose,
+  onStartVoiceShutdown,
+}: ShutdownModalProps) {
   const queryClient = useQueryClient();
   const todayQuery = useQuery({
     queryKey: ['today', date],
@@ -427,6 +433,21 @@ export function ShutdownModal({ open, date, onClose }: ShutdownModalProps) {
                 </h2>
               </div>
               <div className="flex items-center gap-1.5">
+                {onStartVoiceShutdown && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onStartVoiceShutdown();
+                    }}
+                    className="os-snap px-2.5 py-1 text-[11px] well well-interactive cursor-pointer inline-flex items-center gap-1.5"
+                    style={{ color: 'var(--os-ink-secondary)' }}
+                    title="Complete 60s Shutdown via Coach Live Voice"
+                  >
+                    <AudioLines className="w-3.5 h-3.5" />
+                    <span>Voice</span>
+                  </button>
+                )}
                 {step === 1 && unfinishedTasks.length > 1 && (
                   <button
                     type="button"
@@ -479,10 +500,12 @@ export function ShutdownModal({ open, date, onClose }: ShutdownModalProps) {
                             className="os-mono text-[11px] px-2 py-0.5 rounded-full well shrink-0"
                             style={{
                               borderColor: 'var(--os-border-strong)',
-                              color: 'var(--os-ink-secondary)',
+                              color: t.rolloverCount >= 2 ? 'var(--os-ink)' : 'var(--os-ink-secondary)',
                             }}
                           >
-                            ×{t.rolloverCount}
+                            {t.rolloverCount >= 2
+                              ? `×${t.rolloverCount} · keep or cut?`
+                              : `×${t.rolloverCount}`}
                           </span>
                         )}
                       </div>

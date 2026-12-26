@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, ChevronDown, ChevronUp, Maximize2, Play, Plus, Star, Square } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, Maximize2, Play, Plus, Sparkles, Star, Square } from 'lucide-react';
 import { parseQuickTaskInput } from '@daily-os/shared/domain';
 import type { TaskDto } from '@/lib/api';
 import { ObsidianTile } from '@/components/ObsidianTile';
@@ -18,6 +18,7 @@ interface ExecutionBentoProps {
     isTop3: boolean;
   }) => Promise<void>;
   onUpdateTask: (taskId: string, patch: Record<string, unknown>) => Promise<void>;
+  onShrinkTaskWithCoach?: (task: TaskDto) => void;
 }
 
 function fmtClock(sec: number): string {
@@ -192,10 +193,12 @@ export function ExecutionBento({
   pomodoroMins,
   onCreateTask,
   onUpdateTask,
+  onShrinkTaskWithCoach,
 }: ExecutionBentoProps) {
   const [quickTask, setQuickTask] = useState('');
   const [quickTop3, setQuickTop3] = useState('');
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
+  const [triageTaskId, setTriageTaskId] = useState<string | null>(null);
   const [notesDraft, setNotesDraft] = useState<Record<string, string>>({});
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -302,8 +305,8 @@ export function ExecutionBento({
           {top3.map((t, index) => {
             const done = t.status === 'done';
             return (
+              <div key={t.id} className="space-y-1.5">
               <div
-                key={t.id}
                 className={`group flex items-center justify-between gap-2.5 px-3.5 py-3 ${
                   done ? 'shadow-settled os-complete-pulse' : 'shadow-item'
                 }`}
@@ -349,16 +352,28 @@ export function ExecutionBento({
 
                 <div className="flex items-center gap-1.5 shrink-0">
                   {t.rolloverCount >= 2 && (
-                    <span
-                      className="os-mono text-[11px] px-1.5 py-0.5 rounded well"
-                      title={`Rolled over ${t.rolloverCount} times`}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (t.rolloverCount >= 3 && !done) {
+                          setTriageTaskId((cur) => (cur === t.id ? null : t.id));
+                        }
+                      }}
+                      className={`os-mono text-[11px] px-1.5 py-0.5 rounded well ${
+                        t.rolloverCount >= 3 && !done ? 'well-interactive cursor-pointer' : ''
+                      }`}
+                      title={
+                        t.rolloverCount >= 3 && !done
+                          ? `Rolled over ${t.rolloverCount}× — click to shrink, defer, or drop`
+                          : `Rolled over ${t.rolloverCount} times`
+                      }
                       style={{
                         borderColor: 'var(--os-border-strong)',
-                        color: 'var(--os-ink-secondary)',
+                        color: t.rolloverCount >= 3 && !done ? 'var(--os-ink)' : 'var(--os-ink-secondary)',
                       }}
                     >
                       ×{t.rolloverCount}
-                    </span>
+                    </button>
                   )}
                   <span
                     className="hidden sm:inline text-[11px] mr-0.5 max-w-[92px] truncate"
@@ -395,6 +410,55 @@ export function ExecutionBento({
                     <Star className="w-3.5 h-3.5 fill-current" />
                   </button>
                 </div>
+              </div>
+              {triageTaskId === t.id && !done && (
+                <div
+                  key={`${t.id}-triage`}
+                  className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 well text-[11.5px]"
+                  style={{ borderColor: 'var(--os-border-strong)' }}
+                >
+                  <span className="os-mono text-[10.5px]" style={{ color: 'var(--os-ink-muted)' }}>
+                    Rolled {t.rolloverCount}× — break friction?
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {onShrinkTaskWithCoach && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTriageTaskId(null);
+                          onShrinkTaskWithCoach(t);
+                        }}
+                        className="os-snap chrome-btn px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer inline-flex items-center gap-1"
+                      >
+                        <Sparkles className="w-3 h-3" />
+                        <span>Shrink</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTriageTaskId(null);
+                        void onUpdateTask(t.id, { scheduledDate: null, isTop3: false });
+                      }}
+                      className="os-snap px-2 py-1 well well-interactive cursor-pointer os-mono text-[10.5px]"
+                      style={{ color: 'var(--os-ink-secondary)' }}
+                    >
+                      Backlog
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTriageTaskId(null);
+                        void onUpdateTask(t.id, { status: 'dropped', isTop3: false });
+                      }}
+                      className="os-snap px-2 py-1 well well-interactive cursor-pointer os-mono text-[10.5px]"
+                      style={{ color: 'var(--os-ink-muted)' }}
+                    >
+                      Drop
+                    </button>
+                  </div>
+                </div>
+              )}
               </div>
             );
           })}
@@ -498,6 +562,17 @@ export function ExecutionBento({
                   </button>
 
                   <div className="flex items-center gap-1.5 shrink-0">
+                    {t.rolloverCount >= 3 && !done && (
+                      <button
+                        type="button"
+                        onClick={() => setTriageTaskId((cur) => (cur === t.id ? null : t.id))}
+                        className="os-snap os-mono text-[10.5px] px-1.5 py-0.5 rounded well well-interactive cursor-pointer"
+                        style={{ borderColor: 'var(--os-border-strong)', color: 'var(--os-ink)' }}
+                        title={`Rolled over ${t.rolloverCount}× — click to shrink, defer, or drop`}
+                      >
+                        ×{t.rolloverCount}
+                      </button>
+                    )}
                     {overdue && (
                       <span
                         className="os-mono text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full well"
@@ -561,6 +636,54 @@ export function ExecutionBento({
                     </button>
                   </div>
                 </div>
+
+                {triageTaskId === t.id && !done && (
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 mx-3.5 mb-2.5 well text-[11.5px]"
+                    style={{ borderColor: 'var(--os-border-strong)' }}
+                  >
+                    <span className="os-mono text-[10.5px]" style={{ color: 'var(--os-ink-muted)' }}>
+                      Rolled {t.rolloverCount}× — break friction?
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {onShrinkTaskWithCoach && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTriageTaskId(null);
+                            onShrinkTaskWithCoach(t);
+                          }}
+                          className="os-snap chrome-btn px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer inline-flex items-center gap-1"
+                        >
+                          <Sparkles className="w-3 h-3" />
+                          <span>Shrink</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTriageTaskId(null);
+                          void onUpdateTask(t.id, { scheduledDate: null, isTop3: false });
+                        }}
+                        className="os-snap px-2 py-1 well well-interactive cursor-pointer os-mono text-[10.5px]"
+                        style={{ color: 'var(--os-ink-secondary)' }}
+                      >
+                        Backlog
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTriageTaskId(null);
+                          void onUpdateTask(t.id, { status: 'dropped', isTop3: false });
+                        }}
+                        className="os-snap px-2 py-1 well well-interactive cursor-pointer os-mono text-[10.5px]"
+                        style={{ color: 'var(--os-ink-muted)' }}
+                      >
+                        Drop
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {expanded && (
                   <div className="px-3.5 pb-3.5">

@@ -103,9 +103,14 @@ function SleepWindowTooltip({ active, payload }: SleepTooltipProps) {
 interface InsightsViewProps {
   initialDossier?: { date: string; openGraceEdit?: boolean } | null;
   onClearInitialDossier?: () => void;
+  onOpenWeeklyReset?: () => void;
 }
 
-export function InsightsView({ initialDossier, onClearInitialDossier }: InsightsViewProps = {}) {
+export function InsightsView({
+  initialDossier,
+  onClearInitialDossier,
+  onOpenWeeklyReset,
+}: InsightsViewProps = {}) {
   const [range, setRange] = useState<'7d' | '30d' | '90d'>('30d');
   const [sleepChartMode, setSleepChartMode] = useState<'window' | 'duration'>('window');
   const [exerciseId, setExerciseId] = useState<string>('');
@@ -451,12 +456,23 @@ export function InsightsView({ initialDossier, onClearInitialDossier }: Insights
                 {wr.weekKey} · {wr.fromDate} → {wr.toDate}
               </p>
             </div>
-            <span
-              className="os-mono text-[11px] px-2.5 py-1 rounded-full well"
-              style={{ color: 'var(--os-ink)', borderColor: 'var(--os-border-strong)' }}
-            >
-              {wr.habitCompletionPct}% habits
-            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {onOpenWeeklyReset && (
+                <button
+                  type="button"
+                  onClick={onOpenWeeklyReset}
+                  className="os-snap chrome-btn text-[11px] px-2.5 py-1 rounded-full font-semibold cursor-pointer"
+                >
+                  Seal Week
+                </button>
+              )}
+              <span
+                className="os-mono text-[11px] px-2.5 py-1 rounded-full well"
+                style={{ color: 'var(--os-ink)', borderColor: 'var(--os-border-strong)' }}
+              >
+                {wr.habitCompletionPct}% habits
+              </span>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-2.5 text-xs">

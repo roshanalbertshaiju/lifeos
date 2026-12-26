@@ -25,6 +25,9 @@ interface TodayViewProps {
   date: string;
   onOpenShutdown: () => void;
   onReviewYesterday: (yesterdayDate: string) => void;
+  onOpenCoachPrompt?: (prompt: string) => void;
+  onStartVoiceRitual?: (mode: 'morning_brief' | 'evening_shutdown' | 'weekly_reset') => void;
+  onOpenWeeklyReset?: () => void;
 }
 
 function formatReadableDate(isoDate: string): string {
@@ -38,7 +41,14 @@ function formatReadableDate(isoDate: string): string {
   });
 }
 
-export function TodayView({ date, onOpenShutdown, onReviewYesterday }: TodayViewProps) {
+export function TodayView({
+  date,
+  onOpenShutdown,
+  onReviewYesterday,
+  onOpenCoachPrompt,
+  onStartVoiceRitual,
+  onOpenWeeklyReset,
+}: TodayViewProps) {
   const queryClient = useQueryClient();
   const { theme, toggleTheme } = useTheme();
   const { startFocus } = useFocusTimerActions();
@@ -59,6 +69,26 @@ export function TodayView({ date, onOpenShutdown, onReviewYesterday }: TodayView
     queryKey: todayKey,
     queryFn: () => api.getToday(date),
     placeholderData: keepPreviousData,
+  });
+
+  // Lazily fetch (and cache on server) the daily Morning Brief if Today doesn't have one cached yet
+  const briefQuery = useQuery({
+    queryKey: ['morning-brief', date],
+    queryFn: () => api.getMorningBrief(date),
+    enabled: Boolean(todayQuery.data && !todayQuery.data.morningBrief),
+    staleTime: 60 * 60_000,
+    retry: false,
+  });
+
+  const refreshBriefMutation = useMutation({
+    mutationFn: () => api.refreshMorningBrief(date),
+    onSuccess: (res) => {
+      queryClient.setQueryData(['morning-brief', date], res);
+      queryClient.setQueryData<TodayPayloadDto>(todayKey, (cur) =>
+        cur ? { ...cur, morningBrief: res.brief } : cur,
+      );
+      void queryClient.invalidateQueries({ queryKey: todayKey });
+    },
   });
 
   const invalidateToday = () => {
@@ -578,22 +608,50 @@ export function TodayView({ date, onOpenShutdown, onReviewYesterday }: TodayView
           yesterdayShutdownDone={Boolean(data.momentum?.yesterdayShutdownDone)}
           canPinTop3={data.top3.length < 3}
           top3AlreadyHasNext={top3AlreadyHasNext}
-          onPinAsTop3={async (title) => {
-            await createTaskMutation.mutateAsync({
-              title,
-              listName: 'Inbox',
-              scheduledDate: date,
-              isTop3: true,
-              notesMd: '',
-            });
+          signals={data.signals}
+          morningBrief={data.morningBrief ?? briefQuery.data?.brief ?? null}
+          briefLoading={briefQuery.isFetching || refreshBriefMutation.isPending}
+          onRefreshBrief={() => refreshBriefMutation.mutate()}
+          onPinAsTop3={async (title, existingTaskId) => {
+            if (existingTaskId) {
+              await updateTaskMutation.mutateAsync({
+                taskId: existingTaskId,
+                patch: { scheduledDate: date, isTop3: true, status: 'todo' },
+              });
+            } else {
+              await createTaskMutation.mutateAsync({
+                title,
+                listName: 'Inbox',
+                scheduledDate: date,
+                isTop3: true,
+                notesMd: '',
+              });
+            }
           }}
-          onStartFocus={(label) =>
+          onStartFocus={(label, openZen = false) =>
             startFocus({
               label,
               pomodoroMins: data.settings.pomodoroMins,
+              openZen,
             })
           }
           onReviewYesterday={onReviewYesterday}
+          onOpenCoachPrompt={onOpenCoachPrompt}
+          onStartVoiceRitual={onStartVoiceRitual}
+          onOpenWeeklyReset={onOpenWeeklyReset}
+          onTriageStuckTask={async (taskId, action) => {
+            if (action === 'backlog') {
+              await updateTaskMutation.mutateAsync({
+                taskId,
+                patch: { scheduledDate: null, isTop3: false },
+              });
+            } else {
+              await updateTaskMutation.mutateAsync({
+                taskId,
+                patch: { status: 'dropped', isTop3: false },
+              });
+            }
+          }}
         />
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
@@ -608,6 +666,7 @@ export function TodayView({ date, onOpenShutdown, onReviewYesterday }: TodayView
               latestBodyweightKg={data.latestBodyweightKg}
               bodyweight7dAvg={data.bodyweight7dAvg ?? null}
               todayFocusMins={data.todayFocusMins}
+              sleepTrend={data.sleepTrend ?? null}
               weightUnit={data.settings.weightUnit}
               waterTargetMl={data.settings.waterTargetMl ?? 2500}
               screenTimeSource={data.screenTime.source}
@@ -638,6 +697,14 @@ export function TodayView({ date, onOpenShutdown, onReviewYesterday }: TodayView
                   onUpdateTask={async (taskId, patch) => {
                     await updateTaskMutation.mutateAsync({ taskId, patch });
                   }}
+                  onShrinkTaskWithCoach={
+                    onOpenCoachPrompt
+                      ? (task) =>
+                          onOpenCoachPrompt(
+                            `My task "${task.title}" has rolled over ${task.rolloverCount} times. Help me shrink it into one concrete 15-minute starter step, or decide if I should defer or drop it.`,
+                          )
+                      : undefined
+                  }
                 />
               </div>
 

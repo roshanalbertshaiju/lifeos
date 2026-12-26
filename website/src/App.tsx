@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Session } from '@supabase/supabase-js';
+import type { CoachLiveRitualMode } from '@daily-os/shared';
 import { getIsoWeekKey, getLogicalDate, getMonthKey } from '@daily-os/shared/domain';
 import { api, type TodayPayloadDto } from '@/lib/api';
 import {
@@ -27,6 +28,7 @@ const loadCoachView = () => import('@/features/coach/CoachView').then((m) => ({ 
 const loadSettingsView = () => import('@/features/settings/SettingsView').then((m) => ({ default: m.SettingsView }));
 const loadCommandPalette = () => import('@/features/command/CommandPalette').then((m) => ({ default: m.CommandPalette }));
 const loadShutdownModal = () => import('@/features/shutdown/ShutdownModal').then((m) => ({ default: m.ShutdownModal }));
+const loadWeeklyResetModal = () => import('@/features/weekly/WeeklyResetModal').then((m) => ({ default: m.WeeklyResetModal }));
 
 const AuthScreen = lazy(loadAuthScreen);
 const TasksProjectsView = lazy(loadTasksView);
@@ -37,6 +39,7 @@ const CoachView = lazy(loadCoachView);
 const SettingsView = lazy(loadSettingsView);
 const CommandPalette = lazy(loadCommandPalette);
 const ShutdownModal = lazy(loadShutdownModal);
+const WeeklyResetModal = lazy(loadWeeklyResetModal);
 
 function ViewFallback() {
   return (
@@ -62,7 +65,22 @@ export function App() {
   } | null>(null);
   const [commandOpen, setCommandOpen] = useState(false);
   const [shutdownOpen, setShutdownOpen] = useState(false);
+  const [weeklyResetOpen, setWeeklyResetOpen] = useState(false);
   const [openCoachLive, setOpenCoachLive] = useState(false);
+  const [coachLiveRitual, setCoachLiveRitual] = useState<CoachLiveRitualMode>('freeform');
+  const [pendingCoachPrompt, setPendingCoachPrompt] = useState<string | null>(null);
+
+  const openCoachWithPrompt = useCallback((prompt: string) => {
+    setPendingCoachPrompt(prompt);
+    setOpenCoachLive(false);
+    setActiveTab('coach');
+  }, []);
+
+  const launchVoiceRitual = useCallback((mode: CoachLiveRitualMode) => {
+    setCoachLiveRitual(mode);
+    setOpenCoachLive(true);
+    setActiveTab('coach');
+  }, []);
 
   // Keep Today strictly synced to the current logical date (respecting dayResetHour)
   useEffect(() => {
@@ -309,6 +327,9 @@ export function App() {
             date={currentDate}
             onOpenShutdown={() => setShutdownOpen(true)}
             onReviewYesterday={(yesterdayDate) => openDayDossier(yesterdayDate, true)}
+            onOpenCoachPrompt={openCoachWithPrompt}
+            onStartVoiceRitual={(mode) => launchVoiceRitual(mode)}
+            onOpenWeeklyReset={() => setWeeklyResetOpen(true)}
           />
         )}
         {activeTab !== 'today' && (
@@ -325,13 +346,17 @@ export function App() {
               <InsightsView
                 initialDossier={pendingDossier}
                 onClearInitialDossier={() => setPendingDossier(null)}
+                onOpenWeeklyReset={() => setWeeklyResetOpen(true)}
               />
             )}
             {activeTab === 'coach' && (
               <CoachView
                 currentDate={currentDate}
                 initialOpenLive={openCoachLive}
+                initialLiveRitual={coachLiveRitual}
+                initialPrompt={pendingCoachPrompt}
                 onClearInitialLive={() => setOpenCoachLive(false)}
+                onClearInitialPrompt={() => setPendingCoachPrompt(null)}
               />
             )}
             {activeTab === 'settings' && <SettingsView />}
@@ -364,6 +389,18 @@ export function App() {
             open={shutdownOpen}
             date={currentDate}
             onClose={() => setShutdownOpen(false)}
+            onStartVoiceShutdown={() => launchVoiceRitual('evening_shutdown')}
+          />
+        </Suspense>
+      )}
+
+      {weeklyResetOpen && (
+        <Suspense fallback={null}>
+          <WeeklyResetModal
+            open={weeklyResetOpen}
+            date={currentDate}
+            onClose={() => setWeeklyResetOpen(false)}
+            onStartVoiceReset={() => launchVoiceRitual('weekly_reset')}
           />
         </Suspense>
       )}
