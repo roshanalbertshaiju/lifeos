@@ -248,10 +248,6 @@ export function App() {
     );
   }
 
-  const cachedTodayData = shutdownOpen
-    ? queryClient.getQueryData<TodayPayloadDto>(['today', currentDate])
-    : undefined;
-
   return (
     <>
       <AppShell
@@ -315,8 +311,8 @@ export function App() {
         <Suspense fallback={null}>
           <ShutdownModal
             open={shutdownOpen}
+            date={currentDate}
             onClose={() => setShutdownOpen(false)}
-            todayData={cachedTodayData}
           />
         </Suspense>
       )}

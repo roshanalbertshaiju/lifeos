@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Droplets, Flame, Moon, Plus, RotateCcw } from 'lucide-react';
 import {
   calculateSleepMinutes,
@@ -12,12 +12,12 @@ import {
   resolveBedtimeLocal,
   toWallClockUtcIso,
 } from '@daily-os/shared/domain';
-import { api, type TodayPayloadDto } from '@/lib/api';
+import { api } from '@/lib/api';
 
 interface ShutdownModalProps {
   open: boolean;
+  date: string;
   onClose: () => void;
-  todayData: TodayPayloadDto | undefined;
 }
 
 type TriageAction = 'tomorrow' | 'backlog' | 'drop' | 'keep';
@@ -46,8 +46,15 @@ function formatCompactHm(mins: number): string {
   return m === 0 ? `${h}h` : `${h}h ${m}m`;
 }
 
-export function ShutdownModal({ open, onClose, todayData }: ShutdownModalProps) {
+export function ShutdownModal({ open, date, onClose }: ShutdownModalProps) {
   const queryClient = useQueryClient();
+  const todayQuery = useQuery({
+    queryKey: ['today', date],
+    queryFn: () => api.getToday(date),
+    enabled: open,
+  });
+  const todayData = todayQuery.data;
+
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [triageMap, setTriageMap] = useState<Record<string, TriageAction>>({});
   const [phoneMinsVal, setPhoneMinsVal] = useState<number>(0);
@@ -61,18 +68,29 @@ export function ShutdownModal({ open, onClose, todayData }: ShutdownModalProps) 
   const [bedPreset, setBedPreset] = useState<'now' | '+15' | '+30' | 'custom'>('now');
   const [sealedReceipt, setSealedReceipt] = useState<SealedReceipt | null>(null);
   const closeTimerRef = useRef<number | null>(null);
+  const initializedForOpenRef = useRef(false);
 
   const unfinishedTasks = useMemo(() => {
     if (!todayData) return [];
     return [...todayData.top3, ...todayData.todayTasks].filter((t) => t.status === 'todo');
   }, [todayData]);
 
+  // Reset initialization gate whenever modal closes
   useEffect(() => {
-    if (!open || !todayData) return;
-    if (closeTimerRef.current) {
-      window.clearTimeout(closeTimerRef.current);
-      closeTimerRef.current = null;
+    if (!open) {
+      initializedForOpenRef.current = false;
+      if (closeTimerRef.current) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      setSealedReceipt(null);
     }
+  }, [open]);
+
+  // Initialize form fields strictly ONCE per modal open (never clobber receipt or mid-flow edits on refetch)
+  useEffect(() => {
+    if (!open || !todayData || initializedForOpenRef.current) return;
+    initializedForOpenRef.current = true;
     setSealedReceipt(null);
     setStep(1);
     const defaults: Record<string, TriageAction> = {};

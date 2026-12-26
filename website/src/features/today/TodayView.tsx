@@ -100,6 +100,8 @@ export function TodayView({ date, onOpenShutdown, onReviewYesterday }: TodayView
             }
           : cur,
       );
+      void queryClient.invalidateQueries({ queryKey: ['calendar'] });
+      void queryClient.invalidateQueries({ queryKey: ['day-dossier', date] });
     },
   });
 
@@ -170,6 +172,8 @@ export function TodayView({ date, onOpenShutdown, onReviewYesterday }: TodayView
             }
           : cur,
       );
+      void queryClient.invalidateQueries({ queryKey: ['calendar'] });
+      void queryClient.invalidateQueries({ queryKey: ['day-dossier', date] });
     },
   });
 
@@ -191,6 +195,7 @@ export function TodayView({ date, onOpenShutdown, onReviewYesterday }: TodayView
         return { ...cur, todayTasks: [...cur.todayTasks, created] };
       });
       void queryClient.invalidateQueries({ queryKey: ['tasks'] });
+      void queryClient.invalidateQueries({ queryKey: ['calendar'] });
     },
   });
 
@@ -239,6 +244,8 @@ export function TodayView({ date, onOpenShutdown, onReviewYesterday }: TodayView
         void invalidateToday();
       }
       void queryClient.invalidateQueries({ queryKey: ['tasks'] });
+      void queryClient.invalidateQueries({ queryKey: ['calendar'] });
+      void queryClient.invalidateQueries({ queryKey: ['day-dossier', date] });
     },
   });
 

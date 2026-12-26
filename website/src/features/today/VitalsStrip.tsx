@@ -429,7 +429,10 @@ export function VitalsStrip({
                     max={24}
                     value={phoneHrsDraft}
                     onChange={(e) => setPhoneHrsDraft(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && commitPhoneHm(phoneHrsDraft, phoneMinsDraft)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') commitPhoneHm(phoneHrsDraft, phoneMinsDraft);
+                      if (e.key === 'Escape') setEditingPhone(false);
+                    }}
                     aria-label="Phone hours"
                     className="os-mono text-sm w-full bg-transparent focus:outline-none"
                     style={{ color: 'var(--os-ink)' }}
@@ -446,7 +449,10 @@ export function VitalsStrip({
                     max={59}
                     value={phoneMinsDraft}
                     onChange={(e) => setPhoneMinsDraft(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && commitPhoneHm(phoneHrsDraft, phoneMinsDraft)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') commitPhoneHm(phoneHrsDraft, phoneMinsDraft);
+                      if (e.key === 'Escape') setEditingPhone(false);
+                    }}
                     aria-label="Phone minutes"
                     className="os-mono text-sm w-full bg-transparent focus:outline-none"
                     style={{ color: 'var(--os-ink)' }}
@@ -633,7 +639,10 @@ export function VitalsStrip({
               <div className="space-y-1.5">
                 <button
                   type="button"
-                  onClick={() => setEditingBw(true)}
+                  onClick={() => {
+                    setBwInput(String(dailyLog.bodyweightKg));
+                    setEditingBw(true);
+                  }}
                   title="Tap to edit today's weight"
                   className="os-display os-mono text-[20px] leading-none text-left cursor-pointer hover:opacity-80 flex items-baseline gap-1"
                   style={{ color: 'var(--os-ink)' }}

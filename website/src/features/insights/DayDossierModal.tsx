@@ -357,7 +357,22 @@ export function DayDossierModal({
                         <Moon className="w-3 h-3" />
                         Sleep
                       </span>
-                      <span>{data.dailyLog.sleepQuality ? `★ ${data.dailyLog.sleepQuality}/5` : '—'}</span>
+                      {isEditing ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const cur = data.dailyLog.sleepQuality ?? 0;
+                            patchLogMutation.mutate({ sleepQuality: cur >= 5 ? 1 : cur + 1 });
+                          }}
+                          title="Tap to cycle sleep quality (1-5)"
+                          className="os-snap px-1.5 py-0.5 rounded well well-interactive cursor-pointer"
+                          style={{ color: 'var(--os-ink-secondary)' }}
+                        >
+                          ★ {data.dailyLog.sleepQuality ?? '–'}/5
+                        </button>
+                      ) : (
+                        <span>{data.dailyLog.sleepQuality ? `★ ${data.dailyLog.sleepQuality}/5` : '—'}</span>
+                      )}
                     </div>
                     <div className="os-display os-mono text-base" style={{ color: 'var(--os-ink)' }}>
                       {formatMinutesAsHm(data.sleepMins)}
@@ -476,6 +491,16 @@ export function DayDossierModal({
                             +{m === 60 ? '1h' : `${m}m`}
                           </button>
                         ))}
+                        {(data.dailyLog.phoneMinsManual ?? 0) > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => patchLogMutation.mutate({ phoneMinsManual: 0 })}
+                            className="os-snap os-mono text-[10px] px-1.5 py-0.5 well well-interactive cursor-pointer"
+                            style={{ color: 'var(--os-ink-dim)' }}
+                          >
+                            0
+                          </button>
+                        )}
                       </div>
                     ) : (
                       <div className="h-1 w-full progress-track overflow-hidden flex">
