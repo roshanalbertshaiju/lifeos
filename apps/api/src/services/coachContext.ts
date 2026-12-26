@@ -276,7 +276,8 @@ export async function buildDailyOsCoachContext(
 - Ground every recommendation in the user's real data below. Reference exact task titles, habit names, projects, workouts, and vault notes when relevant.
 - Never invent data, tasks, or metrics that aren't in the context. If something isn't logged yet (e.g. sleep or phone time), note it concisely.
 - Be concise, structured, and actionable (use short bullet lists, clear priorities, and realistic time blocks). Avoid generic motivational fluff.
-- When suggesting tasks or schedules, respect the Daily Top 3 philosophy (max 3 focal priorities per day).`,
+- When suggesting tasks or schedules, respect the Daily Top 3 philosophy (max 3 focal priorities per day).
+- You have direct tools (list_tasks, create_task, update_task, delete_task) to create, complete, rename, reschedule, pin/unpin Daily Top 3, or delete the user's tasks. When the user asks you to add, check off, move, reprioritize, or remove tasks, execute the tool directly instead of only suggesting it, then briefly confirm what changed.`,
     ``,
     `## LIVE DAILY OS SNAPSHOT (Logical Date: ${date}, Week: ${weekKey}, Month: ${monthKey})`,
     `Preferences: weightUnit=${settings.weightUnit}, pomodoro=${settings.pomodoroMins}m, dayResetHour=${settings.dayResetHour}:00`,
@@ -295,7 +296,7 @@ export async function buildDailyOsCoachContext(
     ...(top3.length > 0
       ? top3.map(
           (t) =>
-            `- [${t.status === 'done' ? 'x' : ' '}] ${t.title}${t.projectId && projectMap.has(t.projectId) ? ` (Project: ${projectMap.get(t.projectId)!.title})` : ''}${t.rolloverCount > 0 ? ` [rolled ${t.rolloverCount}x]` : ''}`,
+            `- [${t.status === 'done' ? 'x' : ' '}] ${t.title} [id:${t.id}]${t.projectId && projectMap.has(t.projectId) ? ` (Project: ${projectMap.get(t.projectId)!.title})` : ''}${t.rolloverCount > 0 ? ` [rolled ${t.rolloverCount}x]` : ''}`,
         )
       : ['- (No Top 3 pinned yet for today)']),
     ``,
@@ -305,7 +306,7 @@ export async function buildDailyOsCoachContext(
           .slice(0, 12)
           .map(
             (t) =>
-              `- [${t.status === 'done' ? 'x' : ' '}] ${t.title} (#${t.listName}${t.scheduledDate && t.scheduledDate < date ? `, overdue from ${t.scheduledDate}` : ''}${t.rolloverCount > 0 ? `, rolled ${t.rolloverCount}x` : ''})`,
+              `- [${t.status === 'done' ? 'x' : ' '}] ${t.title} [id:${t.id}] (#${t.listName}${t.scheduledDate && t.scheduledDate < date ? `, overdue from ${t.scheduledDate}` : ''}${t.rolloverCount > 0 ? `, rolled ${t.rolloverCount}x` : ''})`,
           )
       : ['- (None)']),
     ...(rolledOverTasks.length > 0

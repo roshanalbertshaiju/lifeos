@@ -4,6 +4,7 @@ import {
   AudioLines,
   BookmarkPlus,
   Check,
+  CheckCircle2,
   Copy,
   CornerDownLeft,
   Loader2,
@@ -16,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { COACH_LIVE_VOICES } from '@daily-os/shared';
-import { api, type CoachContextSummaryDto } from '@/lib/api';
+import { api, type CoachActionDto, type CoachContextSummaryDto } from '@/lib/api';
 import type { LiveTranscriptTurn } from '@/lib/geminiLive';
 import { ObsidianTile } from '@/components/ObsidianTile';
 import { LiveTalkPanel } from './LiveTalkPanel';
@@ -34,6 +35,7 @@ interface ChatMessage {
   createdAt: string;
   savedToVault?: boolean;
   source?: 'text' | 'voice';
+  actions?: CoachActionDto[];
 }
 
 function renderInlineMarkdown(text: string) {
@@ -265,6 +267,13 @@ export function CoachView({
       setInteractionId(res.interactionId);
       setContextSummary(res.contextSummary);
       setFollowUps(res.suggestedFollowUps);
+      if (res.mutatedTasks) {
+        void queryClient.invalidateQueries({ queryKey: ['today'] });
+        void queryClient.invalidateQueries({ queryKey: ['tasks'] });
+        void queryClient.invalidateQueries({ queryKey: ['projects'] });
+        void queryClient.invalidateQueries({ queryKey: ['calendar'] });
+        void queryClient.invalidateQueries({ queryKey: ['insights'] });
+      }
       setMessages((prev) => [
         ...prev,
         {
@@ -272,6 +281,7 @@ export function CoachView({
           role: 'assistant',
           content: res.reply,
           createdAt: new Date().toISOString(),
+          actions: res.actions?.filter((a) => a.tool !== 'list_tasks'),
         },
       ]);
       setIsGenerating(false);
@@ -776,6 +786,24 @@ export function CoachView({
                           </button>
                         </div>
                       </div>
+
+                      {msg.actions && msg.actions.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {msg.actions.map((act, idx) => (
+                            <span
+                              key={`${msg.id}-act-${idx}`}
+                              className="os-mono text-[11px] px-2.5 py-1 well flex items-center gap-1.5"
+                              style={{
+                                color: act.ok ? 'var(--os-ink)' : 'var(--os-ink-muted)',
+                                borderColor: act.ok ? 'var(--os-border-strong)' : undefined,
+                              }}
+                            >
+                              <CheckCircle2 className="w-3 h-3 shrink-0" />
+                              <span>{act.summary}</span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
 
                       <CoachMarkdown text={msg.content} />
                     </ObsidianTile>

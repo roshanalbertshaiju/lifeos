@@ -19,11 +19,19 @@ export interface LiveCaptionState {
   assistant: string;
 }
 
+export interface LiveToolCallRequest {
+  id: string;
+  name: string;
+  args: Record<string, unknown>;
+}
+
 export interface GeminiLiveSessionCallbacks {
   onStateChange?: (state: LiveSessionState) => void;
   onLevels?: (levels: { input: number; output: number }) => void;
   onLiveCaption?: (caption: LiveCaptionState) => void;
   onTranscriptTurn?: (turn: LiveTranscriptTurn) => void;
+  onToolCall?: (call: LiveToolCallRequest) => Promise<Record<string, unknown>>;
+  onAutoHangup?: () => void;
   onNotice?: (message: string) => void;
   onError?: (message: string) => void;
   onClose?: (info: { code: number; reason: string; expected: boolean }) => void;
@@ -137,6 +145,16 @@ interface LiveServerMessagePayload {
   setupComplete?: Record<string, unknown>;
   goAway?: { timeLeft?: string };
   sessionResumptionUpdate?: { newHandle?: string; resumable?: boolean };
+  toolCall?: {
+    functionCalls?: Array<{
+      id?: string;
+      name?: string;
+      args?: Record<string, unknown>;
+    }>;
+  };
+  toolCallCancellation?: {
+    ids?: string[];
+  };
   serverContent?: {
     modelTurn?: {
       parts?: Array<{
@@ -171,6 +189,11 @@ export class GeminiLiveVoiceSession {
   private muted = false;
   private setupReady = false;
   private closingIntentionally = false;
+  private hangupPending = false;
+  private hangupTurnDone = false;
+  private hangupHardTimer: number | null = null;
+  private hangupTailTimer: number | null = null;
+  private cancelledToolIds = new Set<string>();
   private latestInputLevel = 0;
   private userCaption = '';
   private assistantCaption = '';
@@ -193,6 +216,10 @@ export class GeminiLiveVoiceSession {
       this.callbacks = options.callbacks;
     }
     this.closingIntentionally = false;
+    this.hangupPending = false;
+    this.hangupTurnDone = false;
+    this.cancelledToolIds.clear();
+    this.clearHangupTimers();
     this.setupReady = false;
     this.muted = false;
     this.userCaption = '';
@@ -383,8 +410,25 @@ export class GeminiLiveVoiceSession {
     }
   }
 
+  /**
+   * Gracefully hangs up after the AI finishes speaking its brief goodbye
+   * (or after a short fallback timeout if no audio follows).
+   */
+  scheduleHangupAfterTurn(): void {
+    if (this.hangupPending) return;
+    this.hangupPending = true;
+    this.hangupTurnDone = false;
+    // Immediately mute mic so room noise cannot barge in and delay hang-up
+    this.setMuted(true);
+    this.clearHangupTimers();
+    this.hangupHardTimer = window.setTimeout(() => {
+      this.finishAutoHangup();
+    }, 5_000);
+  }
+
   disconnect(): void {
     this.closingIntentionally = true;
+    this.clearHangupTimers();
     this.flushPendingTranscripts();
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
       try {
@@ -394,6 +438,31 @@ export class GeminiLiveVoiceSession {
       }
     }
     this.teardown('closed');
+  }
+
+  private clearHangupTimers(): void {
+    if (this.hangupHardTimer !== null) {
+      window.clearTimeout(this.hangupHardTimer);
+      this.hangupHardTimer = null;
+    }
+    if (this.hangupTailTimer !== null) {
+      window.clearTimeout(this.hangupTailTimer);
+      this.hangupTailTimer = null;
+    }
+  }
+
+  private finishAutoHangup(): void {
+    if (this.closingIntentionally) return;
+    this.disconnect();
+    this.callbacks.onAutoHangup?.();
+  }
+
+  private maybeCompleteHangupAfterAudio(delayMs = 260): void {
+    if (!this.hangupPending || !this.hangupTurnDone || this.activeSources.size > 0) return;
+    if (this.hangupTailTimer !== null) window.clearTimeout(this.hangupTailTimer);
+    this.hangupTailTimer = window.setTimeout(() => {
+      this.finishAutoHangup();
+    }, delayMs);
   }
 
   private setState(next: LiveSessionState): void {
@@ -431,6 +500,16 @@ export class GeminiLiveVoiceSession {
       this.callbacks.onNotice?.(
         `Session refreshing soon${msg.goAway.timeLeft ? ` (${msg.goAway.timeLeft})` : ''}.`,
       );
+    }
+
+    if (msg.toolCallCancellation?.ids) {
+      for (const id of msg.toolCallCancellation.ids) {
+        this.cancelledToolIds.add(id);
+      }
+    }
+
+    if (msg.toolCall?.functionCalls && msg.toolCall.functionCalls.length > 0) {
+      void this.handleToolCalls(msg.toolCall.functionCalls);
     }
 
     const content = msg.serverContent;
@@ -480,6 +559,65 @@ export class GeminiLiveVoiceSession {
 
     if (content.turnComplete) {
       this.flushPendingTranscripts();
+      if (this.hangupPending) {
+        this.hangupTurnDone = true;
+        this.maybeCompleteHangupAfterAudio(this.activeSources.size === 0 ? 450 : 260);
+      }
+    }
+  }
+
+  private async handleToolCalls(
+    functionCalls: Array<{ id?: string; name?: string; args?: Record<string, unknown> }>,
+  ): Promise<void> {
+    const functionResponses: Array<{
+      id: string;
+      name: string;
+      response: Record<string, unknown>;
+    }> = [];
+
+    for (const fc of functionCalls) {
+      const id = fc.id ?? crypto.randomUUID();
+      const name = fc.name ?? '';
+      if (!name || this.cancelledToolIds.has(id)) continue;
+
+      let responsePayload: Record<string, unknown>;
+      if (!this.callbacks.onToolCall) {
+        responsePayload = { error: 'Tool execution is not enabled on this client.' };
+      } else {
+        try {
+          responsePayload = await this.callbacks.onToolCall({
+            id,
+            name,
+            args: fc.args ?? {},
+          });
+        } catch (err) {
+          responsePayload = {
+            error: err instanceof Error ? err.message : 'Tool execution failed.',
+          };
+        }
+      }
+
+      if (this.cancelledToolIds.has(id)) continue;
+      functionResponses.push({
+        id,
+        name,
+        response: responsePayload,
+      });
+    }
+
+    if (
+      functionResponses.length > 0 &&
+      this.ws &&
+      this.ws.readyState === WebSocket.OPEN &&
+      !this.closingIntentionally
+    ) {
+      this.ws.send(
+        JSON.stringify({
+          toolResponse: {
+            functionResponses,
+          },
+        }),
+      );
     }
   }
 
@@ -631,6 +769,9 @@ export class GeminiLiveVoiceSession {
       if (this.activeSources.size === 0 && this.state === 'speaking') {
         this.setState(this.muted ? 'muted' : 'listening');
       }
+      if (this.activeSources.size === 0 && this.hangupPending && this.hangupTurnDone) {
+        this.maybeCompleteHangupAfterAudio(260);
+      }
     };
 
     source.start(startAt);
@@ -675,6 +816,7 @@ export class GeminiLiveVoiceSession {
   }
 
   private teardown(finalState: 'closed' | 'error'): void {
+    this.clearHangupTimers();
     if (this.rafId !== null) {
       window.cancelAnimationFrame(this.rafId);
       this.rafId = null;

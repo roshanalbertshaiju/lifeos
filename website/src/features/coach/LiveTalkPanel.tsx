@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   AudioLines,
+  CheckCircle2,
   CornerDownLeft,
   Headphones,
   Loader2,
@@ -12,12 +14,18 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { COACH_LIVE_VOICES, type CoachLiveVoice } from '@daily-os/shared';
+import {
+  COACH_LIVE_VOICES,
+  COACH_TASK_TOOL_NAMES,
+  type CoachLiveVoice,
+  type CoachTaskToolName,
+} from '@daily-os/shared';
 import { api, type CoachContextSummaryDto } from '@/lib/api';
 import {
   GeminiLiveVoiceSession,
   type LiveCaptionState,
   type LiveSessionState,
+  type LiveToolCallRequest,
   type LiveTranscriptTurn,
 } from '@/lib/geminiLive';
 import { ObsidianTile } from '@/components/ObsidianTile';
@@ -62,6 +70,14 @@ export interface LiveTalkPanelProps {
   onClose: () => void;
 }
 
+const TASK_TOOL_SET = new Set<string>(COACH_TASK_TOOL_NAMES);
+
+interface LiveActionEvent {
+  id: string;
+  ok: boolean;
+  summary: string;
+}
+
 export function LiveTalkPanel({
   currentDate,
   liveModel,
@@ -72,6 +88,7 @@ export function LiveTalkPanel({
   onTranscriptCommit,
   onClose,
 }: LiveTalkPanelProps) {
+  const queryClient = useQueryClient();
   const voices = availableVoices.length > 0 ? availableVoices : COACH_LIVE_VOICES;
   const [voice, setVoice] = useState<CoachLiveVoice>(() => loadSavedVoice(voices));
   const [state, setState] = useState<LiveSessionState>('idle');
@@ -80,6 +97,7 @@ export function LiveTalkPanel({
   const [levels, setLevels] = useState({ input: 0, output: 0 });
   const [captions, setCaptions] = useState<LiveCaptionState>({ user: '', assistant: '' });
   const [turns, setTurns] = useState<LiveTranscriptTurn[]>([]);
+  const [actionLog, setActionLog] = useState<LiveActionEvent[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -106,6 +124,58 @@ export function LiveTalkPanel({
     for (const t of uncommitted) committedIdsRef.current.add(t.id);
     onTranscriptCommit(uncommitted);
   }, [onTranscriptCommit]);
+
+  const invalidateTaskCaches = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ['today'] });
+    void queryClient.invalidateQueries({ queryKey: ['tasks'] });
+    void queryClient.invalidateQueries({ queryKey: ['projects'] });
+    void queryClient.invalidateQueries({ queryKey: ['calendar'] });
+    void queryClient.invalidateQueries({ queryKey: ['insights'] });
+  }, [queryClient]);
+
+  const handleLiveToolCall = useCallback(
+    async (call: LiveToolCallRequest): Promise<Record<string, unknown>> => {
+      if (call.name === 'end_call') {
+        if (mountedRef.current) {
+          setNotice('Ending call…');
+          setActionLog((prev) => [
+            ...prev.slice(-7),
+            { id: call.id, ok: true, summary: 'Ending voice call' },
+          ]);
+        }
+        sessionRef.current?.scheduleHangupAfterTurn();
+        return {
+          ok: true,
+          status: 'ending_call',
+          instruction: 'Say a very brief friendly goodbye (2 to 4 words) and stop.',
+        };
+      }
+
+      if (!TASK_TOOL_SET.has(call.name)) {
+        return { ok: false, error: `Unsupported tool "${call.name}"` };
+      }
+
+      const res = await api.executeCoachTool({
+        name: call.name as CoachTaskToolName,
+        args: call.args,
+        date: currentDate,
+      });
+
+      if (res.mutatedTasks) {
+        invalidateTaskCaches();
+      }
+
+      if (mountedRef.current && (res.mutatedTasks || !res.ok)) {
+        setActionLog((prev) => [
+          ...prev.slice(-7),
+          { id: call.id, ok: res.ok, summary: res.summary },
+        ]);
+      }
+
+      return res.result;
+    },
+    [currentDate, invalidateTaskCaches],
+  );
 
   const startSession = useCallback(
     async (selectedVoice: CoachLiveVoice) => {
@@ -159,6 +229,11 @@ export function LiveTalkPanel({
             turnsRef.current = [...turnsRef.current, turn];
             setTurns(turnsRef.current);
           },
+          onToolCall: handleLiveToolCall,
+          onAutoHangup: () => {
+            commitNewTurns();
+            if (mountedRef.current) onClose();
+          },
           onNotice: (msg) => {
             if (mountedRef.current && attemptIdRef.current === attemptId) setNotice(msg);
           },
@@ -188,7 +263,7 @@ export function LiveTalkPanel({
         setState('error');
       }
     },
-    [commitNewTurns, currentDate, onContextSynced],
+    [commitNewTurns, currentDate, handleLiveToolCall, onClose, onContextSynced],
   );
 
   // StrictMode-safe auto-start & guaranteed mic/WebSocket cleanup on unmount
@@ -519,6 +594,25 @@ export function LiveTalkPanel({
       {notice && (
         <div className="px-3.5 py-2 well text-[11px] os-mono" style={{ color: 'var(--os-ink-secondary)' }}>
           {notice}
+        </div>
+      )}
+
+      {/* Live Task Action Feed */}
+      {actionLog.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {actionLog.map((act) => (
+            <span
+              key={act.id}
+              className="os-mono text-[11px] px-2.5 py-1 well flex items-center gap-1.5"
+              style={{
+                color: act.ok ? 'var(--os-ink)' : 'var(--os-ink-muted)',
+                borderColor: act.ok ? 'var(--os-border-strong)' : undefined,
+              }}
+            >
+              <CheckCircle2 className="w-3 h-3 shrink-0" />
+              <span>{act.summary}</span>
+            </span>
+          ))}
         </div>
       )}
 

@@ -1,10 +1,18 @@
 import { GoogleGenAI, Modality } from '@google/genai';
 import {
   COACH_LIVE_VOICES,
+  COACH_TASK_TOOL_NAMES,
   type CoachLiveVoice,
   type CoachMessageInput,
+  type CoachTaskToolName,
 } from '@daily-os/shared';
 import { buildDailyOsCoachContext, type CoachContextSummary } from './coachContext.js';
+import {
+  executeCoachTaskTool,
+  INTERACTIONS_TASK_TOOLS,
+  LIVE_COACH_FUNCTION_DECLARATIONS,
+  type CoachActionRecord,
+} from './coachTools.js';
 
 export const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
 export const DEFAULT_GEMINI_LIVE_MODEL = 'gemini-4-live';
@@ -35,6 +43,8 @@ export interface CoachChatResult {
   contextDate: string;
   contextSummary: CoachContextSummary;
   suggestedFollowUps: string[];
+  actions: CoachActionRecord[];
+  mutatedTasks: boolean;
 }
 
 export interface CoachLiveTokenResult {
@@ -48,6 +58,8 @@ export interface CoachLiveTokenResult {
 }
 
 export interface CoachModelCallParams {
+  userId: string;
+  date: string;
   model: string;
   systemInstruction: string;
   message: string;
@@ -59,6 +71,8 @@ export interface CoachModelCallOutput {
   text: string;
   interactionId: string | null;
   model?: string;
+  actions?: CoachActionRecord[];
+  mutatedTasks?: boolean;
 }
 
 export interface CoachLiveTokenCallParams {
@@ -186,30 +200,97 @@ async function defaultModelRunner(params: CoachModelCallParams): Promise<CoachMo
   ];
 
   const callInteractions = async (modelName: string, usePreviousId: boolean) => {
-    const input = usePreviousId
+    const initialInput = usePreviousId
       ? params.message
       : buildInputWithFallbackHistory(params.message, params.history);
 
-    const interaction = await ai.interactions.create({
-      model: modelName,
-      input,
-      system_instruction: params.systemInstruction,
-      previous_interaction_id: usePreviousId ? (params.previousInteractionId ?? undefined) : undefined,
-      generation_config: {
-        thinking_level: 'low',
-        max_output_tokens: 1400,
-      },
-    });
+    const actions: CoachActionRecord[] = [];
+    let mutatedTasks = false;
+    let prevId: string | undefined = usePreviousId
+      ? (params.previousInteractionId ?? undefined)
+      : undefined;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let nextInput: any = initialInput;
+    let interaction: Awaited<ReturnType<typeof ai.interactions.create>> | null = null;
 
-    const text = interaction.output_text?.trim() || '';
+    const validToolNames = new Set<string>(COACH_TASK_TOOL_NAMES);
+
+    for (let hop = 0; hop < 6; hop++) {
+      interaction = await ai.interactions.create({
+        model: modelName,
+        input: nextInput,
+        system_instruction: params.systemInstruction,
+        previous_interaction_id: prevId,
+        tools: INTERACTIONS_TASK_TOOLS,
+        generation_config: {
+          thinking_level: 'low',
+          max_output_tokens: 1400,
+        },
+      });
+
+      const steps = Array.isArray(interaction.steps) ? interaction.steps : [];
+      const fnCalls = steps.filter(
+        (s): s is { type: 'function_call'; id: string; name: string; arguments: Record<string, unknown> } =>
+          s.type === 'function_call',
+      );
+
+      if (fnCalls.length === 0) {
+        break;
+      }
+
+      const resultSteps = [];
+      for (const call of fnCalls) {
+        if (!validToolNames.has(call.name)) {
+          resultSteps.push({
+            type: 'function_result' as const,
+            call_id: call.id,
+            name: call.name,
+            is_error: true,
+            result: JSON.stringify({ error: `Unsupported tool: ${call.name}` }),
+          });
+          continue;
+        }
+
+        const exec = await executeCoachTaskTool({
+          userId: params.userId,
+          name: call.name as CoachTaskToolName,
+          args: call.arguments ?? {},
+          date: params.date,
+        });
+        if (exec.mutatedTasks) mutatedTasks = true;
+        actions.push({
+          tool: call.name as CoachTaskToolName,
+          ok: exec.ok,
+          summary: exec.summary,
+        });
+        resultSteps.push({
+          type: 'function_result' as const,
+          call_id: call.id,
+          name: call.name,
+          is_error: !exec.ok,
+          result: JSON.stringify(exec.result),
+        });
+      }
+
+      prevId = interaction.id ?? undefined;
+      nextInput = resultSteps;
+    }
+
+    const text =
+      interaction?.output_text?.trim() ||
+      (actions.length > 0
+        ? `Done — ${actions.map((a) => a.summary).join('; ')}.`
+        : '');
     if (!text) {
       throw new CoachServiceError('Gemini returned an empty response. Please try again.', 502);
     }
 
     return {
       text,
-      interactionId: interaction.id ?? null,
+      interactionId: interaction?.id ?? null,
       model: modelName,
+      actions,
+      mutatedTasks,
     };
   };
 
@@ -291,6 +372,8 @@ export async function runCoachChat(params: {
 
   try {
     const result = await runner({
+      userId: params.userId,
+      date: context.date,
       model,
       systemInstruction: context.systemPrompt,
       message: params.message,
@@ -298,14 +381,21 @@ export async function runCoachChat(params: {
       previousInteractionId: params.previousInteractionId ?? null,
     });
 
+    const mutatedTasks = Boolean(result.mutatedTasks);
+    const finalSummary = mutatedTasks
+      ? (await buildDailyOsCoachContext(params.userId, context.date)).summary
+      : context.summary;
+
     return {
       reply: result.text,
       model: result.model ?? model,
       mode: 'interactions',
       interactionId: result.interactionId,
       contextDate: context.date,
-      contextSummary: context.summary,
-      suggestedFollowUps: buildSuggestedFollowUps(context.summary),
+      contextSummary: finalSummary,
+      suggestedFollowUps: buildSuggestedFollowUps(finalSummary),
+      actions: result.actions ?? [],
+      mutatedTasks,
     };
   } catch (err) {
     if (err instanceof CoachServiceError) throw err;
@@ -343,9 +433,11 @@ function buildLiveVoiceSystemInstruction(
     '## LIVE VOICE MODE RULES',
     '- You are speaking out loud in a real-time, two-way voice conversation inside Daily OS.',
     '- Keep responses natural, warm, calm, and concise (typically 2 to 4 spoken sentences) unless the user asks you to go deeper.',
-    '- Never read markdown symbols, bullet syntax, asterisks, code ticks, or emojis aloud. Speak in clean natural prose.',
+    '- Never read markdown symbols, bullet syntax, task UUIDs, asterisks, code ticks, or emojis aloud. Speak in clean natural prose.',
     '- Reference the user’s actual Daily Top 3, habits, focus time, sleep, workouts, and vault notes conversationally.',
     '- If the user interrupts you, pivot smoothly to what they just said without repeating yourself.',
+    '- TASK ACTIONS: You have tools (list_tasks, create_task, update_task, delete_task) to directly add, complete, rename, reschedule, pin/unpin Top 3, or delete tasks. When the user asks you to modify a task, call the tool immediately and confirm concisely once done.',
+    '- ENDING THE CALL: Whenever the user asks you to cut the call, hang up, end the call, disconnect, or says goodbye to wrap up the voice session, immediately call the `end_call` tool, then say a very short friendly goodbye (2 to 4 words) so the app disconnects cleanly.',
   ];
 
   if (history.length > 0) {
@@ -383,6 +475,11 @@ async function defaultLiveTokenRunner(
               },
             },
           },
+          tools: [
+            {
+              functionDeclarations: LIVE_COACH_FUNCTION_DECLARATIONS,
+            },
+          ],
           inputAudioTranscription: {},
           outputAudioTranscription: {},
           sessionResumption: {},

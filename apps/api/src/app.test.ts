@@ -585,7 +585,91 @@ describe('Daily OS Milestone 1 API', () => {
       expect(capturedLiveVoice).toBe('Aoede');
       expect(capturedLiveSystem).toContain('LIVE DAILY OS SNAPSHOT');
       expect(capturedLiveSystem).toContain('LIVE VOICE MODE RULES');
+      expect(capturedLiveSystem).toContain('end_call');
       expect(capturedLiveSystem).toContain('review my afternoon priorities');
+
+      // Agentic Task Tools: create, list, update by title, complete, and delete
+      const toolCreate = await app.request('/api/coach/tools/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'create_task',
+          date: '2026-12-25',
+          args: {
+            title: 'AI Created Stretch Routine',
+            listName: 'Personal',
+            scheduledDate: 'today',
+            isTop3: true,
+          },
+        }),
+      });
+      expect(toolCreate.status).toBe(200);
+      const createdPayload = await readJson(toolCreate);
+      expect(createdPayload.ok).toBe(true);
+      expect(createdPayload.mutatedTasks).toBe(true);
+      expect(createdPayload.result.task.title).toBe('AI Created Stretch Routine');
+      expect(createdPayload.result.task.scheduledDate).toBe('2026-12-25');
+      expect(createdPayload.result.task.isTop3).toBe(true);
+
+      // Update by partial title (mark done & reschedule)
+      const toolUpdate = await app.request('/api/coach/tools/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'update_task',
+          date: '2026-12-25',
+          args: {
+            taskTitle: 'Stretch Routine',
+            status: 'done',
+            scheduledDate: 'tomorrow',
+          },
+        }),
+      });
+      expect(toolUpdate.status).toBe(200);
+      const updatedPayload = await readJson(toolUpdate);
+      expect(updatedPayload.ok).toBe(true);
+      expect(updatedPayload.mutatedTasks).toBe(true);
+      expect(updatedPayload.result.task.status).toBe('done');
+      expect(updatedPayload.result.task.scheduledDate).toBe('2026-12-26');
+
+      // List tasks filtered by search
+      const toolList = await app.request('/api/coach/tools/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'list_tasks',
+          date: '2026-12-25',
+          args: { search: 'Stretch Routine' },
+        }),
+      });
+      expect(toolList.status).toBe(200);
+      const listPayload = await readJson(toolList);
+      expect(listPayload.ok).toBe(true);
+      expect(listPayload.mutatedTasks).toBe(false);
+      expect(listPayload.result.tasks.length).toBe(1);
+
+      // Delete task by ID
+      const toolDelete = await app.request('/api/coach/tools/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'delete_task',
+          date: '2026-12-25',
+          args: { taskId: createdPayload.result.task.id },
+        }),
+      });
+      expect(toolDelete.status).toBe(200);
+      const delPayload = await readJson(toolDelete);
+      expect(delPayload.ok).toBe(true);
+      expect(delPayload.mutatedTasks).toBe(true);
+
+      // Unknown tool rejected with 400
+      const badTool = await app.request('/api/coach/tools/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'drop_database', args: {} }),
+      });
+      expect(badTool.status).toBe(400);
     } finally {
       setCoachModelRunnerForTesting(null);
       setCoachLiveTokenRunnerForTesting(null);

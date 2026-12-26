@@ -1,5 +1,9 @@
 import { Hono } from 'hono';
-import { coachChatRequestSchema, coachLiveTokenRequestSchema } from '@daily-os/shared';
+import {
+  coachChatRequestSchema,
+  coachLiveTokenRequestSchema,
+  coachToolExecuteRequestSchema,
+} from '@daily-os/shared';
 import type { AuthVariables } from '../middleware/auth.js';
 import {
   CoachServiceError,
@@ -7,6 +11,7 @@ import {
   getCoachStatus,
   runCoachChat,
 } from '../services/geminiCoach.js';
+import { executeCoachTaskTool } from '../services/coachTools.js';
 
 export const coachRoutes = new Hono<{ Variables: AuthVariables }>();
 
@@ -76,4 +81,28 @@ coachRoutes.post('/coach/live/token', async (c) => {
     }
     throw err;
   }
+});
+
+coachRoutes.post('/coach/tools/execute', async (c) => {
+  const userId = c.get('userId');
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: 'Invalid JSON request body' }, 400);
+  }
+
+  const parsed = coachToolExecuteRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid coach tool request', issues: parsed.error.issues }, 400);
+  }
+
+  const result = await executeCoachTaskTool({
+    userId,
+    name: parsed.data.name,
+    args: parsed.data.args,
+    date: parsed.data.date,
+  });
+
+  return c.json(result);
 });
