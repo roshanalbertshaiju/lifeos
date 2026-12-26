@@ -752,10 +752,11 @@ export const api = {
   // Gemini Daily OS Coach
   getCoachStatus: () => apiFetch<CoachStatusDto>('/coach/status'),
 
-  sendCoachMessage: (payload: CoachChatRequestInput) =>
+  sendCoachMessage: (payload: CoachChatRequestInput, signal?: AbortSignal) =>
     apiFetch<CoachChatResponseDto>('/coach/chat', {
       method: 'POST',
       body: JSON.stringify(payload),
+      signal,
     }),
 
   // Export All Data (.zip containing data.json + Markdown folders)

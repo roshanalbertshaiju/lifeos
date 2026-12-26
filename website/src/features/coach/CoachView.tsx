@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   BookmarkPlus,
@@ -6,8 +6,12 @@ import {
   Copy,
   CornerDownLeft,
   Loader2,
+  Pencil,
   RotateCcw,
+  RotateCw,
   Sparkles,
+  Square,
+  X,
 } from 'lucide-react';
 import { api, type CoachContextSummaryDto } from '@/lib/api';
 import { ObsidianTile } from '@/components/ObsidianTile';
@@ -122,9 +126,16 @@ export function CoachView({ currentDate }: CoachViewProps) {
   const [contextSummary, setContextSummary] = useState<CoachContextSummaryDto | null>(null);
   const [followUps, setFollowUps] = useState<string[]>([]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [isGenerating, setIsGenerating] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Inline editing state for hovering/editing the last prompt (ChatGPT/Gemini style)
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editingDraft, setEditingDraft] = useState('');
+
   const endRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   const statusQuery = useQuery({
     queryKey: ['coach-status'],
@@ -140,29 +151,20 @@ export function CoachView({ currentDate }: CoachViewProps) {
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages.length]);
+  }, [messages.length, isGenerating]);
 
-  const chatMutation = useMutation({
-    mutationFn: api.sendCoachMessage,
-    onSuccess: (res) => {
-      setErrorMsg(null);
-      setInteractionId(res.interactionId);
-      setContextSummary(res.contextSummary);
-      setFollowUps(res.suggestedFollowUps);
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: crypto.randomUUID(),
-          role: 'assistant',
-          content: res.reply,
-          createdAt: new Date().toISOString(),
-        },
-      ]);
-    },
-    onError: (err) => {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to reach Gemini Coach.');
-    },
-  });
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
+  const lastUserMessageId = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i]?.role === 'user') return messages[i]!.id;
+    }
+    return null;
+  }, [messages]);
 
   const saveVaultMutation = useMutation({
     mutationFn: async (msg: ChatMessage) => {
@@ -187,39 +189,156 @@ export function CoachView({ currentDate }: CoachViewProps) {
     },
   });
 
-  const sendMessage = (raw: string) => {
-    const clean = raw.trim();
-    if (!clean || chatMutation.isPending) return;
+  const stopGeneration = () => {
+    if (!abortControllerRef.current) return;
+    abortControllerRef.current.abort();
+    abortControllerRef.current = null;
+    setIsGenerating(false);
+    textareaRef.current?.focus();
+  };
 
-    const historyPayload = messages.slice(-12).map((m) => ({
+  const executeChatRequest = async (opts: {
+    prompt: string;
+    priorMessages: ChatMessage[];
+    prevInteractionId: string | null;
+  }) => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    const historyPayload = opts.priorMessages.slice(-12).map((m) => ({
       role: m.role,
       content: m.content,
     }));
 
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: crypto.randomUUID(),
-        role: 'user',
-        content: clean,
-        createdAt: new Date().toISOString(),
-      },
-    ]);
-    setInput('');
+    setIsGenerating(true);
     setErrorMsg(null);
+    setFollowUps([]);
 
-    chatMutation.mutate({
-      message: clean,
-      date: currentDate,
-      history: historyPayload,
-      previousInteractionId: interactionId,
+    try {
+      const res = await api.sendCoachMessage(
+        {
+          message: opts.prompt,
+          date: currentDate,
+          history: historyPayload,
+          previousInteractionId: opts.prevInteractionId,
+        },
+        controller.signal,
+      );
+      if (abortControllerRef.current !== controller) return;
+      abortControllerRef.current = null;
+      setInteractionId(res.interactionId);
+      setContextSummary(res.contextSummary);
+      setFollowUps(res.suggestedFollowUps);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: crypto.randomUUID(),
+          role: 'assistant',
+          content: res.reply,
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+      setIsGenerating(false);
+    } catch (err) {
+      if (controller.signal.aborted) {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+          setIsGenerating(false);
+        }
+        return;
+      }
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+        setIsGenerating(false);
+        setErrorMsg(err instanceof Error ? err.message : 'Unable to reach Gemini Coach.');
+      }
+    }
+  };
+
+  const sendMessage = (raw: string) => {
+    const clean = raw.trim();
+    if (!clean || isGenerating) return;
+
+    const prior = messages;
+    const nextUserMsg: ChatMessage = {
+      id: crypto.randomUUID(),
+      role: 'user',
+      content: clean,
+      createdAt: new Date().toISOString(),
+    };
+
+    setEditingMsgId(null);
+    setMessages([...prior, nextUserMsg]);
+    setInput('');
+
+    void executeChatRequest({
+      prompt: clean,
+      priorMessages: prior,
+      prevInteractionId: interactionId,
+    });
+  };
+
+  const startEditingPrompt = (msg: ChatMessage) => {
+    setEditingMsgId(msg.id);
+    setEditingDraft(msg.content);
+  };
+
+  const cancelEditingPrompt = () => {
+    setEditingMsgId(null);
+    setEditingDraft('');
+  };
+
+  const submitEditedPrompt = (msgId: string) => {
+    const clean = editingDraft.trim();
+    if (!clean) return;
+    const idx = messages.findIndex((m) => m.id === msgId);
+    if (idx === -1) return;
+
+    const prior = messages.slice(0, idx);
+    const updatedUserMsg: ChatMessage = {
+      id: crypto.randomUUID(),
+      role: 'user',
+      content: clean,
+      createdAt: new Date().toISOString(),
+    };
+
+    setEditingMsgId(null);
+    setEditingDraft('');
+    setInteractionId(null);
+    setMessages([...prior, updatedUserMsg]);
+
+    void executeChatRequest({
+      prompt: clean,
+      priorMessages: prior,
+      prevInteractionId: null,
+    });
+  };
+
+  const retryPrompt = (msg: ChatMessage) => {
+    const idx = messages.findIndex((m) => m.id === msg.id);
+    if (idx === -1) return;
+    const prior = messages.slice(0, idx);
+    setEditingMsgId(null);
+    setInteractionId(null);
+    setMessages([...prior, msg]);
+
+    void executeChatRequest({
+      prompt: msg.content,
+      priorMessages: prior,
+      prevInteractionId: null,
     });
   };
 
   const resetChat = () => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setIsGenerating(false);
     setMessages([]);
     setInteractionId(null);
     setFollowUps([]);
+    setEditingMsgId(null);
+    setEditingDraft('');
     setErrorMsg(null);
     textareaRef.current?.focus();
   };
@@ -390,7 +509,7 @@ export function CoachView({ currentDate }: CoachViewProps) {
                 <button
                   key={prompt}
                   type="button"
-                  disabled={!isConfigured || chatMutation.isPending}
+                  disabled={!isConfigured || isGenerating}
                   onClick={() => sendMessage(prompt)}
                   className="os-snap shadow-item p-3.5 text-left cursor-pointer flex items-start justify-between gap-3 disabled:opacity-45"
                 >
@@ -410,6 +529,9 @@ export function CoachView({ currentDate }: CoachViewProps) {
           <div className="flex-1 space-y-3.5 pb-2">
             {messages.map((msg) => {
               const isUser = msg.role === 'user';
+              const isLastUser = isUser && msg.id === lastUserMessageId;
+              const isEditing = editingMsgId === msg.id;
+
               return (
                 <div
                   key={msg.id}
@@ -417,15 +539,111 @@ export function CoachView({ currentDate }: CoachViewProps) {
                 >
                   {isUser ? (
                     <div
-                      className="max-w-[85%] sm:max-w-[75%] px-4 py-3 rounded-[14px] text-[13.5px] leading-relaxed whitespace-pre-wrap"
-                      style={{
-                        background: 'var(--os-inset-active)',
-                        border: '1px solid var(--os-border-strong)',
-                        color: 'var(--os-ink)',
-                        boxShadow: 'var(--os-item-shadow)',
-                      }}
+                      className={`group flex flex-col items-end gap-1.5 max-w-[85%] sm:max-w-[75%] ${isEditing ? 'w-full' : ''}`}
                     >
-                      {msg.content}
+                      {isEditing ? (
+                        <ObsidianTile variant="raised" className="w-full p-3 space-y-2.5">
+                          <textarea
+                            value={editingDraft}
+                            onChange={(e) => setEditingDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && !e.shiftKey) {
+                                e.preventDefault();
+                                submitEditedPrompt(msg.id);
+                              } else if (e.key === 'Escape') {
+                                e.preventDefault();
+                                cancelEditingPrompt();
+                              }
+                            }}
+                            rows={2}
+                            autoFocus
+                            className="w-full resize-none bg-transparent px-3 py-2 text-[13.5px] leading-snug well focus:outline-none max-h-40"
+                            style={{ color: 'var(--os-ink)' }}
+                          />
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={cancelEditingPrompt}
+                              className="os-snap px-2.5 py-1.5 text-xs well well-interactive cursor-pointer flex items-center gap-1"
+                              style={{ color: 'var(--os-ink-muted)' }}
+                            >
+                              <X className="w-3 h-3" />
+                              <span>Cancel</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!editingDraft.trim()}
+                              onClick={() => submitEditedPrompt(msg.id)}
+                              className="os-snap chrome-btn px-3 py-1.5 text-xs font-semibold cursor-pointer flex items-center gap-1.5 disabled:opacity-45"
+                              style={{ borderRadius: 'var(--os-radius-sm)' }}
+                            >
+                              <CornerDownLeft className="w-3 h-3" />
+                              <span>Save &amp; Send</span>
+                            </button>
+                          </div>
+                        </ObsidianTile>
+                      ) : (
+                        <>
+                          <div
+                            className="px-4 py-3 rounded-[14px] text-[13.5px] leading-relaxed whitespace-pre-wrap"
+                            style={{
+                              background: 'var(--os-inset-active)',
+                              border: '1px solid var(--os-border-strong)',
+                              color: 'var(--os-ink)',
+                              boxShadow: 'var(--os-item-shadow)',
+                            }}
+                          >
+                            {msg.content}
+                          </div>
+
+                          {/* ChatGPT / Gemini style hover action bar on the last user prompt */}
+                          {isLastUser && (
+                            <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-150">
+                              <button
+                                type="button"
+                                onClick={() => void handleCopy(msg)}
+                                title="Copy prompt"
+                                className="os-snap px-2 py-1 text-[11px] well well-interactive cursor-pointer flex items-center gap-1"
+                                style={{ color: 'var(--os-ink-muted)' }}
+                              >
+                                {copiedId === msg.id ? (
+                                  <>
+                                    <Check className="w-3 h-3" style={{ color: 'var(--os-ink)' }} />
+                                    <span>Copied</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="w-3 h-3" />
+                                    <span>Copy</span>
+                                  </>
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => startEditingPrompt(msg)}
+                                title="Edit prompt"
+                                className="os-snap px-2 py-1 text-[11px] well well-interactive cursor-pointer flex items-center gap-1"
+                                style={{ color: 'var(--os-ink-muted)' }}
+                              >
+                                <Pencil className="w-3 h-3" />
+                                <span>Edit</span>
+                              </button>
+                              {!isGenerating && (
+                                <button
+                                  type="button"
+                                  onClick={() => retryPrompt(msg)}
+                                  title="Resend prompt"
+                                  className="os-snap px-2 py-1 text-[11px] well well-interactive cursor-pointer flex items-center gap-1"
+                                  style={{ color: 'var(--os-ink-muted)' }}
+                                >
+                                  <RotateCw className="w-3 h-3" />
+                                  <span>Retry</span>
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </>
+                      )}
                     </div>
                   ) : (
                     <ObsidianTile className="w-full p-4 space-y-3">
@@ -489,12 +707,23 @@ export function CoachView({ currentDate }: CoachViewProps) {
               );
             })}
 
-            {chatMutation.isPending && (
-              <ObsidianTile variant="quiet" className="p-4 flex items-center gap-3">
-                <Loader2 className="w-4 h-4 animate-spin" style={{ color: 'var(--os-ink)' }} />
-                <span className="os-mono text-xs" style={{ color: 'var(--os-ink-muted)' }}>
-                  Analyzing your Daily OS telemetry &amp; crafting response...
-                </span>
+            {isGenerating && (
+              <ObsidianTile variant="quiet" className="p-4 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" style={{ color: 'var(--os-ink)' }} />
+                  <span className="os-mono text-xs" style={{ color: 'var(--os-ink-muted)' }}>
+                    Analyzing your Daily OS telemetry &amp; crafting response...
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={stopGeneration}
+                  className="os-snap px-2.5 py-1 text-[11px] well well-interactive cursor-pointer flex items-center gap-1.5 shrink-0"
+                  style={{ color: 'var(--os-ink)', borderColor: 'var(--os-border-strong)' }}
+                >
+                  <Square className="w-2.5 h-2.5 fill-current" />
+                  <span>Stop</span>
+                </button>
               </ObsidianTile>
             )}
 
@@ -508,7 +737,7 @@ export function CoachView({ currentDate }: CoachViewProps) {
             )}
 
             {/* Follow-up suggestions */}
-            {!chatMutation.isPending && followUps.length > 0 && (
+            {!isGenerating && followUps.length > 0 && (
               <div className="flex flex-wrap gap-2 pt-1">
                 {followUps.map((prompt) => (
                   <button
@@ -534,7 +763,11 @@ export function CoachView({ currentDate }: CoachViewProps) {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                sendMessage(input);
+                if (isGenerating) {
+                  stopGeneration();
+                } else {
+                  sendMessage(input);
+                }
               }}
               className="flex items-end gap-2.5"
             >
@@ -545,28 +778,37 @@ export function CoachView({ currentDate }: CoachViewProps) {
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
-                    sendMessage(input);
+                    if (!isGenerating) sendMessage(input);
                   }
                 }}
                 rows={1}
-                disabled={!isConfigured || chatMutation.isPending}
-                placeholder="Ask your Daily OS Coach (Enter to send, Shift+Enter for new line)..."
-                className="flex-1 resize-none bg-transparent px-3 py-2 text-[13.5px] well focus:outline-none placeholder:text-[var(--os-ink-dim)] max-h-36"
+                disabled={!isConfigured}
+                aria-label="Message Daily OS Coach"
+                className="flex-1 resize-none bg-transparent px-3 py-2.5 min-h-[40px] text-[13.5px] leading-snug well focus:outline-none max-h-36"
                 style={{ color: 'var(--os-ink)' }}
               />
-              <button
-                type="submit"
-                disabled={!isConfigured || !input.trim() || chatMutation.isPending}
-                className="os-snap chrome-btn px-4 py-2.5 text-xs font-semibold cursor-pointer flex items-center gap-1.5 shrink-0 disabled:opacity-45"
-                style={{ borderRadius: 'var(--os-radius-sm)' }}
-              >
-                {chatMutation.isPending ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
+              {isGenerating ? (
+                <button
+                  type="button"
+                  onClick={stopGeneration}
+                  className="os-snap chrome-btn px-4 py-2.5 text-xs font-semibold cursor-pointer flex items-center gap-1.5 shrink-0"
+                  style={{ borderRadius: 'var(--os-radius-sm)' }}
+                  aria-label="Stop generating"
+                >
+                  <Square className="w-3 h-3 fill-current" />
+                  <span>Stop</span>
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={!isConfigured || !input.trim()}
+                  className="os-snap chrome-btn px-4 py-2.5 text-xs font-semibold cursor-pointer flex items-center gap-1.5 shrink-0 disabled:opacity-45"
+                  style={{ borderRadius: 'var(--os-radius-sm)' }}
+                >
                   <CornerDownLeft className="w-3.5 h-3.5" />
-                )}
-                <span>Send</span>
-              </button>
+                  <span>Send</span>
+                </button>
+              )}
             </form>
           </ObsidianTile>
         </div>

@@ -30,6 +30,7 @@ class CoachScreen extends StatefulWidget {
 
 class _CoachScreenState extends State<CoachScreen> {
   final _inputCtrl = TextEditingController();
+  final _editCtrl = TextEditingController();
   final _scrollCtrl = ScrollController();
   final List<_CoachMessage> _messages = [];
 
@@ -37,8 +38,10 @@ class _CoachScreenState extends State<CoachScreen> {
   CoachContextSummary? _contextSummary;
   List<String> _followUps = const [];
   String? _interactionId;
+  String? _editingMsgId;
   bool _loadingStatus = true;
   bool _sending = false;
+  int _requestSeq = 0;
   String? _error;
 
   static const _fallbackPrompts = [
@@ -56,9 +59,18 @@ class _CoachScreenState extends State<CoachScreen> {
 
   @override
   void dispose() {
+    _requestSeq++;
     _inputCtrl.dispose();
+    _editCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
+  }
+
+  String? get _lastUserMsgId {
+    for (var i = _messages.length - 1; i >= 0; i--) {
+      if (_messages[i].role == 'user') return _messages[i].id;
+    }
+    return null;
   }
 
   Future<void> _loadStatus() async {
@@ -90,13 +102,20 @@ class _CoachScreenState extends State<CoachScreen> {
     });
   }
 
-  Future<void> _send(String raw) async {
-    final clean = raw.trim();
-    if (clean.isEmpty || _sending) return;
+  void _stopGeneration() {
+    _requestSeq++;
+    setState(() {
+      _sending = false;
+    });
+  }
 
-    final history = _messages
-        .take(_messages.length)
-        .toList()
+  Future<void> _executeRequest({
+    required String prompt,
+    required List<_CoachMessage> priorMessages,
+    required String? prevInteractionId,
+  }) async {
+    final seq = ++_requestSeq;
+    final history = priorMessages
         .reversed
         .take(12)
         .toList()
@@ -105,27 +124,20 @@ class _CoachScreenState extends State<CoachScreen> {
         .toList();
 
     setState(() {
-      _messages.add(
-        _CoachMessage(
-          id: 'u-${DateTime.now().microsecondsSinceEpoch}',
-          role: 'user',
-          content: clean,
-        ),
-      );
       _sending = true;
       _error = null;
-      _inputCtrl.clear();
+      _followUps = const [];
     });
     _scrollToBottom();
 
     try {
       final res = await widget.controller.repo.sendCoachMessage(
-        message: clean,
+        message: prompt,
         date: widget.controller.currentDate,
         history: history,
-        previousInteractionId: _interactionId,
+        previousInteractionId: prevInteractionId,
       );
-      if (!mounted) return;
+      if (!mounted || seq != _requestSeq) return;
       setState(() {
         _interactionId = res.interactionId;
         _contextSummary = res.contextSummary;
@@ -141,7 +153,7 @@ class _CoachScreenState extends State<CoachScreen> {
       });
       _scrollToBottom();
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _requestSeq) return;
       setState(() {
         _sending = false;
         _error = e.toString().replaceFirst('Exception: ', '');
@@ -149,10 +161,86 @@ class _CoachScreenState extends State<CoachScreen> {
     }
   }
 
-  void _resetChat() {
+  Future<void> _send(String raw) async {
+    final clean = raw.trim();
+    if (clean.isEmpty || _sending) return;
+
+    final prior = List<_CoachMessage>.from(_messages);
     setState(() {
+      _editingMsgId = null;
+      _messages.add(
+        _CoachMessage(
+          id: 'u-${DateTime.now().microsecondsSinceEpoch}',
+          role: 'user',
+          content: clean,
+        ),
+      );
+      _inputCtrl.clear();
+    });
+
+    await _executeRequest(
+      prompt: clean,
+      priorMessages: prior,
+      prevInteractionId: _interactionId,
+    );
+  }
+
+  Future<void> _submitEditedPrompt(String msgId) async {
+    final clean = _editCtrl.text.trim();
+    if (clean.isEmpty) return;
+    final idx = _messages.indexWhere((m) => m.id == msgId);
+    if (idx == -1) return;
+
+    final prior = _messages.sublist(0, idx);
+    setState(() {
+      _editingMsgId = null;
+      _interactionId = null;
+      _messages
+        ..clear()
+        ..addAll(prior)
+        ..add(
+          _CoachMessage(
+            id: 'u-${DateTime.now().microsecondsSinceEpoch}',
+            role: 'user',
+            content: clean,
+          ),
+        );
+    });
+
+    await _executeRequest(
+      prompt: clean,
+      priorMessages: prior,
+      prevInteractionId: null,
+    );
+  }
+
+  Future<void> _retryPrompt(_CoachMessage msg) async {
+    final idx = _messages.indexWhere((m) => m.id == msg.id);
+    if (idx == -1) return;
+    final prior = _messages.sublist(0, idx);
+    setState(() {
+      _editingMsgId = null;
+      _interactionId = null;
+      _messages
+        ..clear()
+        ..addAll(prior)
+        ..add(msg);
+    });
+
+    await _executeRequest(
+      prompt: msg.content,
+      priorMessages: prior,
+      prevInteractionId: null,
+    );
+  }
+
+  void _resetChat() {
+    _requestSeq++;
+    setState(() {
+      _sending = false;
       _messages.clear();
       _interactionId = null;
+      _editingMsgId = null;
       _followUps = const [];
       _error = null;
     });
@@ -194,6 +282,7 @@ class _CoachScreenState extends State<CoachScreen> {
     final prompts = (_status?.suggestedPrompts.isNotEmpty ?? false)
         ? _status!.suggestedPrompts
         : _fallbackPrompts;
+    final lastUserId = _lastUserMsgId;
 
     return Column(
       children: [
@@ -350,24 +439,7 @@ class _CoachScreenState extends State<CoachScreen> {
               ] else ...[
                 for (final msg in _messages) ...[
                   if (msg.role == 'user')
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 460),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                          decoration: BoxDecoration(
-                            color: p.insetActive,
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: p.borderStrong),
-                          ),
-                          child: Text(
-                            msg.content,
-                            style: TextStyle(fontSize: 13.5, color: p.ink, height: 1.45),
-                          ),
-                        ),
-                      ),
-                    )
+                    _buildUserBubble(context, p, msg, isLastUser: msg.id == lastUserId)
                   else
                     ObsidianCard(
                       padding: const EdgeInsets.all(14),
@@ -445,9 +517,25 @@ class _CoachScreenState extends State<CoachScreen> {
                           ),
                         ),
                         const SizedBox(width: 10),
-                        Text(
-                          'Analyzing your Daily OS telemetry...',
-                          style: OsTheme.mono(context, size: 11.5, color: p.inkMuted),
+                        Expanded(
+                          child: Text(
+                            'Analyzing your Daily OS telemetry...',
+                            style: OsTheme.mono(context, size: 11.5, color: p.inkMuted),
+                          ),
+                        ),
+                        CarvedWell(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          radius: 8,
+                          borderColor: p.borderStrong,
+                          onTap: _stopGeneration,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.stop_rounded, size: 13, color: p.ink),
+                              const SizedBox(width: 4),
+                              Text('Stop', style: OsTheme.mono(context, size: 11, color: p.ink)),
+                            ],
+                          ),
                         ),
                       ],
                     ),
@@ -498,32 +586,163 @@ class _CoachScreenState extends State<CoachScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
                   child: TextField(
                     controller: _inputCtrl,
-                    enabled: configured && !_sending,
+                    enabled: configured,
                     minLines: 1,
                     maxLines: 4,
                     textInputAction: TextInputAction.send,
                     style: TextStyle(fontSize: 14, color: p.ink),
-                    decoration: InputDecoration(
+                    decoration: const InputDecoration(
                       border: InputBorder.none,
-                      hintText: 'Ask your Daily OS Coach...',
-                      hintStyle: TextStyle(fontSize: 14, color: p.inkDim),
                     ),
-                    onSubmitted: (v) => unawaited(_send(v)),
+                    onSubmitted: (v) {
+                      if (!_sending) unawaited(_send(v));
+                    },
                   ),
                 ),
               ),
               const SizedBox(width: 8),
-              PrimarySilverButton(
-                label: 'Send',
-                icon: Icons.arrow_upward_rounded,
-                compact: true,
-                loading: _sending,
-                onPressed: configured && !_sending ? () => unawaited(_send(_inputCtrl.text)) : null,
-              ),
+              if (_sending)
+                PrimarySilverButton(
+                  label: 'Stop',
+                  icon: Icons.stop_rounded,
+                  compact: true,
+                  onPressed: _stopGeneration,
+                )
+              else
+                PrimarySilverButton(
+                  label: 'Send',
+                  icon: Icons.arrow_upward_rounded,
+                  compact: true,
+                  onPressed: configured ? () => unawaited(_send(_inputCtrl.text)) : null,
+                ),
             ],
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildUserBubble(
+    BuildContext context,
+    OsPalette p,
+    _CoachMessage msg, {
+    required bool isLastUser,
+  }) {
+    if (_editingMsgId == msg.id) {
+      return ObsidianCard(
+        variant: ObsidianSurfaceVariant.raised,
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            CarvedWell(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              child: TextField(
+                controller: _editCtrl,
+                autofocus: true,
+                minLines: 1,
+                maxLines: 4,
+                style: TextStyle(fontSize: 13.5, color: p.ink),
+                decoration: const InputDecoration(border: InputBorder.none),
+                onSubmitted: (_) => unawaited(_submitEditedPrompt(msg.id)),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                CarvedWell(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  onTap: () => setState(() => _editingMsgId = null),
+                  child: Text('Cancel', style: OsTheme.mono(context, size: 11, color: p.inkMuted)),
+                ),
+                const SizedBox(width: 8),
+                PrimarySilverButton(
+                  label: 'Save & Send',
+                  compact: true,
+                  onPressed: () => unawaited(_submitEditedPrompt(msg.id)),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Align(
+      alignment: Alignment.centerRight,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 460),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              decoration: BoxDecoration(
+                color: p.insetActive,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: p.borderStrong),
+              ),
+              child: Text(
+                msg.content,
+                style: TextStyle(fontSize: 13.5, color: p.ink, height: 1.45),
+              ),
+            ),
+            if (isLastUser) ...[
+              const SizedBox(height: 5),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CarvedWell(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    radius: 8,
+                    onTap: () {
+                      unawaited(Clipboard.setData(ClipboardData(text: msg.content)));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Copied prompt')),
+                      );
+                    },
+                    child: Icon(Icons.copy_rounded, size: 12, color: p.inkMuted),
+                  ),
+                  const SizedBox(width: 6),
+                  CarvedWell(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    radius: 8,
+                    onTap: () {
+                      _editCtrl.text = msg.content;
+                      setState(() => _editingMsgId = msg.id);
+                    },
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.edit_outlined, size: 12, color: p.inkMuted),
+                        const SizedBox(width: 4),
+                        Text('Edit', style: OsTheme.mono(context, size: 10.5, color: p.inkMuted)),
+                      ],
+                    ),
+                  ),
+                  if (!_sending) ...[
+                    const SizedBox(width: 6),
+                    CarvedWell(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      radius: 8,
+                      onTap: () => unawaited(_retryPrompt(msg)),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.refresh_rounded, size: 12, color: p.inkMuted),
+                          const SizedBox(width: 4),
+                          Text('Retry', style: OsTheme.mono(context, size: 10.5, color: p.inkMuted)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 
