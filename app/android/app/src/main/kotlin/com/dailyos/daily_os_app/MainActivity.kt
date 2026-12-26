@@ -13,6 +13,7 @@ import android.os.Process
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.util.Calendar
 
@@ -21,11 +22,18 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val SLEEP_CHANNEL = "com.dailyos.daily_os_app/sleep_watch"
         private const val SIGNALS_CHANNEL = "com.dailyos.daily_os_app/device_signals"
+        private const val LIVE_AUDIO_CHANNEL = "com.dailyos.daily_os_app/live_audio"
+        private const val LIVE_AUDIO_EVENTS = "com.dailyos.daily_os_app/live_audio_events"
         private const val REQ_POST_NOTIFICATIONS = 4109
+        private const val REQ_RECORD_AUDIO = 4110
     }
 
     private var sleepChannel: MethodChannel? = null
     private var signalsChannel: MethodChannel? = null
+    private var liveAudioChannel: MethodChannel? = null
+    private var liveAudioEvents: EventChannel? = null
+    private val liveAudioEngine = LiveAudioEngine()
+    private var pendingAudioPermResult: MethodChannel.Result? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -142,6 +150,69 @@ class MainActivity : FlutterActivity() {
                             prefs.edit().putBoolean(ShutdownReminderReceiver.KEY_PENDING_OPEN, false).apply()
                         }
                         result.success(pending)
+                    }
+
+                    else -> result.notImplemented()
+                }
+            }
+        }
+
+        liveAudioEvents = EventChannel(flutterEngine.dartExecutor.binaryMessenger, LIVE_AUDIO_EVENTS).apply {
+            setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    liveAudioEngine.attachEventSink(events)
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    liveAudioEngine.attachEventSink(null)
+                }
+            })
+        }
+
+        liveAudioChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, LIVE_AUDIO_CHANNEL).apply {
+            setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "requestMicPermission" -> {
+                        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                            result.success(true)
+                        } else {
+                            pendingAudioPermResult?.success(false)
+                            pendingAudioPermResult = result
+                            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_RECORD_AUDIO)
+                        }
+                    }
+
+                    "start" -> {
+                        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                            result.error("PERMISSION_DENIED", "Microphone permission is required.", null)
+                        } else {
+                            val ok = liveAudioEngine.start()
+                            result.success(ok)
+                        }
+                    }
+
+                    "setMuted" -> {
+                        val isMuted = call.argument<Boolean>("muted") ?: false
+                        liveAudioEngine.setMuted(isMuted)
+                        result.success(true)
+                    }
+
+                    "writePlaybackPcm" -> {
+                        val pcm = call.argument<ByteArray>("pcm")
+                        if (pcm != null) {
+                            liveAudioEngine.writePlaybackPcm(pcm)
+                        }
+                        result.success(true)
+                    }
+
+                    "clearPlayback" -> {
+                        liveAudioEngine.clearPlayback()
+                        result.success(true)
+                    }
+
+                    "stop" -> {
+                        liveAudioEngine.stop()
+                        result.success(true)
                     }
 
                     else -> result.notImplemented()
@@ -358,12 +429,23 @@ class MainActivity : FlutterActivity() {
         )
     }
 
+    override fun onDestroy() {
+        liveAudioEngine.stop()
+        super.onDestroy()
+    }
+
     override fun onRequestPermissionsResult(
         requestCode: Int,
         permissions: Array<out String>,
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_RECORD_AUDIO) {
+            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            pendingAudioPermResult?.success(granted)
+            pendingAudioPermResult = null
+            return
+        }
         if (requestCode == REQ_POST_NOTIFICATIONS &&
             grantResults.isNotEmpty() &&
             grantResults[0] == PackageManager.PERMISSION_GRANTED

@@ -2,20 +2,26 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../data/models/daily_os_models.dart';
+import '../../../data/services/gemini_live_service.dart';
 import '../../core/app_controller.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import 'live_talk_panel.dart';
 
 class _CoachMessage {
   _CoachMessage({
     required this.id,
     required this.role,
     required this.content,
+    this.isVoice = false,
+    this.actions = const [],
   });
 
   final String id;
   final String role; // 'user' | 'assistant'
   final String content;
+  final bool isVoice;
+  final List<CoachActionItem> actions;
   bool savedToVault = false;
 }
 
@@ -41,6 +47,7 @@ class _CoachScreenState extends State<CoachScreen> {
   String? _editingMsgId;
   bool _loadingStatus = true;
   bool _sending = false;
+  bool _liveTalkOpen = false;
   int _requestSeq = 0;
   String? _error;
 
@@ -75,7 +82,10 @@ class _CoachScreenState extends State<CoachScreen> {
 
   Future<void> _loadStatus() async {
     try {
-      final status = await widget.controller.repo.getCoachStatus();
+      final status = await widget.controller.repo.getCoachStatus(
+        date: widget.controller.currentDate,
+        warm: true,
+      );
       if (!mounted) return;
       setState(() {
         _status = status;
@@ -88,6 +98,24 @@ class _CoachScreenState extends State<CoachScreen> {
         _error = e.toString().replaceFirst('Exception: ', '');
       });
     }
+  }
+
+  void _commitLiveTurns(List<LiveVoiceTurn> turns) {
+    if (turns.isEmpty || !mounted) return;
+    setState(() {
+      _interactionId = null;
+      for (final t in turns) {
+        _messages.add(
+          _CoachMessage(
+            id: t.id,
+            role: t.role,
+            content: t.text,
+            isVoice: true,
+          ),
+        );
+      }
+    });
+    _scrollToBottom();
   }
 
   void _scrollToBottom() {
@@ -138,6 +166,12 @@ class _CoachScreenState extends State<CoachScreen> {
         previousInteractionId: prevInteractionId,
       );
       if (!mounted || seq != _requestSeq) return;
+      final visibleActions = res.actions
+          .where((a) => a.tool != 'list_tasks' && a.tool != 'get_daily_os_details')
+          .toList();
+      if (res.mutatedTasks) {
+        widget.controller.bumpRevision();
+      }
       setState(() {
         _interactionId = res.interactionId;
         _contextSummary = res.contextSummary;
@@ -147,6 +181,7 @@ class _CoachScreenState extends State<CoachScreen> {
             id: 'a-${DateTime.now().microsecondsSinceEpoch}',
             role: 'assistant',
             content: res.reply,
+            actions: visibleActions,
           ),
         );
         _sending = false;
@@ -335,6 +370,33 @@ class _CoachScreenState extends State<CoachScreen> {
                   ],
                 ),
               ),
+              if (configured) ...[
+                if (_liveTalkOpen)
+                  CarvedWell(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    borderColor: p.borderStrong,
+                    onTap: () => setState(() => _liveTalkOpen = false),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.graphic_eq_rounded, size: 14, color: p.ink),
+                        const SizedBox(width: 5),
+                        Text('Close', style: OsTheme.mono(context, size: 11, color: p.ink)),
+                      ],
+                    ),
+                  )
+                else
+                  PrimarySilverButton(
+                    label: 'Live',
+                    icon: Icons.graphic_eq_rounded,
+                    compact: true,
+                    onPressed: () {
+                      if (_sending) _stopGeneration();
+                      setState(() => _liveTalkOpen = true);
+                    },
+                  ),
+                const SizedBox(width: 6),
+              ],
               if (_messages.isNotEmpty)
                 CarvedWell(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -399,7 +461,32 @@ class _CoachScreenState extends State<CoachScreen> {
                 const SizedBox(height: 14),
               ],
 
-              if (_messages.isEmpty) ...[
+              if (_liveTalkOpen && configured) ...[
+                LiveTalkPanel(
+                  controller: widget.controller,
+                  liveModel: (_status?.liveModel.isNotEmpty ?? false)
+                      ? _status!.liveModel
+                      : 'gemini-4-live',
+                  availableVoices: _status?.liveVoices ?? CoachStatus.defaultVoices,
+                  chatHistory: _messages
+                      .reversed
+                      .take(4)
+                      .toList()
+                      .reversed
+                      .map((m) => {'role': m.role, 'content': m.content})
+                      .toList(),
+                  onContextSynced: (summary) {
+                    if (mounted) setState(() => _contextSummary = summary);
+                  },
+                  onTranscriptCommit: _commitLiveTurns,
+                  onClose: () {
+                    if (mounted) setState(() => _liveTalkOpen = false);
+                  },
+                ),
+                const SizedBox(height: 14),
+              ],
+
+              if (_messages.isEmpty && !_liveTalkOpen) ...[
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   child: Column(
@@ -450,7 +537,9 @@ class _CoachScreenState extends State<CoachScreen> {
                             children: [
                               Icon(Icons.auto_awesome_rounded, size: 14, color: p.ink),
                               const SizedBox(width: 6),
-                              const SectionMonoLabel('Gemini Coach'),
+                              SectionMonoLabel(
+                                msg.isVoice ? 'Gemini Coach · Live Voice' : 'Gemini Coach',
+                              ),
                               const Spacer(),
                               CarvedWell(
                                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -492,6 +581,40 @@ class _CoachScreenState extends State<CoachScreen> {
                               ),
                             ],
                           ),
+                          if (msg.actions.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                for (final act in msg.actions)
+                                  CarvedWell(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                    radius: 7,
+                                    borderColor: act.ok ? p.borderStrong : null,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.check_circle_outline_rounded,
+                                          size: 12,
+                                          color: act.ok ? p.ink : p.inkMuted,
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          act.summary,
+                                          style: OsTheme.mono(
+                                            context,
+                                            size: 10.5,
+                                            color: act.ok ? p.ink : p.inkMuted,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ],
                           const SizedBox(height: 10),
                           SelectableText(
                             msg.content,
@@ -604,6 +727,19 @@ class _CoachScreenState extends State<CoachScreen> {
                 ),
               ),
               const SizedBox(width: 8),
+              if (!_sending && configured) ...[
+                CarvedWell(
+                  padding: const EdgeInsets.all(10),
+                  borderColor: _liveTalkOpen ? p.borderStrong : null,
+                  onTap: () => setState(() => _liveTalkOpen = !_liveTalkOpen),
+                  child: Icon(
+                    Icons.mic_rounded,
+                    size: 18,
+                    color: _liveTalkOpen ? p.ink : p.inkSecondary,
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
               if (_sending)
                 PrimarySilverButton(
                   label: 'Stop',

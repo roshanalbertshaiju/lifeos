@@ -44,6 +44,7 @@ class _TodayScreenState extends State<TodayScreen> {
 
   final Set<String> _collapsedGroups = {};
   bool _showRestHabits = false;
+  bool _managingHabits = false;
   String? _dismissedBriefDate;
   bool _reflectionOpen = false;
   String _saveState = 'Saved';
@@ -379,9 +380,68 @@ class _TodayScreenState extends State<TodayScreen> {
     }
   }
 
+  Future<void> _deleteHabit(HabitWithLog h) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Remove Habit', style: OsTheme.display(ctx, size: 16)),
+        content: Text(
+          'Remove "${h.name}" from Habit Stacks? Past completion history and heatmaps stay intact.',
+          style: TextStyle(fontSize: 13, color: OsPalette.of(ctx).inkSecondary),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          PrimarySilverButton(
+            label: 'Remove',
+            compact: true,
+            onPressed: () => Navigator.pop(ctx, true),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    final prev = _data;
+    if (prev != null) {
+      final updated = prev.copyWith(
+        habits: prev.habits.where((item) => item.id != h.id).toList(),
+      );
+      setState(() => _data = updated);
+      widget.controller.repo.putMemoryToday(updated);
+    }
+
+    try {
+      await widget.controller.repo.deleteHabit(h.id);
+      widget.controller.bumpRevision();
+    } catch (e) {
+      if (mounted && prev != null) {
+        setState(() => _data = prev);
+        widget.controller.repo.putMemoryToday(prev);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to remove habit: $e')),
+        );
+      }
+    }
+  }
+
   Future<void> _showAddHabitDialog() async {
+    final existingGroups = <String>[
+      for (final h in (_data?.habits ?? const <HabitWithLog>[]))
+        if (h.groupName.trim().isNotEmpty) h.groupName.trim(),
+      'Supplements',
+      'Morning',
+      'Core',
+      'Daily',
+    ];
+    final quickGroups = <String>[];
+    for (final g in existingGroups) {
+      if (!quickGroups.any((x) => x.toLowerCase() == g.toLowerCase())) {
+        quickGroups.add(g);
+      }
+    }
+
     final nameCtrl = TextEditingController();
-    final groupCtrl = TextEditingController(text: 'Daily');
+    final groupCtrl = TextEditingController(text: 'Supplements');
     final targetCtrl = TextEditingController(text: '1');
     final unitCtrl = TextEditingController();
     var type = 'binary';
@@ -389,75 +449,108 @@ class _TodayScreenState extends State<TodayScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModal) => AlertDialog(
-          title: Text('New Habit', style: OsTheme.display(ctx, size: 16)),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              CarvedWell(
-                child: TextField(
-                  controller: nameCtrl,
-                  autofocus: true,
-                  decoration: const InputDecoration(
-                    border: InputBorder.none,
-                    isDense: true,
-                    hintText: 'Habit name (e.g., Cold shower)',
-                  ),
-                ),
-              ),
-              const SizedBox(height: 8),
-              CarvedWell(
-                child: TextField(
-                  controller: groupCtrl,
-                  decoration: const InputDecoration(
-                    border: InputBorder.none,
-                    isDense: true,
-                    hintText: 'Group (Morning, Daily...)',
-                  ),
-                ),
-              ),
-              const SizedBox(height: 8),
-              DropdownButtonFormField<String>(
-                initialValue: type,
-                decoration: const InputDecoration(border: InputBorder.none, isDense: true),
-                items: const [
-                  DropdownMenuItem(value: 'binary', child: Text('1-Tap Check')),
-                  DropdownMenuItem(value: 'numeric', child: Text('Numeric Counter')),
-                ],
-                onChanged: (v) => setModal(() => type = v ?? 'binary'),
-              ),
-              if (type == 'numeric') ...[
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: CarvedWell(
-                        child: TextField(
-                          controller: targetCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(border: InputBorder.none, isDense: true, hintText: 'Target'),
-                        ),
+        builder: (ctx, setModal) {
+          final p = OsPalette.of(ctx);
+          return AlertDialog(
+            title: Text('New Habit / Supplement', style: OsTheme.display(ctx, size: 16)),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  CarvedWell(
+                    child: TextField(
+                      controller: nameCtrl,
+                      autofocus: true,
+                      decoration: const InputDecoration(
+                        border: InputBorder.none,
+                        isDense: true,
+                        hintText: 'Name (e.g., Omega-3 2g, Cold shower)',
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: CarvedWell(
-                        child: TextField(
-                          controller: unitCtrl,
-                          decoration: const InputDecoration(border: InputBorder.none, isDense: true, hintText: 'Unit (m, L)'),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final g in quickGroups)
+                        CarvedWell(
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                          radius: 8,
+                          borderColor: groupCtrl.text.trim().toLowerCase() == g.toLowerCase()
+                              ? p.borderStrong
+                              : null,
+                          onTap: () => setModal(() => groupCtrl.text = g),
+                          child: Text(
+                            g,
+                            style: OsTheme.mono(
+                              ctx,
+                              size: 11,
+                              color: groupCtrl.text.trim().toLowerCase() == g.toLowerCase()
+                                  ? p.ink
+                                  : p.inkMuted,
+                            ),
+                          ),
                         ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  CarvedWell(
+                    child: TextField(
+                      controller: groupCtrl,
+                      onChanged: (_) => setModal(() {}),
+                      decoration: const InputDecoration(
+                        border: InputBorder.none,
+                        isDense: true,
+                        hintText: 'Or type custom group',
                       ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    initialValue: type,
+                    decoration: const InputDecoration(border: InputBorder.none, isDense: true),
+                    items: const [
+                      DropdownMenuItem(value: 'binary', child: Text('1-Tap Check')),
+                      DropdownMenuItem(value: 'numeric', child: Text('Numeric Counter')),
+                    ],
+                    onChanged: (v) => setModal(() => type = v ?? 'binary'),
+                  ),
+                  if (type == 'numeric') ...[
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: CarvedWell(
+                            child: TextField(
+                              controller: targetCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(border: InputBorder.none, isDense: true, hintText: 'Target'),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: CarvedWell(
+                            child: TextField(
+                              controller: unitCtrl,
+                              decoration: const InputDecoration(border: InputBorder.none, isDense: true, hintText: 'Unit (m, L, caps)'),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
-                ),
-              ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+              PrimarySilverButton(label: 'Save', compact: true, onPressed: () => Navigator.pop(ctx, true)),
             ],
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            PrimarySilverButton(label: 'Save', compact: true, onPressed: () => Navigator.pop(ctx, true)),
-          ],
-        ),
+          );
+        },
       ),
     );
 
@@ -1997,17 +2090,48 @@ class _TodayScreenState extends State<TodayScreen> {
                   ),
                 ],
               ),
-              CarvedWell(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                onTap: _showAddHabitDialog,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.add_rounded, size: 14, color: p.inkMuted),
-                    const SizedBox(width: 4),
-                    Text('Add', style: TextStyle(fontSize: 12, color: p.inkMuted)),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (data.habits.isNotEmpty) ...[
+                    CarvedWell(
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                      borderColor: _managingHabits ? p.borderStrong : null,
+                      onTap: () => setState(() => _managingHabits = !_managingHabits),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            _managingHabits ? Icons.check_rounded : Icons.tune_rounded,
+                            size: 13,
+                            color: _managingHabits ? p.ink : p.inkMuted,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            _managingHabits ? 'Done' : 'Edit',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: _managingHabits ? p.ink : p.inkMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 6),
                   ],
-                ),
+                  CarvedWell(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    onTap: _showAddHabitDialog,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.add_rounded, size: 14, color: p.inkMuted),
+                        const SizedBox(width: 4),
+                        Text('Add', style: TextStyle(fontSize: 12, color: p.inkMuted)),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -2132,7 +2256,7 @@ class _TodayScreenState extends State<TodayScreen> {
     final card = ShadowRowCard(
       settled: isDone,
       padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
-      onTap: () => _tapHabit(h),
+      onTap: _managingHabits ? () => unawaited(_deleteHabit(h)) : () => _tapHabit(h),
       child: Column(
         children: [
           Row(
@@ -2150,28 +2274,45 @@ class _TodayScreenState extends State<TodayScreen> {
                   ),
                 ),
               ),
-              if (h.streak >= 2) ...[
+              if (_managingHabits)
                 CarvedWell(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  radius: 7,
+                  borderColor: p.borderStrong,
+                  onTap: () => unawaited(_deleteHabit(h)),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.local_fire_department_rounded, size: 10, color: p.inkSecondary),
-                      const SizedBox(width: 2),
-                      Text('${h.streak}d', style: OsTheme.mono(context, size: 9.5, color: p.inkSecondary)),
+                      Icon(Icons.delete_outline_rounded, size: 13, color: p.ink),
+                      const SizedBox(width: 4),
+                      Text('Remove', style: OsTheme.mono(context, size: 10, color: p.ink)),
                     ],
                   ),
+                )
+              else ...[
+                if (h.streak >= 2) ...[
+                  CarvedWell(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.local_fire_department_rounded, size: 10, color: p.inkSecondary),
+                        const SizedBox(width: 2),
+                        Text('${h.streak}d', style: OsTheme.mono(context, size: 9.5, color: p.inkSecondary)),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                Text(
+                  rightLabel,
+                  style: OsTheme.mono(
+                    context,
+                    size: 11,
+                    color: isDone ? p.inkDim : (pct > 0 ? p.inkSecondary : p.inkMuted),
+                  ),
                 ),
-                const SizedBox(width: 6),
               ],
-              Text(
-                rightLabel,
-                style: OsTheme.mono(
-                  context,
-                  size: 11,
-                  color: isDone ? p.inkDim : (pct > 0 ? p.inkSecondary : p.inkMuted),
-                ),
-              ),
             ],
           ),
           if (h.type == 'numeric') ...[

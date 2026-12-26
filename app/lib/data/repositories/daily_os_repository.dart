@@ -438,6 +438,10 @@ class DailyOsRepository {
     await _api.postJson('/habits', payload);
   }
 
+  Future<void> deleteHabit(String habitId) async {
+    await _sendOrQueue('DELETE', '/habits/$habitId');
+  }
+
   Future<({List<TaskItem> tasks, List<String> lists})> getTasks() async {
     final json = await _api.getJson('/tasks');
     return (
@@ -636,8 +640,14 @@ class DailyOsRepository {
     return DayDossierPayload.fromJson(json);
   }
 
-  Future<CoachStatus> getCoachStatus() async {
-    final json = await _api.getJson('/coach/status');
+  Future<CoachStatus> getCoachStatus({String? date, bool warm = false}) async {
+    final params = <String>[];
+    if (date != null && date.isNotEmpty) {
+      params.add('date=${Uri.encodeQueryComponent(date)}');
+    }
+    if (warm) params.add('warm=1');
+    final qs = params.isEmpty ? '' : '?${params.join('&')}';
+    final json = await _api.getJson('/coach/status$qs');
     return CoachStatus.fromJson(json);
   }
 
@@ -658,5 +668,39 @@ class DailyOsRepository {
       timeout: const Duration(seconds: 90),
     );
     return CoachChatReply.fromJson(json);
+  }
+
+  Future<CoachLiveToken> createCoachLiveToken({
+    String? date,
+    String voice = 'Kore',
+    List<Map<String, String>> history = const [],
+  }) async {
+    final json = await _api.postJson(
+      '/coach/live/token',
+      {
+        'date': ?date,
+        'voice': voice,
+        if (history.isNotEmpty) 'history': history,
+      },
+      timeout: const Duration(seconds: 20),
+    );
+    return CoachLiveToken.fromJson(json);
+  }
+
+  Future<CoachToolResult> executeCoachTool({
+    required String name,
+    Map<String, dynamic> args = const {},
+    String? date,
+  }) async {
+    final json = await _api.postJson(
+      '/coach/tools/execute',
+      {
+        'name': name,
+        'args': args,
+        'date': ?date,
+      },
+      timeout: const Duration(seconds: 15),
+    );
+    return CoachToolResult.fromJson(json);
   }
 }
