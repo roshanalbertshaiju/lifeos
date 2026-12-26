@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../data/repositories/daily_os_repository.dart';
+import '../../data/services/device_signals_bridge.dart';
 import '../../data/services/supabase_config.dart';
 import 'sleep_controller.dart';
 
@@ -32,6 +33,7 @@ class FocusTimerController extends ChangeNotifier {
   String get mode => _mode;
   int get targetSec => _targetSec;
   String get label => _label;
+  String? get taskId => _taskId;
   bool get logging => _logging;
 
   int get elapsedSec {
@@ -95,19 +97,23 @@ class FocusTimerController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> logSession() async {
+  Future<void> logSession({bool markTaskDone = false}) async {
     if (_logging) return;
     final mins = (elapsedSec / 60).round().clamp(1, 600);
+    final linkedTaskId = _taskId;
     _logging = true;
     notifyListeners();
     try {
       await repo.createFocusSession({
-        'taskId': _taskId,
+        'taskId': linkedTaskId,
         'projectId': _projectId,
         'durationMins': mins,
         'mode': _mode,
         'note': _label,
       });
+      if (markTaskDone && linkedTaskId != null) {
+        await repo.updateTask(linkedTaskId, {'status': 'done'});
+      }
       discard();
       onSessionLogged();
     } finally {
@@ -154,11 +160,33 @@ class AppController extends ChangeNotifier {
   static const _prefApiUrl = 'daily_os_api_url';
   static const _prefAuthMode = 'daily_os_auth_mode';
   static const _prefDriver = 'daily_os_driver';
+  static const _prefShutdownReminder = 'daily_os_shutdown_reminder_enabled';
+  static const _prefShutdownHour = 'daily_os_shutdown_reminder_hour';
+  static const _prefShutdownMinute = 'daily_os_shutdown_reminder_minute';
+  static const _prefAutoScreenTime = 'daily_os_auto_screen_time';
+  static const _prefLastWaterCup = 'daily_os_last_water_cup_ml';
 
   final DailyOsRepository repo;
   final bool supabaseEnabled;
   late final FocusTimerController focusTimer;
   late final SleepSessionController sleep;
+  final DeviceSignalsBridge signals = DeviceSignalsBridge();
+
+  bool _shutdownReminderEnabled = false;
+  int _shutdownReminderHour = 21;
+  int _shutdownReminderMinute = 30;
+  bool _autoScreenTimeEnabled = true;
+  bool _hasUsageAccess = false;
+  int _quickWaterCupMl = 250;
+  int _shutdownPromptTick = 0;
+
+  bool get shutdownReminderEnabled => _shutdownReminderEnabled;
+  int get shutdownReminderHour => _shutdownReminderHour;
+  int get shutdownReminderMinute => _shutdownReminderMinute;
+  bool get autoScreenTimeEnabled => _autoScreenTimeEnabled;
+  bool get hasUsageAccess => _hasUsageAccess;
+  int get quickWaterCupMl => _quickWaterCupMl;
+  int get shutdownPromptTick => _shutdownPromptTick;
 
   /// Narrow notifier for MaterialApp root (theme / boot / sign-in gate only).
   final ValueNotifier<({bool initialized, ThemeMode themeMode, bool requiresSignIn})> appShellState =
@@ -178,11 +206,13 @@ class AppController extends ChangeNotifier {
   String _authMode = 'supabase';
   bool _isConnected = false;
   bool _initialized = false;
+  int _pendingOutboxCount = 0;
 
   String get healthDriver => _healthDriver;
   String get authMode => _authMode;
   bool get isConnected => _isConnected;
   bool get initialized => _initialized;
+  int get pendingOutboxCount => _pendingOutboxCount;
 
   Session? _session;
   String? _lastUserId;
@@ -243,6 +273,30 @@ class AppController extends ChangeNotifier {
     if (savedDriver != null && savedDriver.isNotEmpty) {
       _healthDriver = savedDriver;
     }
+    _shutdownReminderEnabled = prefs.getBool(_prefShutdownReminder) ?? false;
+    _shutdownReminderHour = prefs.getInt(_prefShutdownHour) ?? 21;
+    _shutdownReminderMinute = prefs.getInt(_prefShutdownMinute) ?? 30;
+    _autoScreenTimeEnabled = prefs.getBool(_prefAutoScreenTime) ?? true;
+    _quickWaterCupMl = (prefs.getInt(_prefLastWaterCup) ?? 250).clamp(50, 1500);
+
+    signals.setShutdownTapHandler(() {
+      _shutdownPromptTick++;
+      notifyListeners();
+    });
+    _hasUsageAccess = await signals.hasUsageAccess();
+    if (await signals.consumePendingOpenShutdown()) {
+      _shutdownPromptTick++;
+    }
+    // Re-arm daily evening Shutdown alarm on app start so phone reboots never silently drop it
+    if (_shutdownReminderEnabled) {
+      unawaited(
+        signals.scheduleShutdownReminder(
+          enabled: true,
+          hour: _shutdownReminderHour,
+          minute: _shutdownReminderMinute,
+        ),
+      );
+    }
 
     if (supabaseEnabled) {
       final auth = Supabase.instance.client.auth;
@@ -259,31 +313,61 @@ class AppController extends ChangeNotifier {
           _revision++;
           notifyListeners();
         }
+        if (_session != null) {
+          unawaited(flushOutboxIfNeeded());
+        }
       });
     }
 
     await sleep.init();
 
     // Boot immediately from local prefs/session without blocking on network /health
+    _pendingOutboxCount = await repo.getPendingOutboxCount();
     _initialized = true;
     _syncAppShellState();
     notifyListeners();
 
-    // Refresh server health silently in the background
+    // Refresh server health & flush any pending offline mutations silently in the background
     unawaited(checkHealth());
+  }
+
+  Future<void> flushOutboxIfNeeded() async {
+    final res = await repo.flushOfflineOutbox();
+    final changed = res.remaining != _pendingOutboxCount || res.synced > 0;
+    _pendingOutboxCount = res.remaining;
+    if (res.synced > 0) {
+      _revision++;
+    }
+    if (changed) notifyListeners();
+  }
+
+  Future<void> onAppResumed() async {
+    syncLogicalTodayIfStale();
+    unawaited(refreshUsageAccess());
+    await checkHealth();
   }
 
   Future<void> checkHealth() async {
     try {
       final h = await repo.getHealth();
-      _isConnected = h.ok;
+      _isConnected = h.ok && h.dbReachable;
       _healthDriver = h.driver;
       _authMode = h.authMode;
       final prefs = await SharedPreferences.getInstance();
       unawaited(prefs.setString(_prefAuthMode, _authMode));
       unawaited(prefs.setString(_prefDriver, _healthDriver));
+      if (_isConnected && !requiresSignIn) {
+        final flushed = await repo.flushOfflineOutbox();
+        _pendingOutboxCount = flushed.remaining;
+        if (flushed.synced > 0) {
+          _revision++;
+        }
+      } else {
+        _pendingOutboxCount = await repo.getPendingOutboxCount();
+      }
     } catch (_) {
       _isConnected = false;
+      _pendingOutboxCount = await repo.getPendingOutboxCount();
       final url = repo.client.baseUrl;
       final isLocal =
           url.contains('localhost') || url.contains('127.0.0.1') || url.contains('10.0.2.2');
@@ -302,6 +386,7 @@ class AppController extends ChangeNotifier {
     _session = res.session;
     _lastUserId = _session?.user.id;
     _syncAppShellState();
+    unawaited(flushOutboxIfNeeded());
     bumpRevision();
   }
 
@@ -324,7 +409,8 @@ class AppController extends ChangeNotifier {
     await Supabase.instance.client.auth.signOut();
     _session = null;
     _lastUserId = null;
-    await repo.clearLocalCache();
+    _pendingOutboxCount = 0;
+    await repo.clearLocalCache(includeOutbox: true);
     await sleep.clearLocalOnly();
     _syncAppShellState();
     bumpRevision();
@@ -349,6 +435,74 @@ class AppController extends ChangeNotifier {
 
   void toggleTheme() {
     unawaited(setThemeMode(_themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark));
+  }
+
+  Future<void> setQuickWaterCupMl(int ml) async {
+    final clamped = ml.clamp(50, 1500);
+    if (_quickWaterCupMl == clamped) return;
+    _quickWaterCupMl = clamped;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_prefLastWaterCup, clamped);
+  }
+
+  Future<void> setShutdownReminder({
+    required bool enabled,
+    int? hour,
+    int? minute,
+    int dayResetHour = 4,
+  }) async {
+    _shutdownReminderEnabled = enabled;
+    if (hour != null) _shutdownReminderHour = hour.clamp(0, 23);
+    if (minute != null) _shutdownReminderMinute = minute.clamp(0, 59);
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_prefShutdownReminder, _shutdownReminderEnabled);
+    await prefs.setInt(_prefShutdownHour, _shutdownReminderHour);
+    await prefs.setInt(_prefShutdownMinute, _shutdownReminderMinute);
+    await signals.scheduleShutdownReminder(
+      enabled: _shutdownReminderEnabled,
+      hour: _shutdownReminderHour,
+      minute: _shutdownReminderMinute,
+      dayResetHour: dayResetHour,
+    );
+  }
+
+  Future<void> setAutoScreenTimeEnabled(bool enabled) async {
+    _autoScreenTimeEnabled = enabled;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_prefAutoScreenTime, enabled);
+  }
+
+  Future<bool> refreshUsageAccess() async {
+    final granted = await signals.hasUsageAccess();
+    if (granted != _hasUsageAccess) {
+      _hasUsageAccess = granted;
+      notifyListeners();
+    }
+    return granted;
+  }
+
+  /// Queries Android UsageStatsManager for today's screen time when granted & enabled.
+  /// Returns the synced minutes if updated, or null if skipped/unavailable.
+  Future<int?> syncNativeScreenTime({
+    required String date,
+    required int? currentLoggedMins,
+    int dayResetHour = 4,
+  }) async {
+    if (!signals.isAndroid || !_autoScreenTimeEnabled) return null;
+    final granted = await refreshUsageAccess();
+    if (!granted) return null;
+    final mins = await signals.getTodayScreenTimeMins(dayResetHour: dayResetHour);
+    if (mins == null || mins <= 0) return null;
+    if (currentLoggedMins != null && mins <= currentLoggedMins) return currentLoggedMins;
+    try {
+      await repo.upsertDailyLog(date, {'phoneMinsManual': mins});
+      return mins;
+    } catch (_) {
+      return null;
+    }
   }
 
   void setDate(String nextDate) {
@@ -391,14 +545,17 @@ class AppController extends ChangeNotifier {
 
   void toggleFocusPause() => focusTimer.togglePause();
   void toggleFocusMode() => focusTimer.toggleMode();
-  Future<void> logFocusSession() => focusTimer.logSession();
+  Future<void> logFocusSession({bool markTaskDone = false}) =>
+      focusTimer.logSession(markTaskDone: markTaskDone);
   void discardFocus() => focusTimer.discard();
 
   @override
   void dispose() {
+    signals.setShutdownTapHandler(null);
     _authSub?.cancel();
     focusTimer.dispose();
     sleep.dispose();
+    repo.client.close();
     appShellState.dispose();
     super.dispose();
   }

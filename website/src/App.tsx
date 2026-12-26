@@ -98,10 +98,6 @@ export function App() {
     staleTime: 5 * 60_000,
   });
 
-  if (healthQuery.data) {
-    saveCachedRuntimeConfig(healthQuery.data);
-  }
-
   const supabase = getSupabaseBrowserClient();
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(() => !supabase && Boolean(initialHealthConfig));
@@ -146,7 +142,24 @@ export function App() {
     void queryClient.invalidateQueries();
   }, [queryClient]);
 
-  const { isOnline, pendingCount, isSyncing } = useOfflineSync(getAccessToken, handleSynced);
+  const { isOnline, pendingCount, isSyncing, flushNow } = useOfflineSync(
+    getAccessToken,
+    handleSynced,
+  );
+
+  // Flush any 401-paused offline writes once when an authenticated session activates
+  const flushedForUserRef = useRef<string | null>(null);
+  useEffect(() => {
+    const uid = session?.user.id ?? null;
+    if (!uid) {
+      flushedForUserRef.current = null;
+      return;
+    }
+    if (isOnline && flushedForUserRef.current !== uid) {
+      flushedForUserRef.current = uid;
+      void flushNow();
+    }
+  }, [session?.user.id, isOnline, flushNow]);
 
   const requiresAuth = healthQuery.data?.authMode === 'supabase';
   const canQuery = authReady && !healthQuery.isLoading && (!requiresAuth || Boolean(session));
@@ -227,6 +240,33 @@ export function App() {
       <div className="black-metal-canvas min-h-screen flex items-center justify-center">
         <div className="os-mono text-xs" style={{ color: 'var(--os-ink-dim)' }}>
           Initializing Daily OS...
+        </div>
+      </div>
+    );
+  }
+
+  if (!healthQuery.data && healthQuery.isError) {
+    return (
+      <div className="black-metal-canvas min-h-screen flex items-center justify-center p-4">
+        <div
+          className="w-full max-w-sm p-6 rounded-2xl well space-y-3 text-center"
+          style={{ borderColor: 'var(--os-border-strong)' }}
+        >
+          <h1 className="os-display text-lg" style={{ color: 'var(--os-ink)' }}>
+            Unable to reach Daily OS API
+          </h1>
+          <p className="os-mono text-xs" style={{ color: 'var(--os-ink-muted)' }}>
+            {healthQuery.error instanceof Error
+              ? healthQuery.error.message
+              : 'Check your network or API server connection.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => void healthQuery.refetch()}
+            className="os-snap chrome-btn px-4 py-2 rounded-[10px] text-xs font-semibold cursor-pointer"
+          >
+            Retry Connection
+          </button>
         </div>
       </div>
     );

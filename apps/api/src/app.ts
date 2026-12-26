@@ -21,10 +21,36 @@ import { coachRoutes } from './routes/coach.js';
 
 export const app = new Hono<{ Variables: AuthVariables }>().basePath('/api');
 
+function resolveCorsOrigin(origin: string): string | undefined {
+  if (!origin) return '*';
+  if (process.env.NODE_ENV !== 'production') {
+    return origin;
+  }
+
+  const configured = new Set<string>([
+    'https://lifeos-six-gules-58.vercel.app',
+    ...(process.env.ALLOWED_ORIGINS || '')
+      .split(',')
+      .map((s) => s.trim().replace(/\/+$/, ''))
+      .filter(Boolean),
+  ]);
+  if (process.env.VERCEL_URL) {
+    configured.add(`https://${process.env.VERCEL_URL.replace(/^https?:\/\//, '')}`);
+  }
+  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
+    configured.add(
+      `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL.replace(/^https?:\/\//, '')}`,
+    );
+  }
+
+  const normalized = origin.replace(/\/+$/, '');
+  return configured.has(normalized) ? origin : undefined;
+}
+
 app.use(
   '*',
   cors({
-    origin: (origin) => origin || '*',
+    origin: (origin) => resolveCorsOrigin(origin),
     allowHeaders: ['Content-Type', 'Authorization'],
     allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   }),

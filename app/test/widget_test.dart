@@ -1,13 +1,18 @@
 import 'package:daily_os_app/data/models/daily_os_models.dart';
 import 'package:daily_os_app/data/repositories/daily_os_repository.dart';
 import 'package:daily_os_app/data/services/api_client.dart';
+import 'package:daily_os_app/data/services/offline_outbox.dart';
 import 'package:daily_os_app/ui/core/app_controller.dart';
 import 'package:daily_os_app/ui/core/theme.dart';
 import 'package:daily_os_app/ui/core/widgets.dart';
 import 'package:daily_os_app/ui/features/insights/monochrome_charts.dart';
 import 'package:daily_os_app/ui/features/sleep/sleep_sheets.dart';
+import 'package:daily_os_app/ui/features/today/focus_zen_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('Daily OS domain & serialization', () {
@@ -138,6 +143,78 @@ void main() {
       expect(payload.sleepSeries.single.bedtimeHour, 23.58);
       expect(payload.weeklyReview.prsHit, 2);
     });
+
+    test('computes unified daily score, anti-guilt tiers, day period, and parses Calendar/Dossier payloads', () {
+      final score = DailyOsDate.computeDailyScore(
+        top3Done: 3,
+        top3Total: 3,
+        habitsDone: 4,
+        habitsTotal: 4,
+        sleepLogged: true,
+        waterMl: 2500,
+        waterTargetMl: 2500,
+        shutdownDone: true,
+      );
+      expect(score, 100);
+      expect(
+        DailyOsDate.computeDayTier(
+          score: score,
+          top3Done: 3,
+          habitsDone: 4,
+          habitsTotal: 4,
+          shutdownDone: true,
+        ),
+        'full_sweep',
+      );
+      expect(DailyOsDate.formatCompactHm(0), '0m');
+      expect(DailyOsDate.formatCompactHm(45), '45m');
+      expect(DailyOsDate.formatCompactHm(90), '1h 30m');
+      expect(DailyOsDate.dayPeriod(DateTime(2026, 12, 26, 9, 0)), 'morning');
+      expect(DailyOsDate.dayPeriod(DateTime(2026, 12, 26, 14, 0)), 'midday');
+      expect(DailyOsDate.dayPeriod(DateTime(2026, 12, 26, 20, 0)), 'evening');
+
+      final cal = CalendarPayload.fromJson({
+        'month': '2026-12',
+        'today': '2026-12-26',
+        'yesterday': '2026-12-25',
+        'days': [
+          {
+            'date': '2026-12-25',
+            'score': 96,
+            'tier': 'full_sweep',
+            'top3Done': 3,
+            'top3Total': 3,
+            'habitsDone': 5,
+            'habitsTotal': 5,
+            'waterHit': true,
+            'shutdownDone': true,
+            'isGraceEditable': true,
+          },
+        ],
+        'summary': {
+          'activeStreak': 7,
+          'momentum14dPct': 86,
+          'fullSweepCount': 4,
+          'monthAvgScore': 84,
+        },
+      });
+      expect(cal.summary.activeStreak, 7);
+      expect(cal.days.single.isGraceEditable, isTrue);
+
+      final dossier = DayDossierPayload.fromJson({
+        'date': '2026-12-25',
+        'logicalToday': '2026-12-26',
+        'isToday': false,
+        'canGraceEdit': true,
+        'score': 96,
+        'tier': 'full_sweep',
+        'settings': {'weightUnit': 'kg', 'waterTargetMl': 2500},
+        'dailyLog': {'date': '2026-12-25', 'reflectionWin': 'Shipped Flutter parity'},
+        'focusMins': 95,
+      });
+      expect(dossier.canGraceEdit, isTrue);
+      expect(dossier.dailyLog.reflectionWin, 'Shipped Flutter parity');
+    });
   });
 
   testWidgets('Shadow Monarch widgets and SleepWindowChart render without error', (tester) async {
@@ -238,5 +315,90 @@ void main() {
     await tester.tap(find.text('Good'));
     await tester.pump();
     expect(find.text('Log Sleep ✓'), findsOneWidget);
+  });
+
+  testWidgets('FocusZenScreen renders active focus session with Log & Mark Done', (tester) async {
+    final controller = AppController(repo: DailyOsRepository(apiClient: ApiClient()));
+    addTearDown(controller.dispose);
+    controller.startFocus(taskId: 't-1', label: 'Deep Architecture', pomodoroMins: 25);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: OsTheme.build(OsPalette.dark),
+        home: FocusZenScreen(controller: controller),
+      ),
+    );
+
+    expect(find.text('Deep Architecture'), findsOneWidget);
+    expect(find.text('Log & Mark Done'), findsOneWidget);
+    expect(find.text('Pause'), findsOneWidget);
+    controller.discardFocus();
+  });
+
+  group('API client & offline outbox resilience', () {
+    test('validateAndNormalizeBaseUrl normalizes scheme and /api suffix', () {
+      final prod = ApiClient.validateAndNormalizeBaseUrl('lifeos-six-gules-58.vercel.app/');
+      expect(prod.error, isNull);
+      expect(prod.url, 'https://lifeos-six-gules-58.vercel.app/api');
+
+      final local = ApiClient.validateAndNormalizeBaseUrl('10.0.2.2:3001');
+      expect(local.error, isNull);
+      expect(local.url, 'http://10.0.2.2:3001/api');
+
+      final empty = ApiClient.validateAndNormalizeBaseUrl('   ');
+      expect(empty.url, isNull);
+      expect(empty.error, isNotNull);
+    });
+
+    test('ApiClient retries once with refreshed JWT on 401', () async {
+      var calls = 0;
+      final mock = MockClient((req) async {
+        calls++;
+        if (req.headers['Authorization'] == 'Bearer stale-token') {
+          return http.Response('{"error":"Invalid or expired session token"}', 401);
+        }
+        return http.Response('{"ok":true}', 200);
+      });
+
+      final api = ApiClient(
+        httpClient: mock,
+        baseUrl: 'https://example.com/api',
+        tokenProvider: () async => 'stale-token',
+        tokenRefresher: () async => 'fresh-token',
+      );
+
+      final res = await api.getJson('/today');
+      expect(res['ok'], isTrue);
+      expect(calls, 2);
+    });
+
+    test('OfflineOutbox preserves queued writes on 401 and flushes once authorized', () async {
+      SharedPreferences.setMockInitialValues({});
+      final outbox = OfflineOutbox();
+      await outbox.enqueue(
+        method: 'PUT',
+        path: '/daily-logs/2026-12-26',
+        body: {'waterMl': 500},
+      );
+      expect(await outbox.pendingCount(), 1);
+
+      var allow = false;
+      final mock = MockClient((req) async {
+        if (!allow) return http.Response('{"error":"Unauthorized"}', 401);
+        return http.Response('{"ok":true}', 200);
+      });
+      final api = ApiClient(httpClient: mock, baseUrl: 'https://example.com/api');
+
+      // 401 must NOT discard queued user data
+      final first = await outbox.flush(api);
+      expect(first.synced, 0);
+      expect(first.remaining, 1);
+
+      // Once authorized, queued write flushes cleanly
+      allow = true;
+      final second = await outbox.flush(api);
+      expect(second.synced, 1);
+      expect(second.remaining, 0);
+    });
   });
 }

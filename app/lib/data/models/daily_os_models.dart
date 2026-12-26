@@ -190,6 +190,7 @@ class HabitWithLog {
     required this.unit,
     required this.autoSource,
     required this.isScheduledToday,
+    this.streak = 0,
     required this.log,
   });
 
@@ -201,9 +202,10 @@ class HabitWithLog {
   final String unit;
   final String autoSource;
   final bool isScheduledToday;
+  final int streak;
   final HabitLogEntry? log;
 
-  HabitWithLog copyWith({HabitLogEntry? log}) {
+  HabitWithLog copyWith({HabitLogEntry? log, int? streak}) {
     return HabitWithLog(
       id: id,
       name: name,
@@ -213,6 +215,7 @@ class HabitWithLog {
       unit: unit,
       autoSource: autoSource,
       isScheduledToday: isScheduledToday,
+      streak: streak ?? this.streak,
       log: log ?? this.log,
     );
   }
@@ -227,6 +230,7 @@ class HabitWithLog {
       unit: (json['unit'] ?? '') as String,
       autoSource: (json['autoSource'] ?? 'manual') as String,
       isScheduledToday: (json['isScheduledToday'] ?? true) as bool,
+      streak: _asInt(json['streak']) ?? 0,
       log: json['log'] is Map<String, dynamic>
           ? HabitLogEntry.fromJson(json['log'] as Map<String, dynamic>)
           : null,
@@ -384,15 +388,40 @@ class ActiveSleepSession {
   }
 }
 
+class DailyMomentum {
+  const DailyMomentum({
+    required this.activeStreak,
+    required this.momentum14dPct,
+    required this.missedYesterday,
+    required this.yesterdayShutdownDone,
+  });
+
+  final int activeStreak;
+  final int momentum14dPct;
+  final bool missedYesterday;
+  final bool yesterdayShutdownDone;
+
+  factory DailyMomentum.fromJson(Map<String, dynamic> json) {
+    return DailyMomentum(
+      activeStreak: _asInt(json['activeStreak']) ?? 0,
+      momentum14dPct: _asInt(json['momentum14dPct']) ?? 0,
+      missedYesterday: (json['missedYesterday'] ?? false) as bool,
+      yesterdayShutdownDone: (json['yesterdayShutdownDone'] ?? false) as bool,
+    );
+  }
+}
+
 class TodayPayload {
   const TodayPayload({
     required this.date,
     required this.tomorrowDate,
+    this.yesterdayDate = '',
     required this.settings,
     required this.dailyLog,
     this.activeSleep,
     required this.screenTimeSource,
     required this.latestBodyweightKg,
+    this.bodyweight7dAvg,
     required this.habits,
     required this.top3,
     required this.todayTasks,
@@ -400,15 +429,21 @@ class TodayPayload {
     required this.backlogCandidates,
     required this.deadlines,
     required this.todayFocusMins,
+    this.dailyScore = 0,
+    this.dailyTier = 'empty',
+    this.momentum,
+    this.yesterdayNext = '',
   });
 
   final String date;
   final String tomorrowDate;
+  final String yesterdayDate;
   final UserSettings settings;
   final DailyLog dailyLog;
   final ActiveSleepSession? activeSleep;
   final String screenTimeSource;
   final double? latestBodyweightKg;
+  final double? bodyweight7dAvg;
   final List<HabitWithLog> habits;
   final List<TaskItem> top3;
   final List<TaskItem> todayTasks;
@@ -416,6 +451,10 @@ class TodayPayload {
   final List<TaskItem> backlogCandidates;
   final List<DeadlinePill> deadlines;
   final int todayFocusMins;
+  final int dailyScore;
+  final String dailyTier;
+  final DailyMomentum? momentum;
+  final String yesterdayNext;
 
   TodayPayload copyWith({
     UserSettings? settings,
@@ -423,19 +462,26 @@ class TodayPayload {
     ActiveSleepSession? activeSleep,
     bool clearActiveSleep = false,
     double? latestBodyweightKg,
+    double? bodyweight7dAvg,
     List<HabitWithLog>? habits,
     List<TaskItem>? top3,
     List<TaskItem>? todayTasks,
     int? todayFocusMins,
+    int? dailyScore,
+    String? dailyTier,
+    DailyMomentum? momentum,
+    String? yesterdayNext,
   }) {
     return TodayPayload(
       date: date,
       tomorrowDate: tomorrowDate,
+      yesterdayDate: yesterdayDate,
       settings: settings ?? this.settings,
       dailyLog: dailyLog ?? this.dailyLog,
       activeSleep: clearActiveSleep ? null : (activeSleep ?? this.activeSleep),
       screenTimeSource: screenTimeSource,
       latestBodyweightKg: latestBodyweightKg ?? this.latestBodyweightKg,
+      bodyweight7dAvg: bodyweight7dAvg ?? this.bodyweight7dAvg,
       habits: habits ?? this.habits,
       top3: top3 ?? this.top3,
       todayTasks: todayTasks ?? this.todayTasks,
@@ -443,14 +489,20 @@ class TodayPayload {
       backlogCandidates: backlogCandidates,
       deadlines: deadlines,
       todayFocusMins: todayFocusMins ?? this.todayFocusMins,
+      dailyScore: dailyScore ?? this.dailyScore,
+      dailyTier: dailyTier ?? this.dailyTier,
+      momentum: momentum ?? this.momentum,
+      yesterdayNext: yesterdayNext ?? this.yesterdayNext,
     );
   }
 
   factory TodayPayload.fromJson(Map<String, dynamic> json) {
     final screen = (json['screenTime'] as Map<String, dynamic>?) ?? const {};
+    final scoreObj = (json['dailyScore'] as Map<String, dynamic>?) ?? const {};
     return TodayPayload(
       date: (json['date'] ?? '') as String,
       tomorrowDate: (json['tomorrowDate'] ?? '') as String,
+      yesterdayDate: (json['yesterdayDate'] ?? '') as String,
       settings: UserSettings.fromJson((json['settings'] as Map<String, dynamic>?) ?? const {}),
       dailyLog: DailyLog.fromJson((json['dailyLog'] as Map<String, dynamic>?) ?? const {}),
       activeSleep: json['activeSleep'] is Map<String, dynamic>
@@ -458,6 +510,7 @@ class TodayPayload {
           : null,
       screenTimeSource: (screen['source'] ?? 'manual') as String,
       latestBodyweightKg: _asDouble(json['latestBodyweightKg']),
+      bodyweight7dAvg: _asDouble(json['bodyweight7dAvg']),
       habits: ((json['habits'] as List<dynamic>?) ?? const [])
           .map((e) => HabitWithLog.fromJson(e as Map<String, dynamic>))
           .toList(),
@@ -477,6 +530,274 @@ class TodayPayload {
           .map((e) => DeadlinePill.fromJson(e as Map<String, dynamic>))
           .toList(),
       todayFocusMins: _asInt(json['todayFocusMins']) ?? 0,
+      dailyScore: _asInt(scoreObj['score']) ?? 0,
+      dailyTier: (scoreObj['tier'] ?? 'empty') as String,
+      momentum: json['momentum'] is Map<String, dynamic>
+          ? DailyMomentum.fromJson(json['momentum'] as Map<String, dynamic>)
+          : null,
+      yesterdayNext: (json['yesterdayNext'] ?? '') as String,
+    );
+  }
+}
+
+class CalendarDayCell {
+  const CalendarDayCell({
+    required this.date,
+    required this.score,
+    required this.tier,
+    required this.top3Done,
+    required this.top3Total,
+    required this.habitsDone,
+    required this.habitsTotal,
+    required this.waterMl,
+    required this.waterTargetMl,
+    required this.waterHit,
+    required this.sleepMins,
+    required this.sleepQuality,
+    required this.focusMins,
+    required this.phoneMins,
+    required this.workoutCount,
+    required this.prCount,
+    required this.shutdownDone,
+    required this.isFuture,
+    required this.isToday,
+    required this.isGraceEditable,
+  });
+
+  final String date;
+  final int score;
+  final String tier;
+  final int top3Done;
+  final int top3Total;
+  final int habitsDone;
+  final int habitsTotal;
+  final int? waterMl;
+  final int waterTargetMl;
+  final bool waterHit;
+  final int? sleepMins;
+  final int? sleepQuality;
+  final int focusMins;
+  final int? phoneMins;
+  final int workoutCount;
+  final int prCount;
+  final bool shutdownDone;
+  final bool isFuture;
+  final bool isToday;
+  final bool isGraceEditable;
+
+  factory CalendarDayCell.fromJson(Map<String, dynamic> json) {
+    return CalendarDayCell(
+      date: (json['date'] ?? '') as String,
+      score: _asInt(json['score']) ?? 0,
+      tier: (json['tier'] ?? 'empty') as String,
+      top3Done: _asInt(json['top3Done']) ?? 0,
+      top3Total: _asInt(json['top3Total']) ?? 0,
+      habitsDone: _asInt(json['habitsDone']) ?? 0,
+      habitsTotal: _asInt(json['habitsTotal']) ?? 0,
+      waterMl: _asInt(json['waterMl']),
+      waterTargetMl: _asInt(json['waterTargetMl']) ?? 2500,
+      waterHit: (json['waterHit'] ?? false) as bool,
+      sleepMins: _asInt(json['sleepMins']),
+      sleepQuality: _asInt(json['sleepQuality']),
+      focusMins: _asInt(json['focusMins']) ?? 0,
+      phoneMins: _asInt(json['phoneMins']),
+      workoutCount: _asInt(json['workoutCount']) ?? 0,
+      prCount: _asInt(json['prCount']) ?? 0,
+      shutdownDone: (json['shutdownDone'] ?? false) as bool,
+      isFuture: (json['isFuture'] ?? false) as bool,
+      isToday: (json['isToday'] ?? false) as bool,
+      isGraceEditable: (json['isGraceEditable'] ?? false) as bool,
+    );
+  }
+}
+
+class CalendarSummary {
+  const CalendarSummary({
+    required this.activeStreak,
+    required this.momentum14dPct,
+    required this.missedYesterday,
+    required this.fullSweepCount,
+    required this.showedUpCount,
+    required this.monthAvgScore,
+    required this.totalFocusMins,
+    required this.totalWorkouts,
+    required this.totalPrs,
+  });
+
+  final int activeStreak;
+  final int momentum14dPct;
+  final bool missedYesterday;
+  final int fullSweepCount;
+  final int showedUpCount;
+  final int monthAvgScore;
+  final int totalFocusMins;
+  final int totalWorkouts;
+  final int totalPrs;
+
+  factory CalendarSummary.fromJson(Map<String, dynamic> json) {
+    return CalendarSummary(
+      activeStreak: _asInt(json['activeStreak']) ?? 0,
+      momentum14dPct: _asInt(json['momentum14dPct']) ?? 0,
+      missedYesterday: (json['missedYesterday'] ?? false) as bool,
+      fullSweepCount: _asInt(json['fullSweepCount']) ?? 0,
+      showedUpCount: _asInt(json['showedUpCount']) ?? 0,
+      monthAvgScore: _asInt(json['monthAvgScore']) ?? 0,
+      totalFocusMins: _asInt(json['totalFocusMins']) ?? 0,
+      totalWorkouts: _asInt(json['totalWorkouts']) ?? 0,
+      totalPrs: _asInt(json['totalPrs']) ?? 0,
+    );
+  }
+}
+
+class CalendarPayload {
+  const CalendarPayload({
+    required this.month,
+    required this.today,
+    required this.yesterday,
+    required this.days,
+    required this.summary,
+  });
+
+  final String month;
+  final String today;
+  final String yesterday;
+  final List<CalendarDayCell> days;
+  final CalendarSummary summary;
+
+  factory CalendarPayload.fromJson(Map<String, dynamic> json) {
+    return CalendarPayload(
+      month: (json['month'] ?? '') as String,
+      today: (json['today'] ?? '') as String,
+      yesterday: (json['yesterday'] ?? '') as String,
+      days: ((json['days'] as List<dynamic>?) ?? const [])
+          .map((e) => CalendarDayCell.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      summary: CalendarSummary.fromJson((json['summary'] as Map<String, dynamic>?) ?? const {}),
+    );
+  }
+}
+
+class DayDossierPr {
+  const DayDossierPr({
+    required this.setId,
+    required this.exerciseName,
+    required this.weightKg,
+    required this.reps,
+  });
+
+  final String setId;
+  final String exerciseName;
+  final double? weightKg;
+  final int? reps;
+
+  factory DayDossierPr.fromJson(Map<String, dynamic> json) {
+    return DayDossierPr(
+      setId: (json['setId'] ?? '') as String,
+      exerciseName: (json['exerciseName'] ?? '') as String,
+      weightKg: _asDouble(json['weightKg']),
+      reps: _asInt(json['reps']),
+    );
+  }
+}
+
+class DayDossierWorkout {
+  const DayDossierWorkout({
+    required this.id,
+    required this.templateName,
+    required this.durationMins,
+    required this.totalSets,
+    required this.totalVolumeKg,
+    required this.prCount,
+    required this.prs,
+  });
+
+  final String id;
+  final String templateName;
+  final int? durationMins;
+  final int totalSets;
+  final int totalVolumeKg;
+  final int prCount;
+  final List<DayDossierPr> prs;
+
+  factory DayDossierWorkout.fromJson(Map<String, dynamic> json) {
+    return DayDossierWorkout(
+      id: (json['id'] ?? '') as String,
+      templateName: (json['templateName'] ?? 'Workout') as String,
+      durationMins: _asInt(json['durationMins']),
+      totalSets: _asInt(json['totalSets']) ?? 0,
+      totalVolumeKg: _asInt(json['totalVolumeKg']) ?? 0,
+      prCount: _asInt(json['prCount']) ?? 0,
+      prs: ((json['prs'] as List<dynamic>?) ?? const [])
+          .map((e) => DayDossierPr.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+}
+
+class DayDossierPayload {
+  const DayDossierPayload({
+    required this.date,
+    required this.logicalToday,
+    required this.isToday,
+    required this.canGraceEdit,
+    required this.score,
+    required this.tier,
+    required this.weightUnit,
+    required this.waterTargetMl,
+    required this.dailyLog,
+    required this.latestBodyweightKg,
+    required this.sleepMins,
+    required this.focusMins,
+    required this.habits,
+    required this.top3,
+    required this.tasks,
+    required this.workouts,
+  });
+
+  final String date;
+  final String logicalToday;
+  final bool isToday;
+  final bool canGraceEdit;
+  final int score;
+  final String tier;
+  final String weightUnit;
+  final int waterTargetMl;
+  final DailyLog dailyLog;
+  final double? latestBodyweightKg;
+  final int? sleepMins;
+  final int focusMins;
+  final List<HabitWithLog> habits;
+  final List<TaskItem> top3;
+  final List<TaskItem> tasks;
+  final List<DayDossierWorkout> workouts;
+
+  factory DayDossierPayload.fromJson(Map<String, dynamic> json) {
+    final s = (json['settings'] as Map<String, dynamic>?) ?? const {};
+    return DayDossierPayload(
+      date: (json['date'] ?? '') as String,
+      logicalToday: (json['logicalToday'] ?? '') as String,
+      isToday: (json['isToday'] ?? false) as bool,
+      canGraceEdit: (json['canGraceEdit'] ?? false) as bool,
+      score: _asInt(json['score']) ?? 0,
+      tier: (json['tier'] ?? 'empty') as String,
+      weightUnit: (s['weightUnit'] ?? 'kg') as String,
+      waterTargetMl: _asInt(s['waterTargetMl']) ?? 2500,
+      dailyLog: DailyLog.fromJson((json['dailyLog'] as Map<String, dynamic>?) ?? const {}),
+      latestBodyweightKg: _asDouble(json['latestBodyweightKg']),
+      sleepMins: _asInt(json['sleepMins']),
+      focusMins: _asInt(json['focusMins']) ?? 0,
+      habits: ((json['habits'] as List<dynamic>?) ?? const [])
+          .map((e) => HabitWithLog.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      top3: ((json['top3'] as List<dynamic>?) ?? const [])
+          .map((e) => TaskItem.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      tasks: ((json['tasks'] as List<dynamic>?) ?? const [])
+          .map((e) => TaskItem.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      workouts: ((json['workouts'] as List<dynamic>?) ?? const [])
+          .map((e) => DayDossierWorkout.fromJson(e as Map<String, dynamic>))
+          .toList(),
     );
   }
 }

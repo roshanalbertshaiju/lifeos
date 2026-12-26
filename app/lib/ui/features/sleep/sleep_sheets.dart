@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../data/models/daily_os_models.dart';
@@ -25,6 +26,7 @@ Future<bool?> showGoingToSleepSheet(
   return showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     backgroundColor: Colors.transparent,
     builder: (_) => _GoingToSleepSheet(
       controller: controller,
@@ -118,9 +120,12 @@ class _GoingToSleepSheetState extends State<_GoingToSleepSheet> {
     final clockText = DailyOsDate.formatLocalClock(_selectedBedtime);
     final targetDate = DailyOsDate.sleepTargetDate(_selectedBedtime);
 
+    final mq = MediaQuery.of(context);
+    final bottomSpace = math.max(mq.viewInsets.bottom, mq.viewPadding.bottom) + 16;
+
     return Padding(
       padding: EdgeInsets.only(
-        bottom: MediaQuery.of(context).viewInsets.bottom + 12,
+        bottom: bottomSpace,
         left: 12,
         right: 12,
       ),
@@ -285,6 +290,7 @@ Future<bool?> showWakeCheckinSheet(
   return showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     backgroundColor: Colors.transparent,
     builder: (_) => _WakeCheckinSheet(controller: controller, session: session),
   );
@@ -436,12 +442,15 @@ class _WakeCheckinSheetState extends State<_WakeCheckinSheet> {
     final bedStr = DailyOsDate.formatLocalClock(_bedtimeLocal);
     final wakeStr = DailyOsDate.formatLocalClock(_wakeLocal);
 
+    final mq = MediaQuery.of(context);
+    final bottomSpace = math.max(mq.viewInsets.bottom, mq.viewPadding.bottom) + 16;
+
     return Padding(
       padding: EdgeInsets.only(
-        bottom: MediaQuery.of(context).viewInsets.bottom + 12,
+        bottom: bottomSpace,
         left: 12,
         right: 12,
-        top: 28,
+        top: 24,
       ),
       child: ObsidianCard(
         variant: ObsidianSurfaceVariant.raised,
@@ -744,6 +753,7 @@ Future<void> showManualSleepEditorSheet(
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     backgroundColor: Colors.transparent,
     builder: (_) => _ManualSleepEditorSheet(
       date: date,
@@ -833,9 +843,12 @@ class _ManualSleepEditorSheetState extends State<_ManualSleepEditorSheet> {
     final (start, end) = _buildWindow();
     final mins = end.difference(start).inMinutes;
 
+    final mq = MediaQuery.of(context);
+    final bottomSpace = math.max(mq.viewInsets.bottom, mq.viewPadding.bottom) + 16;
+
     return Padding(
       padding: EdgeInsets.only(
-        bottom: MediaQuery.of(context).viewInsets.bottom + 12,
+        bottom: bottomSpace,
         left: 12,
         right: 12,
       ),

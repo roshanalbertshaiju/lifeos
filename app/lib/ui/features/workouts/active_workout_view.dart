@@ -566,7 +566,7 @@ class _ActiveWorkoutViewState extends State<ActiveWorkoutView> {
             return Positioned(
               left: 16,
               right: 16,
-              bottom: 16,
+              bottom: 72,
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(14),
                 child: Stack(

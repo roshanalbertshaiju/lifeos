@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/daily_os_models.dart';
 import '../services/api_client.dart';
+import '../services/offline_outbox.dart';
 
 /// Shared date/formatting helpers matching `@daily-os/shared`.
 class DailyOsDate {
@@ -44,6 +45,93 @@ class DailyOsDate {
     final h = mins ~/ 60;
     final m = mins % 60;
     return '${h}h ${m.toString().padLeft(2, '0')}m';
+  }
+
+  /// Compact hours/minutes label for zero-math screen time & focus readouts (e.g., 0m, 45m, 1h 30m).
+  static String formatCompactHm(int? mins) {
+    if (mins == null || mins <= 0) return '0m';
+    final h = mins ~/ 60;
+    final m = mins % 60;
+    if (h == 0) return '${m}m';
+    return m == 0 ? '${h}h' : '${h}h ${m}m';
+  }
+
+  /// Unified Daily Signal score (0..100) mirroring `@daily-os/shared`.
+  static int computeDailyScore({
+    required int top3Done,
+    required int top3Total,
+    required int habitsDone,
+    required int habitsTotal,
+    required bool sleepLogged,
+    required int waterMl,
+    required int waterTargetMl,
+    required bool shutdownDone,
+  }) {
+    final hasTop3 = top3Total > 0;
+    final hasHabits = habitsTotal > 0;
+    final target = waterTargetMl > 0 ? waterTargetMl : 2500;
+    final waterRatio = (waterMl / target).clamp(0.0, 1.0);
+    final vitalsRatio = ((sleepLogged ? 1.0 : 0.0) + waterRatio) / 2.0;
+    final top3Ratio = hasTop3 ? (top3Done / top3Total).clamp(0.0, 1.0) : 0.0;
+    final habitsRatio = hasHabits ? (habitsDone / habitsTotal).clamp(0.0, 1.0) : 0.0;
+    final shutdownRatio = shutdownDone ? 1.0 : 0.0;
+
+    var wTop3 = 40.0;
+    var wHabits = 35.0;
+    var wVitals = 15.0;
+    var wShutdown = 10.0;
+
+    if (!hasTop3 && hasHabits) {
+      wTop3 = 0;
+      wHabits = 60;
+      wVitals = 25;
+      wShutdown = 15;
+    } else if (hasTop3 && !hasHabits) {
+      wTop3 = 60;
+      wHabits = 0;
+      wVitals = 25;
+      wShutdown = 15;
+    } else if (!hasTop3 && !hasHabits) {
+      wTop3 = 0;
+      wHabits = 0;
+      wVitals = 70;
+      wShutdown = 30;
+    }
+
+    final raw =
+        top3Ratio * wTop3 + habitsRatio * wHabits + vitalsRatio * wVitals + shutdownRatio * wShutdown;
+    return raw.round().clamp(0, 100);
+  }
+
+  static String computeDayTier({
+    required int score,
+    required int top3Done,
+    required int habitsDone,
+    required int habitsTotal,
+    required bool shutdownDone,
+    int focusMins = 0,
+  }) {
+    if (score >= 95 && shutdownDone) return 'full_sweep';
+    if (score >= 75) return 'strong';
+    final showedUp = top3Done >= 1 ||
+        (habitsTotal > 0 && habitsDone / habitsTotal >= 0.5) ||
+        shutdownDone ||
+        focusMins >= 15;
+    return showedUp ? 'showed_up' : 'empty';
+  }
+
+  static String dayPeriod(DateTime now, {int dayResetHour = 4}) {
+    if (now.hour >= 18 || now.hour < dayResetHour) return 'evening';
+    if (now.hour >= 12) return 'midday';
+    return 'morning';
+  }
+
+  static int remainingDayMinutes(DateTime now, {int dayResetHour = 4}) {
+    var reset = DateTime(now.year, now.month, now.day, dayResetHour);
+    if (now.hour >= dayResetHour) {
+      reset = reset.add(const Duration(days: 1));
+    }
+    return reset.difference(now).inMinutes.clamp(0, 1440);
   }
 
   /// Formats water volume cleanly (e.g., 0 -> "0 ml", 750 -> "750 ml", 1250 -> "1.25L", 2500 -> "2.5L").
@@ -210,14 +298,41 @@ ParsedQuickTask parseQuickTask(String raw, String currentDate) {
 /// Repository isolating API endpoints into typed domain methods with
 /// in-memory + disk caching for instant mobile cold start & tab switches.
 class DailyOsRepository {
-  DailyOsRepository({required ApiClient apiClient}) : _api = apiClient;
+  DailyOsRepository({
+    required ApiClient apiClient,
+    OfflineOutbox? outbox,
+  })  : _api = apiClient,
+        _outbox = outbox ?? OfflineOutbox();
 
   static const _todayCachePrefix = 'daily_os_today_cache_v1_';
+  static const _maxCachedTodayDays = 7;
 
   final ApiClient _api;
+  final OfflineOutbox _outbox;
   final Map<String, TodayPayload> _todayMemoryCache = {};
 
   ApiClient get client => _api;
+  OfflineOutbox get outbox => _outbox;
+
+  Future<int> getPendingOutboxCount() => _outbox.pendingCount();
+
+  Future<({int synced, int remaining})> flushOfflineOutbox() => _outbox.flush(_api);
+
+  Future<void> _sendOrQueue(
+    String method,
+    String path, {
+    Map<String, dynamic>? body,
+  }) async {
+    try {
+      await _api.sendMutation(method, path, body: body);
+    } catch (err) {
+      if (ApiClient.isNetworkException(err)) {
+        await _outbox.enqueue(method: method, path: path, body: body);
+        return;
+      }
+      rethrow;
+    }
+  }
 
   TodayPayload? getMemoryToday(String date) => _todayMemoryCache[date];
 
@@ -244,8 +359,11 @@ class DailyOsRepository {
     return null;
   }
 
-  Future<void> clearLocalCache() async {
+  Future<void> clearLocalCache({bool includeOutbox = false}) async {
     _todayMemoryCache.clear();
+    if (includeOutbox) {
+      await _outbox.clear();
+    }
     try {
       final prefs = await SharedPreferences.getInstance();
       final keys = prefs.getKeys().where((k) => k.startsWith(_todayCachePrefix)).toList();
@@ -257,12 +375,15 @@ class DailyOsRepository {
     }
   }
 
-  Future<({bool ok, String driver, String authMode})> getHealth() async {
+  Future<({bool ok, String driver, String authMode, bool dbReachable, bool aiConfigured})>
+      getHealth() async {
     final json = await _api.getJson('/health');
     return (
       ok: (json['ok'] ?? false) as bool,
       driver: (json['driver'] ?? 'pglite').toString(),
       authMode: (json['authMode'] ?? 'dev-bypass').toString(),
+      dbReachable: (json['dbReachable'] ?? json['ok'] ?? false) as bool,
+      aiConfigured: (json['aiConfigured'] ?? false) as bool,
     );
   }
 
@@ -288,17 +409,29 @@ class DailyOsRepository {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('$_todayCachePrefix$date', jsonEncode(json));
+      // Prune old daily caches beyond the last 7 days so SharedPreferences stays lean
+      final cacheKeys = prefs
+          .getKeys()
+          .where((k) => k.startsWith(_todayCachePrefix))
+          .toList()
+        ..sort();
+      if (cacheKeys.length > _maxCachedTodayDays) {
+        final toDelete = cacheKeys.sublist(0, cacheKeys.length - _maxCachedTodayDays);
+        for (final k in toDelete) {
+          await prefs.remove(k);
+        }
+      }
     } catch (_) {
       // Ignore storage quota errors
     }
   }
 
   Future<void> upsertDailyLog(String date, Map<String, dynamic> patch) async {
-    await _api.putJson('/daily-logs/$date', patch);
+    await _sendOrQueue('PUT', '/daily-logs/$date', body: patch);
   }
 
   Future<void> logHabit(String habitId, Map<String, dynamic> payload) async {
-    await _api.putJson('/habits/$habitId/log', payload);
+    await _sendOrQueue('PUT', '/habits/$habitId/log', body: payload);
   }
 
   Future<void> createHabit(Map<String, dynamic> payload) async {
@@ -326,7 +459,7 @@ class DailyOsRepository {
   }
 
   Future<void> deleteTask(String taskId) async {
-    await _api.deleteJson('/tasks/$taskId');
+    await _sendOrQueue('DELETE', '/tasks/$taskId');
   }
 
   Future<List<ProjectItem>> getProjects() async {
@@ -378,11 +511,11 @@ class DailyOsRepository {
   }
 
   Future<void> commitShutdown(Map<String, dynamic> payload) async {
-    await _api.postJson('/shutdown', payload);
+    await _sendOrQueue('POST', '/shutdown', body: payload);
   }
 
   Future<void> createFocusSession(Map<String, dynamic> payload) async {
-    await _api.postJson('/focus-sessions', payload);
+    await _sendOrQueue('POST', '/focus-sessions', body: payload);
   }
 
   Future<WorkoutsOverview> getWorkoutsOverview() async {
@@ -399,15 +532,15 @@ class DailyOsRepository {
   }
 
   Future<void> updateWorkout(String id, Map<String, dynamic> patch) async {
-    await _api.patchJson('/workouts/$id', patch);
+    await _sendOrQueue('PATCH', '/workouts/$id', body: patch);
   }
 
   Future<void> upsertWorkoutSet(String workoutId, Map<String, dynamic> payload) async {
-    await _api.putJson('/workouts/$workoutId/sets', payload);
+    await _sendOrQueue('PUT', '/workouts/$workoutId/sets', body: payload);
   }
 
   Future<void> deleteWorkoutSet(String workoutId, String setId) async {
-    await _api.deleteJson('/workouts/$workoutId/sets/$setId');
+    await _sendOrQueue('DELETE', '/workouts/$workoutId/sets/$setId');
   }
 
   Future<WorkoutFinishSummary> finishWorkout(String id, Map<String, dynamic> payload) async {
@@ -488,6 +621,19 @@ class DailyOsRepository {
         : '?range=$range';
     final json = await _api.getJson('/insights$qs');
     return InsightsPayload.fromJson(json);
+  }
+
+  Future<CalendarPayload> getCalendar({String? month}) async {
+    final qs = month != null && month.isNotEmpty
+        ? '?month=${Uri.encodeQueryComponent(month)}'
+        : '';
+    final json = await _api.getJson('/calendar$qs');
+    return CalendarPayload.fromJson(json);
+  }
+
+  Future<DayDossierPayload> getDayDossier(String date) async {
+    final json = await _api.getJson('/day/${Uri.encodeComponent(date)}');
+    return DayDossierPayload.fromJson(json);
   }
 
   Future<CoachStatus> getCoachStatus() async {

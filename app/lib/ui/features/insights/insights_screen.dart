@@ -5,6 +5,8 @@ import '../../../data/repositories/daily_os_repository.dart';
 import '../../core/app_controller.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import 'day_dossier_sheet.dart';
+import 'life_calendar_card.dart';
 import 'monochrome_charts.dart';
 
 class InsightsScreen extends StatefulWidget {
@@ -138,6 +140,15 @@ class _InsightsScreenState extends State<InsightsScreen> {
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 14),
+
+          // HERO: Interactive Monthly Life Ledger Calendar
+          LifeCalendarCard(
+            controller: widget.controller,
+            onSelectDate: (date) => unawaited(
+              showDayDossierSheet(context, controller: widget.controller, date: date),
+            ),
           ),
           const SizedBox(height: 14),
 
@@ -424,13 +435,18 @@ class _InsightsScreenState extends State<InsightsScreen> {
                     };
                     return Tooltip(
                       message: '${cell.date}: ${cell.completed}/${cell.total} (${cell.pct}%)',
-                      child: Container(
-                        width: 18,
-                        height: 18,
-                        decoration: BoxDecoration(
-                          color: cell.level == 0 ? p.wellBg : p.signal.withValues(alpha: opacity),
-                          borderRadius: BorderRadius.circular(4),
-                          border: Border.all(color: p.border),
+                      child: GestureDetector(
+                        onTap: () => unawaited(
+                          showDayDossierSheet(context, controller: widget.controller, date: cell.date),
+                        ),
+                        child: Container(
+                          width: 18,
+                          height: 18,
+                          decoration: BoxDecoration(
+                            color: cell.level == 0 ? p.wellBg : p.signal.withValues(alpha: opacity),
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(color: p.border),
+                          ),
                         ),
                       ),
                     );

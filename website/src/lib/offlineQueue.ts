@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { get, set } from 'idb-keyval';
 
 export interface OfflineMutationRecord {
@@ -44,7 +44,7 @@ export async function enqueueOfflineMutation(
 }
 
 export async function flushOfflineQueue(
-  getToken: () => Promise<string | null>,
+  getToken: (options?: { forceRefresh?: boolean }) => Promise<string | null>,
 ): Promise<{ syncedCount: number; remainingCount: number }> {
   if (currentSyncing) {
     const q = await readQueue();
@@ -63,30 +63,51 @@ export async function flushOfflineQueue(
 
   let syncedCount = 0;
   const remaining: OfflineMutationRecord[] = [];
-  const token = await getToken();
+  let token = await getToken();
+
+  const sendItem = async (item: OfflineMutationRecord, bearer: string | null) => {
+    const headers = new Headers();
+    if (item.body) headers.set('Content-Type', 'application/json');
+    if (bearer) headers.set('Authorization', `Bearer ${bearer}`);
+    const controller = new AbortController();
+    const timer = globalThis.setTimeout(() => controller.abort(), 15_000);
+    try {
+      return await fetch(`${API_BASE}${item.path}`, {
+        method: item.method,
+        headers,
+        body: item.body,
+        signal: controller.signal,
+      });
+    } finally {
+      globalThis.clearTimeout(timer);
+    }
+  };
 
   try {
     for (let i = 0; i < queue.length; i++) {
       const item = queue[i]!;
-      const headers = new Headers();
-      if (item.body) headers.set('Content-Type', 'application/json');
-      if (token) headers.set('Authorization', `Bearer ${token}`);
-
       try {
-        const res = await fetch(`${API_BASE}${item.path}`, {
-          method: item.method,
-          headers,
-          body: item.body,
-        });
-        if (res.ok || (res.status >= 400 && res.status < 500)) {
-          // 2xx synced, or 4xx unrecoverable client error — remove so queue doesn't stall
-          if (res.ok) syncedCount++;
-        } else {
+        let res = await sendItem(item, token);
+        // Never discard offline data on 401 — refresh expired session and retry once
+        if (res.status === 401) {
+          const refreshed = await getToken({ forceRefresh: true });
+          if (refreshed && refreshed !== token) {
+            token = refreshed;
+            res = await sendItem(item, token);
+          }
+        }
+
+        if (res.status === 401 || res.status === 408 || res.status === 429 || res.status >= 500) {
+          // Retryable auth/rate-limit/server error — preserve remainder in outbox
           remaining.push(...queue.slice(i));
           break;
         }
+        if (res.ok) {
+          syncedCount++;
+        }
+        // Other 4xx (e.g., 400/404/422 validation or deleted target) — drop so queue doesn't stall
       } catch {
-        // Still offline — preserve remainder
+        // Still offline or timed out — preserve remainder
         remaining.push(...queue.slice(i));
         break;
       }
@@ -101,7 +122,7 @@ export async function flushOfflineQueue(
 }
 
 export function useOfflineSync(
-  getToken: () => Promise<string | null>,
+  getToken: (options?: { forceRefresh?: boolean }) => Promise<string | null>,
   onSynced?: () => void,
 ) {
   const [isOnline, setIsOnline] = useState(() =>
@@ -143,13 +164,15 @@ export function useOfflineSync(
     };
   }, [getToken, onSynced]);
 
+  const flushNow = useCallback(async () => {
+    const res = await flushOfflineQueue(getToken);
+    if (res.syncedCount > 0) onSynced?.();
+  }, [getToken, onSynced]);
+
   return {
     isOnline,
     pendingCount,
     isSyncing,
-    flushNow: async () => {
-      const res = await flushOfflineQueue(getToken);
-      if (res.syncedCount > 0) onSynced?.();
-    },
+    flushNow,
   };
 }
