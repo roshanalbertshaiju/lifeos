@@ -176,5 +176,7 @@ export async function resetTestDb(): Promise<void> {
   dbInstance = null;
   initPromise = null;
   const { invalidateSettingsCache } = await import('../routes/settings.js');
+  const { invalidateCoachContextCache } = await import('../services/coachContext.js');
   invalidateSettingsCache();
+  invalidateCoachContextCache();
 }

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Check, ChevronDown, ChevronRight, Flame, Plus } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Flame, Plus, Settings2, Trash2, X } from 'lucide-react';
 import type { HabitWithLogDto } from '@/lib/api';
 import { ObsidianTile } from '@/components/ObsidianTile';
 
@@ -14,17 +14,47 @@ interface HabitStacksProps {
     targetValue: number;
     unit: string;
   }) => Promise<void>;
+  onDeleteHabit?: (habitId: string) => void;
 }
 
-export function HabitStacks({ date, habits, onLogHabit, onCreateHabit }: HabitStacksProps) {
+const DEFAULT_GROUPS = ['Morning', 'Supplements', 'Core', 'Daily'];
+
+export function HabitStacks({
+  date,
+  habits,
+  onLogHabit,
+  onCreateHabit,
+  onDeleteHabit,
+}: HabitStacksProps) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [showRestDays, setShowRestDays] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [managing, setManaging] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [name, setName] = useState('');
-  const [groupName, setGroupName] = useState('Daily');
+  const [groupName, setGroupName] = useState('Supplements');
   const [type, setType] = useState<'binary' | 'numeric'>('binary');
   const [targetValue, setTargetValue] = useState('1');
   const [unit, setUnit] = useState('');
+
+  const quickGroups = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const h of habits) {
+      const g = h.groupName.trim();
+      if (g && !seen.has(g)) {
+        seen.add(g);
+        out.push(g);
+      }
+    }
+    for (const g of DEFAULT_GROUPS) {
+      if (!seen.has(g)) {
+        seen.add(g);
+        out.push(g);
+      }
+    }
+    return out;
+  }, [habits]);
 
   // Zero-scan sorting: only active/scheduled (or completed) habits in main stack; open ones floated first
   const { grouped, restHabits } = useMemo(() => {
@@ -98,15 +128,35 @@ export function HabitStacks({ date, habits, onLogHabit, onCreateHabit }: HabitSt
               {completedCount}/{scheduledHabits.length}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => setAdding((v) => !v)}
-            className="os-snap text-xs px-2.5 py-1 well well-interactive cursor-pointer flex items-center gap-1"
-            style={{ color: 'var(--os-ink-muted)' }}
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Add</span>
-          </button>
+          <div className="flex items-center gap-1.5">
+            {onDeleteHabit && habits.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setManaging((v) => !v);
+                  setConfirmDeleteId(null);
+                }}
+                className="os-snap text-xs px-2 py-1 well well-interactive cursor-pointer flex items-center gap-1"
+                style={{
+                  color: managing ? 'var(--os-ink)' : 'var(--os-ink-muted)',
+                  borderColor: managing ? 'var(--os-border-strong)' : undefined,
+                }}
+                title={managing ? 'Done managing habits' : 'Remove habits'}
+              >
+                <Settings2 className="w-3.5 h-3.5" />
+                <span>{managing ? 'Done' : 'Edit'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setAdding((v) => !v)}
+              className="os-snap text-xs px-2.5 py-1 well well-interactive cursor-pointer flex items-center gap-1"
+              style={{ color: 'var(--os-ink-muted)' }}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add</span>
+            </button>
+          </div>
         </div>
 
         <div className="h-1.5 w-full progress-track">
@@ -119,15 +169,36 @@ export function HabitStacks({ date, habits, onLogHabit, onCreateHabit }: HabitSt
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="Habit name (e.g., Cold shower, Meditate)"
+            placeholder="Habit or supplement (e.g., Omega-3, Magnesium)"
             className="w-full px-3 py-2 well well-interactive bg-transparent focus:outline-none text-[13px]"
             autoFocus
           />
+          {/* Quick-pick existing stack groups */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {quickGroups.map((g) => {
+              const selected = groupName.trim().toLowerCase() === g.toLowerCase();
+              return (
+                <button
+                  key={g}
+                  type="button"
+                  onClick={() => setGroupName(g)}
+                  className="os-snap px-2 py-1 text-[11px] os-mono well well-interactive cursor-pointer"
+                  style={{
+                    color: selected ? 'var(--os-ink)' : 'var(--os-ink-muted)',
+                    borderColor: selected ? 'var(--os-border-strong)' : undefined,
+                    background: selected ? 'var(--os-inset-active)' : undefined,
+                  }}
+                >
+                  {g}
+                </button>
+              );
+            })}
+          </div>
           <div className="grid grid-cols-2 gap-2">
             <input
               value={groupName}
               onChange={(e) => setGroupName(e.target.value)}
-              placeholder="Group (Morning)"
+              placeholder="Or type custom group"
               className="px-3 py-2 well well-interactive bg-transparent focus:outline-none"
             />
             <select
@@ -217,12 +288,12 @@ export function HabitStacks({ date, habits, onLogHabit, onCreateHabit }: HabitSt
                           ? 100
                           : 0;
 
+                    const isConfirmingDelete = confirmDeleteId === h.id;
+
                     return (
-                      <button
+                      <div
                         key={h.id}
-                        type="button"
-                        onClick={() => handleHabitTap(h)}
-                        className={`os-snap relative overflow-hidden px-3.5 py-2.5 text-left cursor-pointer flex flex-col gap-2 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+                        className={`group relative overflow-hidden flex flex-col gap-2 ${
                           isDone ? 'shadow-settled' : 'shadow-item'
                         }`}
                         style={{
@@ -241,85 +312,139 @@ export function HabitStacks({ date, habits, onLogHabit, onCreateHabit }: HabitSt
                           />
                         )}
 
-                        <div className="relative z-10 flex items-center justify-between gap-2.5">
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <span
-                              className="w-4 h-4 rounded-[4px] flex items-center justify-center shrink-0 transition-colors"
-                              style={
-                                isDone
-                                  ? {
-                                      background: 'var(--os-inset-active)',
-                                      border: '1px solid var(--os-border-strong)',
-                                      color: 'var(--os-ink)',
-                                    }
-                                  : {
-                                      background: 'var(--os-well-bg)',
-                                      border: '1.5px solid var(--os-border-strong)',
-                                      boxShadow: 'inset 0 1px 2px rgba(0,0,0,0.75)',
-                                    }
-                              }
-                            >
-                              {isDone && <Check className="w-2.5 h-2.5" strokeWidth={2.7} />}
-                            </span>
-                            <span
-                              className={`text-[13.5px] leading-snug truncate ${
-                                isDone ? '' : 'font-medium'
-                              }`}
-                              style={{ color: isDone ? 'var(--os-ink-muted)' : 'var(--os-ink)' }}
-                            >
-                              {h.name}
-                            </span>
-                          </div>
-
-                          <div className="flex items-center gap-2 shrink-0">
-                            {(h.streak ?? 0) >= 2 && (
+                        <div className="relative z-10 flex items-center justify-between gap-2 px-3.5 py-2.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isConfirmingDelete) return;
+                              handleHabitTap(h);
+                            }}
+                            className="os-snap flex-1 flex items-center justify-between gap-2.5 min-w-0 text-left cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
                               <span
-                                className="os-mono text-[10px] px-1.5 py-0.5 rounded-full well inline-flex items-center gap-0.5"
-                                style={{
-                                  color: isDone ? 'var(--os-ink-secondary)' : 'var(--os-ink-muted)',
-                                }}
-                                title={`${h.streak}-day scheduled streak`}
+                                className="w-4 h-4 rounded-[4px] flex items-center justify-center shrink-0 transition-colors"
+                                style={
+                                  isDone
+                                    ? {
+                                        background: 'var(--os-inset-active)',
+                                        border: '1px solid var(--os-border-strong)',
+                                        color: 'var(--os-ink)',
+                                      }
+                                    : {
+                                        background: 'var(--os-well-bg)',
+                                        border: '1.5px solid var(--os-border-strong)',
+                                        boxShadow: 'inset 0 1px 2px rgba(0,0,0,0.75)',
+                                      }
+                                }
                               >
-                                <Flame className="w-2.5 h-2.5" />
-                                <span>{h.streak}d</span>
+                                {isDone && <Check className="w-2.5 h-2.5" strokeWidth={2.7} />}
                               </span>
+                              <span
+                                className={`text-[13.5px] leading-snug truncate ${
+                                  isDone ? '' : 'font-medium'
+                                }`}
+                                style={{ color: isDone ? 'var(--os-ink-muted)' : 'var(--os-ink)' }}
+                              >
+                                {h.name}
+                              </span>
+                            </div>
+
+                            {!isConfirmingDelete && (
+                              <div className="flex items-center gap-2 shrink-0">
+                                {(h.streak ?? 0) >= 2 && (
+                                  <span
+                                    className="os-mono text-[10px] px-1.5 py-0.5 rounded-full well inline-flex items-center gap-0.5"
+                                    style={{
+                                      color: isDone ? 'var(--os-ink-secondary)' : 'var(--os-ink-muted)',
+                                    }}
+                                    title={`${h.streak}-day scheduled streak`}
+                                  >
+                                    <Flame className="w-2.5 h-2.5" />
+                                    <span>{h.streak}d</span>
+                                  </span>
+                                )}
+                                <span
+                                  className="os-mono text-[11px]"
+                                  style={{
+                                    color: isDone
+                                      ? 'var(--os-ink-dim)'
+                                      : progressPct > 0
+                                        ? 'var(--os-ink-secondary)'
+                                        : 'var(--os-ink-muted)',
+                                  }}
+                                >
+                                  {h.type === 'numeric'
+                                    ? `${val}/${h.targetValue}${h.unit}`
+                                    : restDay
+                                      ? 'rest'
+                                      : h.autoSource !== 'manual'
+                                        ? h.autoSource.replace('_mins', '')
+                                        : isDone
+                                          ? 'done'
+                                          : '+'}
+                                </span>
+                              </div>
                             )}
-                            <span
-                              className="os-mono text-[11px]"
-                              style={{
-                                color: isDone
-                                  ? 'var(--os-ink-dim)'
-                                  : progressPct > 0
-                                    ? 'var(--os-ink-secondary)'
-                                    : 'var(--os-ink-muted)',
-                              }}
-                            >
-                              {h.type === 'numeric'
-                                ? `${val}/${h.targetValue}${h.unit}`
-                                : restDay
-                                  ? 'rest'
-                                  : h.autoSource !== 'manual'
-                                    ? h.autoSource.replace('_mins', '')
-                                    : isDone
-                                      ? 'done'
-                                      : '+'}
-                            </span>
-                          </div>
+                          </button>
+
+                          {onDeleteHabit && (
+                            isConfirmingDelete ? (
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setConfirmDeleteId(null);
+                                    onDeleteHabit(h.id);
+                                  }}
+                                  className="os-snap chrome-btn px-2 py-0.5 text-[10.5px] font-semibold rounded cursor-pointer"
+                                >
+                                  Remove
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="os-snap p-1 well well-interactive cursor-pointer"
+                                  style={{ color: 'var(--os-ink-muted)' }}
+                                  aria-label="Cancel remove"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(h.id)}
+                                className={`os-snap p-1 rounded cursor-pointer shrink-0 transition-opacity ${
+                                  managing
+                                    ? 'opacity-100'
+                                    : 'opacity-0 group-hover:opacity-100 focus:opacity-100'
+                                }`}
+                                style={{ color: 'var(--os-ink-muted)' }}
+                                aria-label={`Remove ${h.name}`}
+                                title={`Remove ${h.name} (preserves history)`}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )
+                          )}
                         </div>
 
                         {/* Crisp Bottom Progress Hairline for Numeric Habits */}
                         {h.type === 'numeric' && (
-                          <div className="relative z-10 h-1 w-full progress-track">
-                            <div
-                              className="h-full progress-fill"
-                              style={{
-                                width: `${progressPct}%`,
-                                opacity: isDone ? 0.45 : 1,
-                              }}
-                            />
+                          <div className="relative z-10 px-3.5 pb-2.5 -mt-1">
+                            <div className="h-1 w-full progress-track">
+                              <div
+                                className="h-full progress-fill"
+                                style={{
+                                  width: `${progressPct}%`,
+                                  opacity: isDone ? 0.45 : 1,
+                                }}
+                              />
+                            </div>
                           </div>
                         )}
-                      </button>
+                      </div>
                     );
                   })}
                 </div>

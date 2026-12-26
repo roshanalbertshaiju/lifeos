@@ -1,5 +1,9 @@
 import type {
   CoachChatRequestInput,
+  CoachLiveTokenRequestInput,
+  CoachLiveVoice,
+  CoachTaskToolName,
+  CoachToolExecuteRequestInput,
   CreateExerciseInput,
   CreateFocusSessionInput,
   CreateHabitInput,
@@ -471,6 +475,8 @@ export interface InsightsPayloadDto {
 export interface CoachStatusDto {
   configured: boolean;
   model: string;
+  liveModel: string;
+  liveVoices: CoachLiveVoice[];
   mode: 'interactions' | 'unconfigured';
   suggestedPrompts: string[];
 }
@@ -486,6 +492,12 @@ export interface CoachContextSummaryDto {
   pinnedNotes: number;
 }
 
+export interface CoachActionDto {
+  tool: CoachTaskToolName;
+  ok: boolean;
+  summary: string;
+}
+
 export interface CoachChatResponseDto {
   reply: string;
   model: string;
@@ -494,6 +506,25 @@ export interface CoachChatResponseDto {
   contextDate: string;
   contextSummary: CoachContextSummaryDto;
   suggestedFollowUps: string[];
+  actions?: CoachActionDto[];
+  mutatedTasks?: boolean;
+}
+
+export interface CoachToolExecuteResponseDto {
+  ok: boolean;
+  mutatedTasks: boolean;
+  summary: string;
+  result: Record<string, unknown>;
+}
+
+export interface CoachLiveTokenResponseDto {
+  token: string;
+  model: string;
+  voice: CoachLiveVoice;
+  apiVersion: 'v1beta';
+  expiresAt: string;
+  contextDate: string;
+  contextSummary: CoachContextSummaryDto;
 }
 
 async function fetchWithTimeout(
@@ -648,6 +679,12 @@ export const api = {
     apiFetch<{ habit: HabitWithLogDto }>('/habits', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  deleteHabit: (habitId: string) =>
+    apiFetch<{ ok: boolean; id: string }>(`/habits/${habitId}`, {
+      method: 'DELETE',
+      offlineFallback: () => ({ ok: true, id: habitId }),
     }),
 
   logHabit: (habitId: string, payload: UpsertHabitLogInput) =>
@@ -915,7 +952,13 @@ export const api = {
     apiFetch<DayDossierPayloadDto>(`/day/${encodeURIComponent(date)}`),
 
   // Gemini Daily OS Coach
-  getCoachStatus: () => apiFetch<CoachStatusDto>('/coach/status'),
+  getCoachStatus: (date?: string, warm = false) => {
+    const params = new URLSearchParams();
+    if (date) params.set('date', date);
+    if (warm) params.set('warm', '1');
+    const qs = params.toString();
+    return apiFetch<CoachStatusDto>(`/coach/status${qs ? `?${qs}` : ''}`);
+  },
 
   sendCoachMessage: (payload: CoachChatRequestInput, signal?: AbortSignal) =>
     apiFetch<CoachChatResponseDto>('/coach/chat', {
@@ -923,6 +966,21 @@ export const api = {
       body: JSON.stringify(payload),
       signal,
       timeoutMs: 90_000,
+    }),
+
+  createCoachLiveToken: (payload?: CoachLiveTokenRequestInput, signal?: AbortSignal) =>
+    apiFetch<CoachLiveTokenResponseDto>('/coach/live/token', {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
+      signal,
+      timeoutMs: 20_000,
+    }),
+
+  executeCoachTool: (payload: CoachToolExecuteRequestInput) =>
+    apiFetch<CoachToolExecuteResponseDto>('/coach/tools/execute', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      timeoutMs: 15_000,
     }),
 
   // Export All Data (.zip containing data.json + Markdown folders)

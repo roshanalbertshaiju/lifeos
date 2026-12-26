@@ -1658,23 +1658,112 @@ class CoachStatus {
   const CoachStatus({
     required this.configured,
     required this.model,
+    required this.liveModel,
+    required this.liveVoices,
     required this.mode,
     required this.suggestedPrompts,
   });
 
   final bool configured;
   final String model;
+  final String liveModel;
+  final List<String> liveVoices;
   final String mode;
   final List<String> suggestedPrompts;
 
+  static const defaultVoices = ['Kore', 'Puck', 'Charon', 'Fenrir', 'Aoede', 'Zephyr'];
+
   factory CoachStatus.fromJson(Map<String, dynamic> json) {
+    final voicesRaw = ((json['liveVoices'] as List<dynamic>?) ?? const [])
+        .map((e) => e.toString())
+        .where((e) => e.isNotEmpty)
+        .toList();
     return CoachStatus(
       configured: (json['configured'] ?? false) as bool,
       model: (json['model'] ?? '') as String,
+      liveModel: (json['liveModel'] ?? 'gemini-4-live').toString(),
+      liveVoices: voicesRaw.isNotEmpty ? voicesRaw : defaultVoices,
       mode: (json['mode'] ?? 'unconfigured') as String,
       suggestedPrompts: ((json['suggestedPrompts'] as List<dynamic>?) ?? const [])
           .map((e) => e.toString())
           .toList(),
+    );
+  }
+}
+
+class CoachActionItem {
+  const CoachActionItem({
+    required this.tool,
+    required this.ok,
+    required this.summary,
+  });
+
+  final String tool;
+  final bool ok;
+  final String summary;
+
+  factory CoachActionItem.fromJson(Map<String, dynamic> json) {
+    return CoachActionItem(
+      tool: (json['tool'] ?? '') as String,
+      ok: (json['ok'] ?? false) as bool,
+      summary: (json['summary'] ?? '') as String,
+    );
+  }
+}
+
+class CoachLiveToken {
+  const CoachLiveToken({
+    required this.token,
+    required this.model,
+    required this.voice,
+    required this.apiVersion,
+    required this.expiresAt,
+    required this.contextDate,
+    required this.contextSummary,
+  });
+
+  final String token;
+  final String model;
+  final String voice;
+  final String apiVersion;
+  final String expiresAt;
+  final String contextDate;
+  final CoachContextSummary contextSummary;
+
+  factory CoachLiveToken.fromJson(Map<String, dynamic> json) {
+    return CoachLiveToken(
+      token: (json['token'] ?? '') as String,
+      model: (json['model'] ?? 'gemini-4-live') as String,
+      voice: (json['voice'] ?? 'Kore') as String,
+      apiVersion: (json['apiVersion'] ?? 'v1beta') as String,
+      expiresAt: (json['expiresAt'] ?? '') as String,
+      contextDate: (json['contextDate'] ?? '') as String,
+      contextSummary: CoachContextSummary.fromJson(
+        (json['contextSummary'] as Map<String, dynamic>?) ?? const {},
+      ),
+    );
+  }
+}
+
+class CoachToolResult {
+  const CoachToolResult({
+    required this.ok,
+    required this.mutatedTasks,
+    required this.summary,
+    required this.result,
+  });
+
+  final bool ok;
+  final bool mutatedTasks;
+  final String summary;
+  final Map<String, dynamic> result;
+
+  factory CoachToolResult.fromJson(Map<String, dynamic> json) {
+    return CoachToolResult(
+      ok: (json['ok'] ?? false) as bool,
+      mutatedTasks: (json['mutatedTasks'] ?? false) as bool,
+      summary: (json['summary'] ?? '') as String,
+      result: (json['result'] as Map<String, dynamic>?) ?? const {},
     );
   }
 }
@@ -1723,6 +1812,8 @@ class CoachChatReply {
     required this.contextDate,
     required this.contextSummary,
     required this.suggestedFollowUps,
+    this.actions = const [],
+    this.mutatedTasks = false,
   });
 
   final String reply;
@@ -1732,6 +1823,8 @@ class CoachChatReply {
   final String contextDate;
   final CoachContextSummary contextSummary;
   final List<String> suggestedFollowUps;
+  final List<CoachActionItem> actions;
+  final bool mutatedTasks;
 
   factory CoachChatReply.fromJson(Map<String, dynamic> json) {
     return CoachChatReply(
@@ -1746,6 +1839,11 @@ class CoachChatReply {
       suggestedFollowUps: ((json['suggestedFollowUps'] as List<dynamic>?) ?? const [])
           .map((e) => e.toString())
           .toList(),
+      actions: ((json['actions'] as List<dynamic>?) ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(CoachActionItem.fromJson)
+          .toList(),
+      mutatedTasks: (json['mutatedTasks'] ?? false) as bool,
     );
   }
 }

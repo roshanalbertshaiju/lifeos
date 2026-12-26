@@ -62,6 +62,7 @@ export function App() {
   } | null>(null);
   const [commandOpen, setCommandOpen] = useState(false);
   const [shutdownOpen, setShutdownOpen] = useState(false);
+  const [openCoachLive, setOpenCoachLive] = useState(false);
 
   // Keep Today strictly synced to the current logical date (respecting dayResetHour)
   useEffect(() => {
@@ -213,8 +214,8 @@ export function App() {
       } else if (tab === 'coach') {
         void loadCoachView();
         void queryClient.prefetchQuery({
-          queryKey: ['coach-status'],
-          queryFn: api.getCoachStatus,
+          queryKey: ['coach-status', currentDate],
+          queryFn: () => api.getCoachStatus(currentDate, true),
         });
       } else if (tab === 'settings') {
         void loadSettingsView();
@@ -326,7 +327,13 @@ export function App() {
                 onClearInitialDossier={() => setPendingDossier(null)}
               />
             )}
-            {activeTab === 'coach' && <CoachView currentDate={currentDate} />}
+            {activeTab === 'coach' && (
+              <CoachView
+                currentDate={currentDate}
+                initialOpenLive={openCoachLive}
+                onClearInitialLive={() => setOpenCoachLive(false)}
+              />
+            )}
             {activeTab === 'settings' && <SettingsView />}
           </Suspense>
         )}
@@ -343,6 +350,10 @@ export function App() {
             currentDate={currentDate}
             onNavigate={setActiveTab}
             onOpenShutdown={() => setShutdownOpen(true)}
+            onStartLiveTalk={() => {
+              setOpenCoachLive(true);
+              setActiveTab('coach');
+            }}
           />
         </Suspense>
       )}

@@ -18,6 +18,7 @@ import { insightsRoutes } from './routes/insights.js';
 import { calendarRoutes } from './routes/calendar.js';
 import { exportRoutes } from './routes/export.js';
 import { coachRoutes } from './routes/coach.js';
+import { invalidateCoachContextCache } from './services/coachContext.js';
 
 export const app = new Hono<{ Variables: AuthVariables }>().basePath('/api');
 
@@ -66,6 +67,22 @@ app.use('*', async (_c, next) => {
 
 // All authenticated Daily OS endpoints
 app.use('*', authMiddleware);
+
+// Keep Coach context cache fresh whenever the user mutates any Daily OS record
+app.use('*', async (c, next) => {
+  await next();
+  const method = c.req.method.toUpperCase();
+  if (
+    (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') &&
+    c.res.status < 400 &&
+    !c.req.path.endsWith('/coach/live/token') &&
+    !c.req.path.endsWith('/coach/chat')
+  ) {
+    const userId = c.get('userId');
+    if (userId) invalidateCoachContextCache(userId);
+  }
+});
+
 app.route('/', settingsRoutes);
 app.route('/', todayRoutes);
 app.route('/', habitRoutes);

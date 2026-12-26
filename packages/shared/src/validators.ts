@@ -254,6 +254,33 @@ export const coachChatRequestSchema = z.object({
   previousInteractionId: z.string().max(240).nullable().optional(),
 });
 
+export const COACH_LIVE_VOICES = ['Kore', 'Puck', 'Charon', 'Fenrir', 'Aoede', 'Zephyr'] as const;
+export type CoachLiveVoice = (typeof COACH_LIVE_VOICES)[number];
+
+export const coachLiveTokenRequestSchema = z.object({
+  date: isoDateSchema.optional(),
+  voice: z.enum(COACH_LIVE_VOICES).optional().default('Kore'),
+  history: z.array(coachMessageSchema).max(12).optional().default([]),
+});
+
+export const COACH_TASK_TOOL_NAMES = [
+  'list_tasks',
+  'create_task',
+  'update_task',
+  'delete_task',
+  'create_habit',
+  'log_habit',
+  'delete_habit',
+  'get_daily_os_details',
+] as const;
+export type CoachTaskToolName = (typeof COACH_TASK_TOOL_NAMES)[number];
+
+export const coachToolExecuteRequestSchema = z.object({
+  name: z.enum(COACH_TASK_TOOL_NAMES),
+  args: z.record(z.unknown()).optional().default({}),
+  date: isoDateSchema.optional(),
+});
+
 export type UpdateSettingsInput = z.input<typeof updateSettingsSchema>;
 export type UpsertDailyLogInput = z.input<typeof upsertDailyLogSchema>;
 export type CreateHabitInput = z.input<typeof createHabitSchema>;
@@ -281,3 +308,5 @@ export type UpsertWorkoutSetInput = z.input<typeof upsertWorkoutSetSchema>;
 export type FinishWorkoutInput = z.input<typeof finishWorkoutSchema>;
 export type CoachMessageInput = z.input<typeof coachMessageSchema>;
 export type CoachChatRequestInput = z.input<typeof coachChatRequestSchema>;
+export type CoachLiveTokenRequestInput = z.input<typeof coachLiveTokenRequestSchema>;
+export type CoachToolExecuteRequestInput = z.input<typeof coachToolExecuteRequestSchema>;

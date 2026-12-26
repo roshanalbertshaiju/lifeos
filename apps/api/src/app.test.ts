@@ -9,7 +9,10 @@ import { app } from './app.js';
 import { resetTestDb } from './db/client.js';
 import { seedUser } from './db/seed.js';
 import { DEV_USER_ID } from './middleware/auth.js';
-import { setCoachModelRunnerForTesting } from './services/geminiCoach.js';
+import {
+  setCoachLiveTokenRunnerForTesting,
+  setCoachModelRunnerForTesting,
+} from './services/geminiCoach.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const readJson = (res: Response) => res.json() as Promise<any>;
@@ -527,8 +530,212 @@ describe('Daily OS Milestone 1 API', () => {
       expect(capturedPrevId).toBe('v1_turn_1');
       expect(t2Data.interactionId).toBe('v1_turn_2');
       expect(t2Data.suggestedFollowUps.length).toBeGreaterThan(0);
+
+      // Live Talk: status exposes liveModel + liveVoices
+      expect(statusData.liveModel).toBe('gemini-4-live');
+      expect(statusData.liveVoices).toContain('Kore');
+
+      // Live Talk: unconfigured returns 503
+      setCoachModelRunnerForTesting(null);
+      setCoachLiveTokenRunnerForTesting(null);
+      const unconfLive = await app.request('/api/coach/live/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date: '2026-12-25', voice: 'Kore' }),
+      });
+      expect(unconfLive.status).toBe(503);
+
+      // Live Talk: invalid voice rejected with 400
+      let capturedLiveSystem = '';
+      let capturedLiveVoice = '';
+      let capturedLiveModel = '';
+      setCoachLiveTokenRunnerForTesting(async (params) => {
+        capturedLiveSystem = params.systemInstruction;
+        capturedLiveVoice = params.voice;
+        capturedLiveModel = params.model;
+        return { token: 'auth_tokens/test-ephemeral-token' };
+      });
+
+      const badVoice = await app.request('/api/coach/live/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ voice: 'InvalidVoiceName' }),
+      });
+      expect(badVoice.status).toBe(400);
+
+      // Live Talk: provisions constrained ephemeral token grounded in Daily OS + chat history
+      const liveRes = await app.request('/api/coach/live/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          date: '2026-12-25',
+          voice: 'Aoede',
+          history: [{ role: 'user', content: 'Let us review my afternoon priorities.' }],
+        }),
+      });
+      expect(liveRes.status).toBe(200);
+      const liveData = await readJson(liveRes);
+      expect(liveData.token).toBe('auth_tokens/test-ephemeral-token');
+      expect(liveData.model).toBe('gemini-4-live');
+      expect(liveData.voice).toBe('Aoede');
+      expect(liveData.apiVersion).toBe('v1beta');
+      expect(liveData.contextDate).toBe('2026-12-25');
+      expect(liveData.contextSummary.todayFocusMins).toBeGreaterThanOrEqual(50);
+      expect(capturedLiveModel).toBe('gemini-4-live');
+      expect(capturedLiveVoice).toBe('Aoede');
+      expect(capturedLiveSystem).toContain('LIVE DAILY OS SNAPSHOT');
+      expect(capturedLiveSystem).toContain('LIVE VOICE MODE RULES');
+      expect(capturedLiveSystem).toContain('end_call');
+      expect(capturedLiveSystem).toContain('review my afternoon priorities');
+
+      // Agentic Task Tools: create, list, update by title, complete, and delete
+      const toolCreate = await app.request('/api/coach/tools/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'create_task',
+          date: '2026-12-25',
+          args: {
+            title: 'AI Created Stretch Routine',
+            listName: 'Personal',
+            scheduledDate: 'today',
+            isTop3: true,
+          },
+        }),
+      });
+      expect(toolCreate.status).toBe(200);
+      const createdPayload = await readJson(toolCreate);
+      expect(createdPayload.ok).toBe(true);
+      expect(createdPayload.mutatedTasks).toBe(true);
+      expect(createdPayload.result.task.title).toBe('AI Created Stretch Routine');
+      expect(createdPayload.result.task.scheduledDate).toBe('2026-12-25');
+      expect(createdPayload.result.task.isTop3).toBe(true);
+
+      // Update by partial title (mark done & reschedule)
+      const toolUpdate = await app.request('/api/coach/tools/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'update_task',
+          date: '2026-12-25',
+          args: {
+            taskTitle: 'Stretch Routine',
+            status: 'done',
+            scheduledDate: 'tomorrow',
+          },
+        }),
+      });
+      expect(toolUpdate.status).toBe(200);
+      const updatedPayload = await readJson(toolUpdate);
+      expect(updatedPayload.ok).toBe(true);
+      expect(updatedPayload.mutatedTasks).toBe(true);
+      expect(updatedPayload.result.task.status).toBe('done');
+      expect(updatedPayload.result.task.scheduledDate).toBe('2026-12-26');
+
+      // List tasks filtered by search
+      const toolList = await app.request('/api/coach/tools/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'list_tasks',
+          date: '2026-12-25',
+          args: { search: 'Stretch Routine' },
+        }),
+      });
+      expect(toolList.status).toBe(200);
+      const listPayload = await readJson(toolList);
+      expect(listPayload.ok).toBe(true);
+      expect(listPayload.mutatedTasks).toBe(false);
+      expect(listPayload.result.tasks.length).toBe(1);
+
+      // Delete task by ID
+      const toolDelete = await app.request('/api/coach/tools/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'delete_task',
+          date: '2026-12-25',
+          args: { taskId: createdPayload.result.task.id },
+        }),
+      });
+      expect(toolDelete.status).toBe(200);
+      const delPayload = await readJson(toolDelete);
+      expect(delPayload.ok).toBe(true);
+      expect(delPayload.mutatedTasks).toBe(true);
+
+      // On-demand details tool fetches heavy sections (vault, library, workouts) lazily
+      const toolDetails = await app.request('/api/coach/tools/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'get_daily_os_details',
+          date: '2026-12-25',
+          args: { section: 'all' },
+        }),
+      });
+      expect(toolDetails.status).toBe(200);
+      const detailsPayload = await readJson(toolDetails);
+      expect(detailsPayload.ok).toBe(true);
+      expect(detailsPayload.mutatedTasks).toBe(false);
+      expect(Array.isArray(detailsPayload.result.vault)).toBe(true);
+      expect(Array.isArray(detailsPayload.result.reading)).toBe(true);
+      expect(Array.isArray(detailsPayload.result.workouts)).toBe(true);
+
+      // Habit/Supplement Coach tools: create, check off, and remove
+      const toolCreateHabit = await app.request('/api/coach/tools/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'create_habit',
+          date: '2026-12-25',
+          args: { name: 'Omega-3 2g', groupName: 'Supplements', type: 'binary' },
+        }),
+      });
+      expect(toolCreateHabit.status).toBe(200);
+      const createdHabitPayload = await readJson(toolCreateHabit);
+      expect(createdHabitPayload.ok).toBe(true);
+      expect(createdHabitPayload.mutatedTasks).toBe(true);
+      expect(createdHabitPayload.result.habit.name).toBe('Omega-3 2g');
+      expect(createdHabitPayload.result.habit.groupName).toBe('Supplements');
+
+      const toolLogHabit = await app.request('/api/coach/tools/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'log_habit',
+          date: '2026-12-25',
+          args: { habitName: 'Omega-3', completed: true },
+        }),
+      });
+      expect(toolLogHabit.status).toBe(200);
+      const loggedHabitPayload = await readJson(toolLogHabit);
+      expect(loggedHabitPayload.ok).toBe(true);
+      expect(loggedHabitPayload.result.completed).toBe(true);
+
+      const toolDeleteHabit = await app.request('/api/coach/tools/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'delete_habit',
+          date: '2026-12-25',
+          args: { habitName: 'Omega-3' },
+        }),
+      });
+      expect(toolDeleteHabit.status).toBe(200);
+      const deletedHabitPayload = await readJson(toolDeleteHabit);
+      expect(deletedHabitPayload.ok).toBe(true);
+      expect(deletedHabitPayload.mutatedTasks).toBe(true);
+
+      // Unknown tool rejected with 400
+      const badTool = await app.request('/api/coach/tools/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'drop_database', args: {} }),
+      });
+      expect(badTool.status).toBe(400);
     } finally {
       setCoachModelRunnerForTesting(null);
+      setCoachLiveTokenRunnerForTesting(null);
       if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
     }
   });
