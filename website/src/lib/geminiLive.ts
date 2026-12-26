@@ -298,13 +298,16 @@ export class GeminiLiveVoiceSession {
     this.playbackGain.connect(this.playbackAnalyser);
     this.playbackAnalyser.connect(this.playbackCtx.destination);
 
-    // Preload AudioWorklet module while token fetch is still in flight
+    // Preload AudioWorklet module while token fetch is still in flight;
+    // if addModule fails (e.g. strict CSP), gracefully fall back to ScriptProcessorNode
     if (this.captureCtx.audioWorklet && !this.workletLoaded) {
       const blob = new Blob([CAPTURE_WORKLET_SOURCE], { type: 'application/javascript' });
       const url = URL.createObjectURL(blob);
       try {
         await this.captureCtx.audioWorklet.addModule(url);
         this.workletLoaded = true;
+      } catch {
+        this.workletLoaded = false;
       } finally {
         URL.revokeObjectURL(url);
       }
@@ -728,17 +731,7 @@ export class GeminiLiveVoiceSession {
     if (!this.captureCtx || !this.micStream) return;
     this.micSource = this.captureCtx.createMediaStreamSource(this.micStream);
 
-    if (this.captureCtx.audioWorklet) {
-      if (!this.workletLoaded) {
-        const blob = new Blob([CAPTURE_WORKLET_SOURCE], { type: 'application/javascript' });
-        const url = URL.createObjectURL(blob);
-        try {
-          await this.captureCtx.audioWorklet.addModule(url);
-          this.workletLoaded = true;
-        } finally {
-          URL.revokeObjectURL(url);
-        }
-      }
+    if (this.captureCtx.audioWorklet && this.workletLoaded) {
 
       const worklet = new AudioWorkletNode(this.captureCtx, 'daily-os-pcm-capture', {
         processorOptions: {

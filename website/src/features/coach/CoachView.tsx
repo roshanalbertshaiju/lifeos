@@ -159,6 +159,10 @@ export function CoachView({
     }
   }, [initialOpenLive, onClearInitialLive]);
 
+  const handleCloseLiveTalk = useCallback(() => {
+    setLiveTalkOpen(false);
+  }, []);
+
   const handleLiveTranscriptCommit = useCallback((turns: LiveTranscriptTurn[]) => {
     if (turns.length === 0) return;
     setInteractionId(null);
@@ -576,7 +580,7 @@ export function CoachView({
             autoStart={true}
             onContextSynced={setContextSummary}
             onTranscriptCommit={handleLiveTranscriptCommit}
-            onClose={() => setLiveTalkOpen(false)}
+            onClose={handleCloseLiveTalk}
           />
         )}
 

@@ -126,6 +126,12 @@ export function LiveTalkPanel({
   ecoMicGateRef.current = ecoMicGate;
   const chatHistoryRef = useRef(chatHistory);
   chatHistoryRef.current = chatHistory;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const onContextSyncedRef = useRef(onContextSynced);
+  onContextSyncedRef.current = onContextSynced;
+  const onTranscriptCommitRef = useRef(onTranscriptCommit);
+  onTranscriptCommitRef.current = onTranscriptCommit;
   const confirmResolverRef = useRef<
     ((decision: { confirmed: boolean; args?: Record<string, unknown> }) => void) | null
   >(null);
@@ -138,8 +144,8 @@ export function LiveTalkPanel({
     const uncommitted = turnsRef.current.filter((t) => !committedIdsRef.current.has(t.id));
     if (uncommitted.length === 0) return;
     for (const t of uncommitted) committedIdsRef.current.add(t.id);
-    onTranscriptCommit(uncommitted);
-  }, [onTranscriptCommit]);
+    onTranscriptCommitRef.current(uncommitted);
+  }, []);
 
   const invalidateTaskCaches = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ['today'] });
@@ -306,7 +312,7 @@ export function LiveTalkPanel({
         },
         onAutoHangup: () => {
           commitNewTurns();
-          if (mountedRef.current) onClose();
+          if (mountedRef.current) onCloseRef.current();
         },
         onNotice: (msg) => {
           if (mountedRef.current && attemptIdRef.current === attemptId) setNotice(msg);
@@ -321,6 +327,12 @@ export function LiveTalkPanel({
       sessionRef.current = session;
       session.setEcoMicGate(ecoMicGateRef.current);
 
+      const permHintTimer = window.setTimeout(() => {
+        if (mountedRef.current && attemptIdRef.current === attemptId) {
+          setConnectStage('Waiting for microphone permission or live token…');
+        }
+      }, 2_500);
+
       try {
         // Overlap mic/worklet initialization with backend ephemeral token creation
         const [, tokenRes] = await Promise.all([
@@ -329,17 +341,18 @@ export function LiveTalkPanel({
             {
               date: currentDate,
               voice: selectedVoice,
-              history: chatHistoryRef.current.slice(-10),
+              history: chatHistoryRef.current.slice(-4),
             },
             abortController.signal,
           ),
         ]);
+        window.clearTimeout(permHintTimer);
         if (!mountedRef.current || attemptIdRef.current !== attemptId) {
           session.disconnect();
           return;
         }
         tokenAbortRef.current = null;
-        onContextSynced?.(tokenRes.contextSummary);
+        onContextSyncedRef.current?.(tokenRes.contextSummary);
         setConnectStage('Opening live voice stream…');
 
         await session.connect({
@@ -351,6 +364,7 @@ export function LiveTalkPanel({
           session.disconnect();
         }
       } catch (err) {
+        window.clearTimeout(permHintTimer);
         session.disconnect();
         if (sessionRef.current === session) sessionRef.current = null;
         if (abortController.signal.aborted) return;
@@ -361,16 +375,19 @@ export function LiveTalkPanel({
         setState('error');
       }
     },
-    [commitNewTurns, currentDate, handleLiveToolCall, onClose, onContextSynced],
+    [commitNewTurns, currentDate, handleLiveToolCall],
   );
 
-  // StrictMode-safe auto-start & guaranteed mic/WebSocket cleanup on unmount
+  const startSessionRef = useRef(startSession);
+  startSessionRef.current = startSession;
+
+  // StrictMode-safe auto-start & guaranteed mic/WebSocket cleanup on unmount ONLY
   useEffect(() => {
     mountedRef.current = true;
     const startTimer = autoStart
       ? window.setTimeout(() => {
           if (mountedRef.current) {
-            void startSession(voiceRef.current);
+            void startSessionRef.current(voiceRef.current);
           }
         }, 0)
       : null;
@@ -387,7 +404,7 @@ export function LiveTalkPanel({
       sessionRef.current = null;
       commitNewTurns();
     };
-  }, [autoStart, commitNewTurns, startSession]);
+  }, [autoStart, commitNewTurns]);
 
   // Elapsed timer while connected
   useEffect(() => {
