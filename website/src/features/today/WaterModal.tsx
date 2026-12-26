@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { formatWaterVolume } from '@daily-os/shared/domain';
 
@@ -375,9 +376,9 @@ export function WaterModal({
     onClose();
   };
 
-  return (
+  return createPortal(
     <div
-      className="os-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="os-modal-backdrop fixed inset-0 z-[80] flex items-center justify-center p-4"
       style={{
         background: 'rgba(3, 5, 9, 0.84)',
         backdropFilter: 'blur(12px)',
@@ -549,6 +550,7 @@ export function WaterModal({
           </button>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
