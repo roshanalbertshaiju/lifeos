@@ -154,6 +154,8 @@ void main() {
                 children: [
                   MonochromeProgressBar(value: 0.65),
                   SizedBox(height: 12),
+                  HydrationRingGauge(progress: 0.5),
+                  SizedBox(height: 12),
                   SizedBox(
                     height: 140,
                     width: 300,

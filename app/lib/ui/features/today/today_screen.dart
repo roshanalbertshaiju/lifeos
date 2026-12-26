@@ -857,82 +857,97 @@ class _TodayScreenState extends State<TodayScreen> {
         ),
         const SizedBox(height: 10),
 
-        // Water & Hydration Monolith
+        // Water & Hydration Monolith with Circular Filling Ring & Water Drop
         ObsidianCard(
           padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+          child: Row(
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.water_drop_outlined,
-                        size: 14,
-                        color: waterPct >= 1.0 ? p.signal : p.inkMuted,
-                      ),
-                      const SizedBox(width: 6),
-                      const SectionMonoLabel('Water'),
-                    ],
-                  ),
-                  Text(
-                    '${DailyOsDate.formatWater(waterMl)} / ${DailyOsDate.formatWater(waterTarget)}',
-                    style: OsTheme.mono(
-                      context,
-                      size: 11.5,
-                      weight: waterPct >= 1.0 ? FontWeight.w600 : FontWeight.w500,
-                      color: waterPct >= 1.0 ? p.ink : p.inkSecondary,
-                    ),
-                  ),
-                ],
+              HydrationRingGauge(
+                progress: waterPct,
+                size: 56,
+                onTap: () => adjustWater(250),
               ),
-              const SizedBox(height: 10),
-              MonochromeProgressBar(value: waterPct, height: 5),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  if (waterMl > 0) ...[
-                    CarvedWell(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                      onTap: () => adjustWater(-250),
-                      child: Text('-250', style: OsTheme.mono(context, size: 11, color: p.inkDim)),
-                    ),
-                    const SizedBox(width: 6),
-                  ],
-                  Expanded(
-                    child: CarvedWell(
-                      padding: const EdgeInsets.symmetric(vertical: 6),
-                      onTap: () => adjustWater(250),
-                      child: Center(
-                        child: Text(
-                          '+250 ml',
-                          style: OsTheme.mono(context, size: 11.5, color: p.inkSecondary),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.baseline,
+                          textBaseline: TextBaseline.alphabetic,
+                          children: [
+                            const SectionMonoLabel('Water'),
+                            const SizedBox(width: 8),
+                            Text(
+                              '${(waterPct * 100).round()}%',
+                              style: OsTheme.mono(
+                                context,
+                                size: 10.5,
+                                color: waterPct >= 1.0 ? p.ink : p.inkDim,
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: CarvedWell(
-                      padding: const EdgeInsets.symmetric(vertical: 6),
-                      borderColor: p.borderStrong,
-                      onTap: () => adjustWater(500),
-                      child: Center(
-                        child: Text(
-                          '+500 ml',
+                        Text(
+                          '${DailyOsDate.formatWater(waterMl)} / ${DailyOsDate.formatWater(waterTarget)}',
                           style: OsTheme.mono(
                             context,
                             size: 11.5,
-                            weight: FontWeight.w600,
-                            color: p.ink,
+                            weight: waterPct >= 1.0 ? FontWeight.w600 : FontWeight.w500,
+                            color: waterPct >= 1.0 ? p.ink : p.inkSecondary,
                           ),
                         ),
-                      ),
+                      ],
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        if (waterMl > 0) ...[
+                          CarvedWell(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            onTap: () => adjustWater(-250),
+                            child: Text('-250', style: OsTheme.mono(context, size: 11, color: p.inkDim)),
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                        Expanded(
+                          child: CarvedWell(
+                            padding: const EdgeInsets.symmetric(vertical: 6),
+                            onTap: () => adjustWater(250),
+                            child: Center(
+                              child: Text(
+                                '+250 ml',
+                                style: OsTheme.mono(context, size: 11.5, color: p.inkSecondary),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: CarvedWell(
+                            padding: const EdgeInsets.symmetric(vertical: 6),
+                            borderColor: p.borderStrong,
+                            onTap: () => adjustWater(500),
+                            child: Center(
+                              child: Text(
+                                '+500 ml',
+                                style: OsTheme.mono(
+                                  context,
+                                  size: 11.5,
+                                  weight: FontWeight.w600,
+                                  color: p.ink,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ],
           ),

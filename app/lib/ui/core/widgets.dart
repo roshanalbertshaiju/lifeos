@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'theme.dart';
 
@@ -383,5 +384,166 @@ class SectionMonoLabel extends StatelessWidget {
         letterSpacing: 1.0,
       ),
     );
+  }
+}
+
+/// Circular monochrome hydration ring with a filling water drop centerpiece.
+class HydrationRingGauge extends StatelessWidget {
+  const HydrationRingGauge({
+    super.key,
+    required this.progress,
+    this.size = 56,
+    this.onTap,
+  });
+
+  final double progress; // 0.0 .. 1.0
+  final double size;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = OsPalette.of(context);
+    final clamped = progress.clamp(0.0, 1.0);
+    final gauge = TweenAnimationBuilder<double>(
+      tween: Tween<double>(end: clamped),
+      duration: const Duration(milliseconds: 380),
+      curve: Curves.easeOutCubic,
+      builder: (context, animated, _) {
+        return Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: p.wellBg,
+          ),
+          child: CustomPaint(
+            painter: _HydrationRingPainter(
+              progress: animated,
+              trackColor: p.borderStrong.withValues(alpha: 0.45),
+              signalColor: p.signal,
+              outlineColor: animated >= 1.0 ? p.signal : p.inkSecondary,
+              glintColor: p.canvas,
+              isDark: p.isDark,
+            ),
+          ),
+        );
+      },
+    );
+
+    if (onTap == null) return gauge;
+    return GestureDetector(onTap: onTap, child: gauge);
+  }
+}
+
+class _HydrationRingPainter extends CustomPainter {
+  const _HydrationRingPainter({
+    required this.progress,
+    required this.trackColor,
+    required this.signalColor,
+    required this.outlineColor,
+    required this.glintColor,
+    required this.isDark,
+  });
+
+  final double progress;
+  final Color trackColor;
+  final Color signalColor;
+  final Color outlineColor;
+  final Color glintColor;
+  final bool isDark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final center = Offset(w / 2, h / 2);
+    final strokeW = w * 0.068;
+    final radius = (math.min(w, h) / 2) - strokeW;
+
+    // 1. Outer circular track
+    final trackPaint = Paint()
+      ..color = trackColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeW;
+    canvas.drawCircle(center, radius, trackPaint);
+
+    // 2. Clockwise progress arc
+    if (progress > 0.001) {
+      final rect = Rect.fromCircle(center: center, radius: radius);
+      final sweep = 2 * math.pi * progress;
+
+      if (isDark) {
+        final glowPaint = Paint()
+          ..color = signalColor.withValues(alpha: progress >= 1.0 ? 0.34 : 0.18)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = strokeW + 2.5
+          ..strokeCap = StrokeCap.round
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
+        canvas.drawArc(rect, -math.pi / 2, sweep, false, glowPaint);
+      }
+
+      final arcPaint = Paint()
+        ..color = signalColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeW
+        ..strokeCap = StrokeCap.round;
+      canvas.drawArc(rect, -math.pi / 2, sweep, false, arcPaint);
+    }
+
+    // 3. Water drop path centered inside ring
+    final s = w / 64.0;
+    final dropPath = Path()
+      ..moveTo(32 * s, 17.5 * s)
+      ..cubicTo(32 * s, 17.5 * s, 22.5 * s, 28.5 * s, 22.5 * s, 35.8 * s)
+      ..cubicTo(22.5 * s, 41.2 * s, 26.75 * s, 45.5 * s, 32 * s, 45.5 * s)
+      ..cubicTo(37.25 * s, 45.5 * s, 41.5 * s, 41.2 * s, 41.5 * s, 35.8 * s)
+      ..cubicTo(41.5 * s, 28.5 * s, 32 * s, 17.5 * s, 32 * s, 17.5 * s)
+      ..close();
+
+    // Fill water drop from bottom proportional to progress
+    if (progress > 0.001) {
+      canvas.save();
+      canvas.clipPath(dropPath);
+      final liquidHeight = (28.0 * progress) * s;
+      final liquidTop = (45.5 * s) - liquidHeight;
+      final fillPaint = Paint()
+        ..color = signalColor.withValues(alpha: progress >= 1.0 ? 0.92 : 0.74)
+        ..style = PaintingStyle.fill;
+      canvas.drawRect(
+        Rect.fromLTWH(20 * s, liquidTop, 24 * s, liquidHeight + (2 * s)),
+        fillPaint,
+      );
+      canvas.restore();
+    }
+
+    // Crisp drop outline
+    final outlinePaint = Paint()
+      ..color = outlineColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.65 * s
+      ..strokeJoin = StrokeJoin.round;
+    canvas.drawPath(dropPath, outlinePaint);
+
+    // Subtle specular glint when liquid covers lower belly
+    if (progress > 0.35) {
+      final glintPath = Path()
+        ..moveTo(26.5 * s, 35.4 * s)
+        ..cubicTo(26.5 * s, 38.2 * s, 28.0 * s, 40.3 * s, 30.0 * s, 41.2 * s);
+      final glintPaint = Paint()
+        ..color = glintColor.withValues(alpha: 0.45)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4 * s
+        ..strokeCap = StrokeCap.round;
+      canvas.drawPath(glintPath, glintPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _HydrationRingPainter oldDelegate) {
+    return oldDelegate.progress != progress ||
+        oldDelegate.trackColor != trackColor ||
+        oldDelegate.signalColor != signalColor ||
+        oldDelegate.outlineColor != outlineColor ||
+        oldDelegate.isDark != isDark;
   }
 }

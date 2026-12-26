@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Droplets, Minus, Moon, Sun } from 'lucide-react';
+import { useEffect, useId, useState } from 'react';
+import { Minus, Moon, Sun } from 'lucide-react';
 import {
   addDays,
   calculateSleepMinutes,
@@ -52,6 +52,109 @@ function buildSleepWindowIso(date: string, bedTime: string, wakeTime: string): {
     end = new Date(end.getTime() + 24 * 60 * 60_000);
   }
   return { sleepStart: start.toISOString(), sleepEnd: end.toISOString() };
+}
+
+const HYDRATION_DROP_PATH =
+  'M 32 17.5 C 32 17.5 22.5 28.5 22.5 35.8 C 22.5 41.2 26.75 45.5 32 45.5 C 37.25 45.5 41.5 41.2 41.5 35.8 C 41.5 28.5 32 17.5 32 17.5 Z';
+const HYDRATION_RING_RADIUS = 27;
+const HYDRATION_RING_CIRCUMFERENCE = 2 * Math.PI * HYDRATION_RING_RADIUS;
+
+function HydrationRingGauge({ ratio, onQuickAdd }: { ratio: number; onQuickAdd: () => void }) {
+  const clipId = useId();
+  const clamped = Math.max(0, Math.min(1, ratio));
+  const dashOffset = HYDRATION_RING_CIRCUMFERENCE * (1 - clamped);
+  const liquidHeight = 28 * clamped;
+  const liquidY = 45.5 - liquidHeight;
+
+  return (
+    <button
+      type="button"
+      onClick={onQuickAdd}
+      title="Tap to add 250 ml"
+      aria-label="Add 250 ml water"
+      className="os-snap relative shrink-0 w-[52px] h-[52px] rounded-full flex items-center justify-center cursor-pointer group"
+      style={{
+        background: 'var(--os-well-bg)',
+        boxShadow: 'inset 0 2px 6px rgba(0, 0, 0, 0.55)',
+      }}
+    >
+      <svg
+        viewBox="0 0 64 64"
+        className="w-full h-full overflow-visible"
+        aria-hidden="true"
+      >
+        <defs>
+          <clipPath id={clipId}>
+            <path d={HYDRATION_DROP_PATH} />
+          </clipPath>
+        </defs>
+
+        {/* Outer recessed circular track */}
+        <circle
+          cx="32"
+          cy="32"
+          r={HYDRATION_RING_RADIUS}
+          fill="none"
+          stroke="var(--os-border-strong)"
+          strokeOpacity="0.45"
+          strokeWidth="4"
+        />
+
+        {/* Animated clockwise hydration progress arc */}
+        <circle
+          cx="32"
+          cy="32"
+          r={HYDRATION_RING_RADIUS}
+          fill="none"
+          stroke="var(--os-signal)"
+          strokeWidth="4"
+          strokeLinecap="round"
+          strokeDasharray={HYDRATION_RING_CIRCUMFERENCE}
+          strokeDashoffset={dashOffset}
+          transform="rotate(-90 32 32)"
+          style={{
+            transition: 'stroke-dashoffset 420ms cubic-bezier(0.22, 1, 0.36, 1)',
+            filter:
+              clamped > 0
+                ? `drop-shadow(0 0 ${clamped >= 1 ? 6 : 4}px rgba(255, 255, 255, ${clamped >= 1 ? 0.42 : 0.22}))`
+                : 'none',
+          }}
+        />
+
+        {/* Water drop interior fill rising with hydration ratio */}
+        <g clipPath={`url(#${clipId})`}>
+          <rect
+            x="20"
+            y={liquidY}
+            width="24"
+            height={liquidHeight + 2}
+            fill="var(--os-signal)"
+            fillOpacity={clamped >= 1 ? 0.92 : 0.72}
+            style={{ transition: 'y 420ms cubic-bezier(0.22, 1, 0.36, 1), height 420ms cubic-bezier(0.22, 1, 0.36, 1)' }}
+          />
+        </g>
+
+        {/* Crisp water drop silhouette */}
+        <path
+          d={HYDRATION_DROP_PATH}
+          fill="none"
+          stroke={clamped >= 1 ? 'var(--os-signal)' : 'var(--os-ink-secondary)'}
+          strokeWidth="1.65"
+          strokeLinejoin="round"
+        />
+
+        {/* Delicate specular glint on left belly of the drop */}
+        <path
+          d="M 26.5 35.4 C 26.5 38.2 28.0 40.3 30.0 41.2"
+          fill="none"
+          stroke="var(--os-canvas)"
+          strokeOpacity={clamped > 0.35 ? 0.45 : 0.0}
+          strokeWidth="1.4"
+          strokeLinecap="round"
+        />
+      </svg>
+    </button>
+  );
 }
 
 export function VitalsStrip({
@@ -381,60 +484,80 @@ export function VitalsStrip({
       {(() => {
         const waterMl = dailyLog.waterMl ?? 0;
         const target = waterTargetMl > 0 ? waterTargetMl : 2500;
-        const pct = Math.min(100, Math.round((waterMl / target) * 100));
+        const ratio = Math.min(1, waterMl / target);
+        const pct = Math.round(ratio * 100);
         const adjustWater = (delta: number) => {
           const next = Math.max(0, Math.min(20000, waterMl + delta));
           onPatchDailyLog({ waterMl: next });
         };
 
         return (
-          <ObsidianTile className="p-4 col-span-1 lg:col-span-3 flex flex-col justify-between gap-2.5">
+          <ObsidianTile className="p-3.5 sm:p-4 col-span-1 lg:col-span-3 flex flex-col justify-between gap-2.5">
             <div className="flex items-center justify-between gap-1">
               <span
-                className="os-mono text-[11px] uppercase tracking-[0.08em] flex items-center gap-1"
+                className="os-mono text-[11px] uppercase tracking-[0.08em]"
                 style={{ color: 'var(--os-ink-muted)' }}
               >
-                <Droplets className="w-3 h-3" style={{ color: pct >= 100 ? 'var(--os-signal)' : 'var(--os-ink-dim)' }} />
-                <span>Water</span>
+                Water
               </span>
-              <span className="os-mono text-[10.5px]" style={{ color: pct >= 100 ? 'var(--os-ink)' : 'var(--os-ink-dim)' }}>
-                {formatWaterVolume(waterMl)} / {formatWaterVolume(target)}
+              <span
+                className="os-mono text-[10.5px]"
+                style={{ color: pct >= 100 ? 'var(--os-ink)' : 'var(--os-ink-dim)' }}
+              >
+                {pct}%
               </span>
             </div>
 
-            <div className="h-1.5 progress-track">
-              <div className="h-full progress-fill" style={{ width: `${pct}%` }} />
-            </div>
+            <div className="flex items-center gap-3">
+              <HydrationRingGauge ratio={ratio} onQuickAdd={() => adjustWater(250)} />
 
-            <div className="flex items-center gap-1">
-              {waterMl > 0 && (
-                <button
-                  type="button"
-                  onClick={() => adjustWater(-250)}
-                  aria-label="Subtract 250 ml water"
-                  title="-250 ml"
-                  className="os-snap p-1.5 well well-interactive cursor-pointer shrink-0"
-                  style={{ color: 'var(--os-ink-dim)' }}
-                >
-                  <Minus className="w-3 h-3" />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => adjustWater(250)}
-                className="os-snap os-mono text-[11px] flex-1 py-1 well well-interactive cursor-pointer text-center"
-                style={{ color: 'var(--os-ink-secondary)' }}
-              >
-                +250
-              </button>
-              <button
-                type="button"
-                onClick={() => adjustWater(500)}
-                className="os-snap os-mono text-[11px] flex-1 py-1 well well-interactive cursor-pointer text-center"
-                style={{ color: 'var(--os-ink)', borderColor: 'var(--os-border-strong)' }}
-              >
-                +500
-              </button>
+              <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+                <div className="flex items-baseline gap-1 min-w-0">
+                  <span
+                    className="os-display os-mono text-[15px] leading-none truncate"
+                    style={{ color: 'var(--os-ink)' }}
+                  >
+                    {formatWaterVolume(waterMl)}
+                  </span>
+                  <span
+                    className="os-mono text-[10px] shrink-0"
+                    style={{ color: 'var(--os-ink-dim)' }}
+                  >
+                    / {formatWaterVolume(target)}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1">
+                  {waterMl > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => adjustWater(-250)}
+                      aria-label="Subtract 250 ml water"
+                      title="-250 ml"
+                      className="os-snap p-1 well well-interactive cursor-pointer shrink-0"
+                      style={{ color: 'var(--os-ink-dim)' }}
+                    >
+                      <Minus className="w-2.5 h-2.5" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => adjustWater(250)}
+                    className="os-snap os-mono text-[10.5px] flex-1 py-1 well well-interactive cursor-pointer text-center"
+                    style={{ color: 'var(--os-ink-secondary)' }}
+                  >
+                    +250
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => adjustWater(500)}
+                    className="os-snap os-mono text-[10.5px] flex-1 py-1 well well-interactive cursor-pointer text-center"
+                    style={{ color: 'var(--os-ink)', borderColor: 'var(--os-border-strong)' }}
+                  >
+                    +500
+                  </button>
+                </div>
+              </div>
             </div>
           </ObsidianTile>
         );
