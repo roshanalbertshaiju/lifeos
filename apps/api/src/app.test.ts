@@ -807,4 +807,162 @@ describe('Daily OS Milestone 1 API', () => {
     const futureRes = await app.request('/api/day/2099-01-01');
     expect(futureRes.status).toBe(400);
   });
+
+  it('powers all 4 proactive pillars: friction signals, cached Morning Brief, Weekly Reset, and Voice Rituals', async () => {
+    const targetDate = '2027-01-10';
+
+    // Seed stuck task (rolloverCount >= 3) + high phone time + low 3-day sleep
+    const stuckRes = await app.request('/api/tasks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Write Q1 Architecture Memo',
+        listName: 'Work',
+        scheduledDate: targetDate,
+        isTop3: false,
+      }),
+    });
+    expect(stuckRes.status).toBe(201);
+    const stuckTask = (await readJson(stuckRes)).task;
+
+    await app.request(`/api/tasks/${stuckTask.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rolloverCount: 4 }),
+    });
+
+    await app.request(`/api/daily-logs/${targetDate}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        phoneMinsManual: 155,
+        sleepStart: '2027-01-10T01:30:00.000Z',
+        sleepEnd: '2027-01-10T07:00:00.000Z',
+      }),
+    });
+    await app.request('/api/daily-logs/2027-01-09', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sleepStart: '2027-01-08T23:00:00.000Z',
+        sleepEnd: '2027-01-09T04:30:00.000Z',
+      }),
+    });
+
+    // 1. Friction Signals on GET /api/today
+    const todayRes = await app.request(`/api/today?date=${targetDate}`);
+    expect(todayRes.status).toBe(200);
+    const todayData = await readJson(todayRes);
+    const kinds = (todayData.signals as Array<{ kind: string }>).map((s) => s.kind);
+    expect(kinds).toContain('phone_drift');
+    expect(kinds).toContain('stuck_task');
+    expect(kinds).toContain('sleep_drift');
+    expect(todayData.sleepTrend.avg3dHours).toBe(5.5);
+
+    // 2. Cached Morning Brief (AI JSON + cached read)
+    let briefCalls = 0;
+    setCoachModelRunnerForTesting(async () => {
+      briefCalls++;
+      return {
+        text: JSON.stringify({
+          headline: '5.5h sleep — keep Top 3 lean and finish memo first.',
+          advice: 'Start with a 25-min sprint before checking messages.',
+          suggestedTop3: [{ title: 'Write Q1 Architecture Memo' }],
+        }),
+        interactionId: null,
+      };
+    });
+
+    try {
+      const brief1Res = await app.request(`/api/coach/brief?date=${targetDate}`);
+      expect(brief1Res.status).toBe(200);
+      const brief1 = (await readJson(brief1Res)).brief;
+      expect(brief1.source).toBe('ai');
+      expect(brief1.headline).toContain('5.5h sleep');
+      expect(brief1.suggestedTop3[0].taskId).toBe(stuckTask.id);
+      expect(briefCalls).toBe(1);
+
+      // Second read hits DB cache (0 additional LLM calls)
+      const brief2Res = await app.request(`/api/coach/brief?date=${targetDate}`);
+      expect(brief2Res.status).toBe(200);
+      expect(briefCalls).toBe(1);
+
+      // 3. Proactive Weekly Reset rollup + commit
+      const weeklyRes = await app.request(`/api/weekly-reset?date=${targetDate}`);
+      expect(weeklyRes.status).toBe(200);
+      const weekly = await readJson(weeklyRes);
+      expect(weekly.sealed).toBe(false);
+      expect(weekly.stuckTasks.some((t: { id: string }) => t.id === stuckTask.id)).toBe(true);
+      expect(weekly.aiSummary.length).toBeGreaterThan(10);
+
+      const commitRes = await app.request('/api/weekly-reset/commit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          weekKey: weekly.weekKey,
+          nextWeekKey: weekly.nextWeekKey,
+          topWin: 'Shipped proactive co-pilot',
+          topBlocker: 'Late night phone drift',
+          pruneTasks: [{ taskId: stuckTask.id, action: 'backlog' }],
+          nextWeekTargets: ['Ship v2 mobile build', '4 strength sessions'],
+        }),
+      });
+      expect(commitRes.status).toBe(200);
+      const commitData = await readJson(commitRes);
+      expect(commitData.createdTargets.length).toBe(2);
+
+      const weeklyAfterRes = await app.request(`/api/weekly-reset?date=${targetDate}`);
+      const weeklyAfter = await readJson(weeklyAfterRes);
+      expect(weeklyAfter.sealed).toBe(true);
+      expect(weeklyAfter.topWin).toBe('Shipped proactive co-pilot');
+
+      // 4. Proactive Voice Rituals (ritualMode + seal_day_shutdown + create_target)
+      let capturedRitualPrompt = '';
+      setCoachLiveTokenRunnerForTesting(async (params) => {
+        capturedRitualPrompt = params.systemInstruction;
+        return { token: 'auth_tokens/ritual-token' };
+      });
+      const liveRitualRes = await app.request('/api/coach/live/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          date: targetDate,
+          voice: 'Kore',
+          ritualMode: 'evening_shutdown',
+        }),
+      });
+      expect(liveRitualRes.status).toBe(200);
+      const liveRitual = await readJson(liveRitualRes);
+      expect(liveRitual.ritualMode).toBe('evening_shutdown');
+      expect(capturedRitualPrompt).toContain('60-SECOND EVENING SHUTDOWN');
+      expect(capturedRitualPrompt).toContain('seal_day_shutdown');
+
+      const sealToolRes = await app.request('/api/coach/tools/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'seal_day_shutdown',
+          date: targetDate,
+          args: { reflectionWin: 'Voice sealed the day', reflectionNext: 'Deep work at 9am' },
+        }),
+      });
+      expect(sealToolRes.status).toBe(200);
+      expect((await readJson(sealToolRes)).ok).toBe(true);
+
+      const targetToolRes = await app.request('/api/coach/tools/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'create_target',
+          date: targetDate,
+          args: { title: 'Voice Weekly Target', periodType: 'weekly' },
+        }),
+      });
+      expect(targetToolRes.status).toBe(200);
+      expect((await readJson(targetToolRes)).ok).toBe(true);
+    } finally {
+      setCoachModelRunnerForTesting(null);
+      setCoachLiveTokenRunnerForTesting(null);
+    }
+  });
 });

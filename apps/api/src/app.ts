@@ -18,6 +18,7 @@ import { insightsRoutes } from './routes/insights.js';
 import { calendarRoutes } from './routes/calendar.js';
 import { exportRoutes } from './routes/export.js';
 import { coachRoutes } from './routes/coach.js';
+import { weeklyRoutes } from './routes/weekly.js';
 import { invalidateCoachContextCache } from './services/coachContext.js';
 
 export const app = new Hono<{ Variables: AuthVariables }>().basePath('/api');
@@ -98,6 +99,7 @@ app.route('/', insightsRoutes);
 app.route('/', calendarRoutes);
 app.route('/', exportRoutes);
 app.route('/', coachRoutes);
+app.route('/', weeklyRoutes);
 
 app.onError((err, c) => {
   console.error('[api] Unhandled error:', err);

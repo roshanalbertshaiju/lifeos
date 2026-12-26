@@ -38,6 +38,20 @@ export interface WorkoutTemplateExercise {
   superset_group?: string | null;
 }
 
+export interface MorningBriefSuggestion {
+  title: string;
+  taskId?: string | null;
+}
+
+export interface MorningBriefPayload {
+  date: string;
+  headline: string;
+  advice: string;
+  suggestedTop3: MorningBriefSuggestion[];
+  source: 'ai' | 'heuristic';
+  generatedAt: string;
+}
+
 // 1. User Settings
 export const userSettings = pgTable('user_settings', {
   userId: uuid('user_id').primaryKey(),
@@ -70,6 +84,7 @@ export const dailyLogs = pgTable(
     reflectionBlocker: text('reflection_blocker').notNull().default(''),
     reflectionNext: text('reflection_next').notNull().default(''),
     shutdownDone: boolean('shutdown_done').notNull().default(false),
+    morningBriefJson: jsonb('morning_brief_json').$type<MorningBriefPayload | null>(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -342,6 +357,25 @@ export const vaultNotes = pgTable(
   ],
 );
 
+// 15. Weekly Resets (Proactive Sunday/Monday Seal-the-Week)
+export const weeklyResets = pgTable(
+  'weekly_resets',
+  {
+    userId: uuid('user_id').notNull(),
+    weekKey: text('week_key').notNull(),
+    aiSummary: text('ai_summary').notNull().default(''),
+    topWin: text('top_win').notNull().default(''),
+    topBlocker: text('top_blocker').notNull().default(''),
+    sealedAt: timestamp('sealed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.weekKey] }),
+    index('idx_weekly_resets_user_sealed').on(table.userId, table.sealedAt),
+  ],
+);
+
 export const schema = {
   userSettings,
   dailyLogs,
@@ -357,4 +391,5 @@ export const schema = {
   workoutSets,
   libraryItems,
   vaultNotes,
+  weeklyResets,
 };

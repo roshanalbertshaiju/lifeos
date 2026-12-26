@@ -257,9 +257,18 @@ export const coachChatRequestSchema = z.object({
 export const COACH_LIVE_VOICES = ['Kore', 'Puck', 'Charon', 'Fenrir', 'Aoede', 'Zephyr'] as const;
 export type CoachLiveVoice = (typeof COACH_LIVE_VOICES)[number];
 
+export const COACH_LIVE_RITUAL_MODES = [
+  'freeform',
+  'morning_brief',
+  'evening_shutdown',
+  'weekly_reset',
+] as const;
+export type CoachLiveRitualMode = (typeof COACH_LIVE_RITUAL_MODES)[number];
+
 export const coachLiveTokenRequestSchema = z.object({
   date: isoDateSchema.optional(),
   voice: z.enum(COACH_LIVE_VOICES).optional().default('Kore'),
+  ritualMode: z.enum(COACH_LIVE_RITUAL_MODES).optional().default('freeform'),
   history: z.array(coachMessageSchema).max(12).optional().default([]),
 });
 
@@ -271,9 +280,28 @@ export const COACH_TASK_TOOL_NAMES = [
   'create_habit',
   'log_habit',
   'delete_habit',
+  'create_target',
+  'seal_day_shutdown',
   'get_daily_os_details',
 ] as const;
 export type CoachTaskToolName = (typeof COACH_TASK_TOOL_NAMES)[number];
+
+export const weeklyResetCommitSchema = z.object({
+  weekKey: z.string().trim().min(6).max(20),
+  nextWeekKey: z.string().trim().min(6).max(20),
+  topWin: z.string().max(1000).optional().default(''),
+  topBlocker: z.string().max(1000).optional().default(''),
+  aiSummary: z.string().max(2000).optional(),
+  pruneTasks: z
+    .array(
+      z.object({
+        taskId: z.string().uuid(),
+        action: z.enum(['keep', 'backlog', 'drop']),
+      }),
+    )
+    .default([]),
+  nextWeekTargets: z.array(z.string().trim().min(1).max(200)).max(6).default([]),
+});
 
 export const coachToolExecuteRequestSchema = z.object({
   name: z.enum(COACH_TASK_TOOL_NAMES),
@@ -310,3 +338,4 @@ export type CoachMessageInput = z.input<typeof coachMessageSchema>;
 export type CoachChatRequestInput = z.input<typeof coachChatRequestSchema>;
 export type CoachLiveTokenRequestInput = z.input<typeof coachLiveTokenRequestSchema>;
 export type CoachToolExecuteRequestInput = z.input<typeof coachToolExecuteRequestSchema>;
+export type WeeklyResetCommitInput = z.input<typeof weeklyResetCommitSchema>;

@@ -796,6 +796,87 @@ export async function executeCoachTaskTool(params: {
     };
   }
 
+  if (params.name === 'create_target') {
+    const title = typeof args.title === 'string' ? args.title.trim() : '';
+    if (!title) {
+      return {
+        ok: false,
+        mutatedTasks: false,
+        summary: 'Target title is required',
+        result: { error: 'title is required' },
+      };
+    }
+    const rawPeriod = typeof args.periodType === 'string' ? args.periodType.trim().toLowerCase() : 'weekly';
+    const periodType = rawPeriod === 'monthly' ? 'monthly' : 'weekly';
+    const rawKey = typeof args.periodKey === 'string' ? args.periodKey.trim() : '';
+    const periodKey =
+      rawKey || (periodType === 'monthly' ? getMonthKey(today) : getIsoWeekKey(today));
+
+    const [maxRow] = await db
+      .select({ maxPos: sql<number>`COALESCE(MAX(${targets.position}), 0)` })
+      .from(targets)
+      .where(eq(targets.userId, params.userId));
+
+    const [created] = await db
+      .insert(targets)
+      .values({
+        userId: params.userId,
+        title: title.slice(0, 200),
+        periodType,
+        periodKey,
+        completed: false,
+        position: Number(maxRow?.maxPos ?? 0) + 1000,
+      })
+      .returning();
+
+    invalidateCoachContextCache(params.userId);
+    return {
+      ok: true,
+      mutatedTasks: true,
+      summary: `Added ${periodType} target "${created!.title}" (${periodKey})`,
+      result: { target: created },
+    };
+  }
+
+  if (params.name === 'seal_day_shutdown') {
+    const targetDate = normalizeDateArg(args.date, today) ?? today;
+    const now = new Date();
+    const patch: Record<string, unknown> = {
+      shutdownDone: true,
+      updatedAt: now,
+    };
+    const win = typeof args.reflectionWin === 'string' ? args.reflectionWin.trim() : undefined;
+    const blocker = typeof args.reflectionBlocker === 'string' ? args.reflectionBlocker.trim() : undefined;
+    const nextMove = typeof args.reflectionNext === 'string' ? args.reflectionNext.trim() : undefined;
+    if (win !== undefined) patch.reflectionWin = win;
+    if (blocker !== undefined) patch.reflectionBlocker = blocker;
+    if (nextMove !== undefined) patch.reflectionNext = nextMove;
+
+    await db
+      .insert(dailyLogs)
+      .values({
+        userId: params.userId,
+        date: targetDate,
+        reflectionWin: win ?? '',
+        reflectionBlocker: blocker ?? '',
+        reflectionNext: nextMove ?? '',
+        shutdownDone: true,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: [dailyLogs.userId, dailyLogs.date],
+        set: patch,
+      });
+
+    invalidateCoachContextCache(params.userId);
+    return {
+      ok: true,
+      mutatedTasks: true,
+      summary: `Sealed day ${targetDate}${win ? ` · Win logged` : ''}`,
+      result: { ok: true, date: targetDate, shutdownDone: true },
+    };
+  }
+
   return {
     ok: false,
     mutatedTasks: false,
@@ -902,6 +983,32 @@ export const LIVE_COACH_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
         habitName: { type: Type.STRING },
       },
       required: ['habitName'],
+    },
+  },
+  {
+    name: 'create_target',
+    description: 'Add a weekly or monthly target (user confirms in popup).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        title: { type: Type.STRING, description: 'Clear target outcome' },
+        periodType: { type: Type.STRING, description: 'weekly|monthly' },
+        periodKey: { type: Type.STRING, description: 'Optional ISO week (YYYY-Www) or month (YYYY-MM)' },
+      },
+      required: ['title'],
+    },
+  },
+  {
+    name: 'seal_day_shutdown',
+    description: 'Seal today’s evening shutdown and save win/blocker/next-move reflection (user confirms in popup).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        date: { type: Type.STRING, description: 'YYYY-MM-DD|today' },
+        reflectionWin: { type: Type.STRING, description: 'One win from today' },
+        reflectionBlocker: { type: Type.STRING, description: 'Main blocker or friction today' },
+        reflectionNext: { type: Type.STRING, description: 'First move for tomorrow morning' },
+      },
     },
   },
   {
@@ -1035,6 +1142,34 @@ export const INTERACTIONS_TASK_TOOLS = [
         habitName: { type: 'string' },
       },
       required: ['habitName'],
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'create_target',
+    description: 'Add a weekly or monthly target.',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string' },
+        periodType: { type: 'string', enum: ['weekly', 'monthly'] },
+        periodKey: { type: 'string' },
+      },
+      required: ['title'],
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'seal_day_shutdown',
+    description: 'Seal today’s evening shutdown with optional reflection notes.',
+    parameters: {
+      type: 'object',
+      properties: {
+        date: { type: 'string', description: 'YYYY-MM-DD|today' },
+        reflectionWin: { type: 'string' },
+        reflectionBlocker: { type: 'string' },
+        reflectionNext: { type: 'string' },
+      },
     },
   },
   {

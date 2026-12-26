@@ -1,11 +1,21 @@
 import { GoogleGenAI, Modality } from '@google/genai';
+import { and, asc, eq, ne } from 'drizzle-orm';
 import {
   COACH_LIVE_VOICES,
   COACH_TASK_TOOL_NAMES,
+  addDays,
+  dailyLogs,
+  getLogicalDate,
+  tasks,
+  type CoachLiveRitualMode,
   type CoachLiveVoice,
   type CoachMessageInput,
   type CoachTaskToolName,
+  type MorningBriefPayload,
+  type MorningBriefSuggestion,
 } from '@daily-os/shared';
+import { getDb } from '../db/client.js';
+import { getOrCreateSettings } from '../routes/settings.js';
 import { buildDailyOsCoachContext, type CoachContextSummary } from './coachContext.js';
 import {
   executeCoachTaskTool,
@@ -51,6 +61,7 @@ export interface CoachLiveTokenResult {
   token: string;
   model: string;
   voice: CoachLiveVoice;
+  ritualMode: CoachLiveRitualMode;
   apiVersion: 'v1beta';
   expiresAt: string;
   contextDate: string;
@@ -427,15 +438,46 @@ export async function runCoachChat(params: {
 function buildLiveVoiceSystemInstruction(
   baseSystemPrompt: string,
   history: CoachMessageInput[] = [],
+  ritualMode: CoachLiveRitualMode = 'freeform',
 ): string {
   const voiceRules = [
     '',
     '## LIVE VOICE MODE RULES',
     '- Real-time voice call: speak naturally and concisely (2–3 spoken sentences) unless asked to elaborate. Never read markdown, bullets, UUIDs, or emojis aloud.',
-    '- Task & habit tools (create_task, update_task, delete_task, create_habit, log_habit, delete_habit) open a confirmation popup for the user before saving. If the user rejects a popup, acknowledge calmly and ask what they meant; if confirmed, confirm briefly.',
+    '- Mutating tools (create_task, update_task, delete_task, create_habit, log_habit, delete_habit, create_target, seal_day_shutdown) open a confirmation popup for the user before saving. If the user rejects a popup, acknowledge calmly and ask what they meant; if confirmed, confirm briefly.',
     '- Call get_daily_os_details(section) only when asked about workouts, vault notes, reading, projects, scratchpad, or reflections.',
     '- When asked to cut/end the call, hang up, or disconnect, immediately call `end_call` and say a 2–4 word goodbye.',
   ];
+
+  if (ritualMode === 'morning_brief') {
+    voiceRules.push(
+      '',
+      '## COACH-LED RITUAL: 60-SECOND MORNING BRIEF',
+      '- Lead the conversation calmly right away when kicked off.',
+      '- Step 1: Give a crisp 2-sentence brief grounded in sleep, upcoming deadlines, and any carry-over or friction from the snapshot.',
+      '- Step 2: Propose up to 3 realistic Daily Top 3 priorities (respecting max 3/day) and ask if the user wants to pin them.',
+      '- Step 3: When approved, use create_task or update_task with isTop3=true and scheduledDate="today". Once locked in, offer a brief send-off and call end_call if they are ready to start.',
+    );
+  } else if (ritualMode === 'evening_shutdown') {
+    voiceRules.push(
+      '',
+      '## COACH-LED RITUAL: 60-SECOND EVENING SHUTDOWN',
+      '- Lead the conversation warmly and efficiently right away when kicked off.',
+      '- Step 1: Briefly recap what got done today and ask how to triage unfinished tasks (tomorrow, backlog, or drop) — call update_task for agreed moves.',
+      '- Step 2: Ask for one quick win from today and tomorrow’s #1 first move.',
+      '- Step 3: Offer to pin tomorrow’s Top 3 (create_task/update_task with scheduledDate="tomorrow", isTop3=true) and seal today via seal_day_shutdown(reflectionWin, reflectionBlocker, reflectionNext).',
+      '- Keep the whole ritual calm, anti-guilt, and under ~60 seconds. Call end_call once sealed.',
+    );
+  } else if (ritualMode === 'weekly_reset') {
+    voiceRules.push(
+      '',
+      '## COACH-LED RITUAL: 2-MINUTE WEEKLY RESET',
+      '- Lead the conversation right away when kicked off.',
+      '- Step 1: Summarize the week’s momentum, habits, focus hours, and any chronically rolled-over tasks.',
+      '- Step 2: Help prune stuck tasks (update_task to backlog/dropped) and ask for 2–3 clear targets for next week.',
+      '- Step 3: Save agreed targets using create_target(title, periodType="weekly"). Wrap up crisply and call end_call when done.',
+    );
+  }
 
   if (history.length > 0) {
     const recent = history.slice(-4);
@@ -505,6 +547,7 @@ export async function createCoachLiveSessionToken(params: {
   userId: string;
   date?: string;
   voice?: CoachLiveVoice;
+  ritualMode?: CoachLiveRitualMode;
   history?: CoachMessageInput[];
 }): Promise<CoachLiveTokenResult> {
   if (!isGeminiConfigured()) {
@@ -515,6 +558,7 @@ export async function createCoachLiveSessionToken(params: {
   }
 
   const voice: CoachLiveVoice = params.voice ?? 'Kore';
+  const ritualMode: CoachLiveRitualMode = params.ritualMode ?? 'freeform';
   const context = await buildDailyOsCoachContext(params.userId, params.date);
   const model = getGeminiLiveModel();
   const now = Date.now();
@@ -523,11 +567,14 @@ export async function createCoachLiveSessionToken(params: {
   const systemInstruction = buildLiveVoiceSystemInstruction(
     context.systemPrompt,
     params.history ?? [],
+    ritualMode,
   );
-  const runner = customLiveTokenRunner ?? defaultLiveTokenRunner;
+  const runner = customTestRunner ? undefined : undefined;
+  void runner;
+  const liveRunner = customLiveTokenRunner ?? defaultLiveTokenRunner;
 
   try {
-    const result = await runner({
+    const result = await liveRunner({
       model,
       voice,
       systemInstruction,
@@ -539,6 +586,7 @@ export async function createCoachLiveSessionToken(params: {
       token: result.token,
       model: result.model ?? model,
       voice,
+      ritualMode,
       apiVersion: 'v1beta',
       expiresAt: expireTime,
       contextDate: context.date,
@@ -572,4 +620,284 @@ export async function createCoachLiveSessionToken(params: {
       502,
     );
   }
+}
+
+function parseJsonObjectFromText(raw: string): Record<string, unknown> | null {
+  const trimmed = raw.trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1]!.trim() : trimmed;
+  const start = candidate.indexOf('{');
+  const end = candidate.lastIndexOf('}');
+  if (start === -1 || end === -1 || end <= start) return null;
+  try {
+    const parsed = JSON.parse(candidate.slice(start, end + 1));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+async function runSingleShotTextPrompt(
+  systemInstruction: string,
+  userPrompt: string,
+  maxOutputTokens = 320,
+): Promise<string | null> {
+  if (customTestRunner) {
+    const out = await customTestRunner({
+      userId: 'system',
+      date: '',
+      model: getGeminiModel(),
+      systemInstruction,
+      message: userPrompt,
+      history: [],
+    });
+    return out.text?.trim() || null;
+  }
+
+  const apiKey = getGeminiApiKey();
+  if (!apiKey) return null;
+
+  const ai = getGenAiClient();
+  const primary = getGeminiModel();
+  const models = [primary, ...FALLBACK_GEMINI_MODELS.filter((m) => m !== primary)];
+
+  for (const modelName of models) {
+    try {
+      const interaction = await ai.interactions.create({
+        model: modelName,
+        input: userPrompt,
+        system_instruction: systemInstruction,
+        generation_config: {
+          thinking_level: 'low',
+          max_output_tokens: maxOutputTokens,
+        },
+      });
+      const text = interaction?.output_text?.trim();
+      if (text) return text;
+    } catch (err) {
+      const status = (err as { status?: number })?.status;
+      if (status === 429 || status === 503) continue;
+      console.warn(`[coach/brief] ${modelName} failed:`, err instanceof Error ? err.message : err);
+      break;
+    }
+  }
+  return null;
+}
+
+/**
+ * Generates (and caches once per logical day on daily_logs.morning_brief_json)
+ * a sharp 2-line Morning Brief + up to 3 suggested Top 3 moves.
+ * Gracefully falls back to a crisp deterministic brief if Gemini is unavailable.
+ */
+export async function generateDailyMorningBrief(params: {
+  userId: string;
+  date?: string;
+  forceRefresh?: boolean;
+}): Promise<MorningBriefPayload> {
+  const db = getDb();
+  const settings = await getOrCreateSettings(params.userId);
+  const date = params.date || getLogicalDate(new Date(), settings.dayResetHour);
+  const yesterdayDate = addDays(date, -1);
+
+  if (!params.forceRefresh) {
+    const [existing] = await db
+      .select({ morningBriefJson: dailyLogs.morningBriefJson })
+      .from(dailyLogs)
+      .where(and(eq(dailyLogs.userId, params.userId), eq(dailyLogs.date, date)));
+    if (existing?.morningBriefJson && existing.morningBriefJson.date === date) {
+      return existing.morningBriefJson;
+    }
+  }
+
+  const [context, openUserTasks, yesterdayRows] = await Promise.all([
+    buildDailyOsCoachContext(params.userId, date, { bypassCache: params.forceRefresh }),
+    db
+      .select({
+        id: tasks.id,
+        title: tasks.title,
+        scheduledDate: tasks.scheduledDate,
+        dueDate: tasks.dueDate,
+        isTop3: tasks.isTop3,
+        rolloverCount: tasks.rolloverCount,
+        status: tasks.status,
+      })
+      .from(tasks)
+      .where(and(eq(tasks.userId, params.userId), eq(tasks.status, 'todo')))
+      .orderBy(asc(tasks.position), asc(tasks.createdAt)),
+    db
+      .select({ reflectionNext: dailyLogs.reflectionNext })
+      .from(dailyLogs)
+      .where(and(eq(dailyLogs.userId, params.userId), eq(dailyLogs.date, yesterdayDate))),
+  ]);
+
+  const existingTop3 = openUserTasks.filter((t) => t.isTop3 && t.scheduledDate === date);
+  const remainingSlots = Math.max(0, 3 - existingTop3.length);
+  const yesterdayNext = yesterdayRows[0]?.reflectionNext?.trim() ?? '';
+
+  // Heuristic candidates (today's non-Top3, overdue, due soon, or yesterdayNext)
+  const candidateTasks = openUserTasks
+    .filter((t) => !(t.isTop3 && t.scheduledDate === date))
+    .sort((a, b) => {
+      const aToday = a.scheduledDate === date ? 0 : a.scheduledDate && a.scheduledDate < date ? 1 : 2;
+      const bToday = b.scheduledDate === date ? 0 : b.scheduledDate && b.scheduledDate < date ? 1 : 2;
+      if (aToday !== bToday) return aToday - bToday;
+      const aDue = a.dueDate ?? '9999-12-31';
+      const bDue = b.dueDate ?? '9999-12-31';
+      return aDue.localeCompare(bDue);
+    });
+
+  const buildFallbackBrief = (): MorningBriefPayload => {
+    const sleepHrs = context.summary.sleepHours;
+    const sleepPart =
+      sleepHrs != null
+        ? sleepHrs < 6
+          ? `${sleepHrs}h sleep — keep Top 3 lean and protect energy.`
+          : `${sleepHrs}h sleep logged — steady runway for deep work.`
+        : 'Fresh day — lock in your highest-leverage move first.';
+    const advice =
+      yesterdayNext
+        ? `Start with last night’s carry-over: "${yesterdayNext}".`
+        : context.summary.top3Total === 0
+          ? 'Pick 1–3 clear Top 3 moves before checking messages.'
+          : `${context.summary.top3Done}/${context.summary.top3Total} Top 3 done · ${context.summary.habitsDone}/${context.summary.habitsScheduled} habits checked.`;
+
+    const suggestions: MorningBriefSuggestion[] = [];
+    if (
+      yesterdayNext &&
+      !existingTop3.some((t) => t.title.trim().toLowerCase() === yesterdayNext.toLowerCase())
+    ) {
+      const match = candidateTasks.find(
+        (t) => t.title.trim().toLowerCase() === yesterdayNext.toLowerCase(),
+      );
+      suggestions.push({ title: yesterdayNext, taskId: match?.id ?? null });
+    }
+    for (const t of candidateTasks) {
+      if (suggestions.length >= Math.max(remainingSlots, 1)) break;
+      if (suggestions.some((s) => s.title.toLowerCase() === t.title.trim().toLowerCase())) continue;
+      suggestions.push({ title: t.title, taskId: t.id });
+    }
+
+    return {
+      date,
+      headline: sleepPart,
+      advice,
+      suggestedTop3: suggestions.slice(0, Math.min(3, Math.max(remainingSlots, 0))),
+      source: 'heuristic',
+      generatedAt: new Date().toISOString(),
+    };
+  };
+
+  let brief: MorningBriefPayload | null = null;
+
+  if (isGeminiConfigured()) {
+    const prompt = [
+      `Generate a concise, high-agency Morning Brief for today (${date}).`,
+      `Return ONLY valid JSON with exact keys:`,
+      `{"headline": string (<= 95 chars, sharp summary of sleep/deadlines/load), "advice": string (<= 135 chars, 1 concrete tactical cue), "suggestedTop3": Array<{"title": string}> (0 to ${remainingSlots} concrete Top 3 suggestions from existing open tasks or yesterday's first move; return [] if Top 3 already has 3 items)}`,
+      `No markdown fences or extra commentary. Ground strictly in the snapshot.`,
+    ].join('\n');
+
+    const raw = await runSingleShotTextPrompt(context.systemPrompt, prompt, 280);
+    const parsed = raw ? parseJsonObjectFromText(raw) : null;
+    const headline = typeof parsed?.headline === 'string' ? parsed.headline.trim().slice(0, 140) : '';
+    const advice = typeof parsed?.advice === 'string' ? parsed.advice.trim().slice(0, 200) : '';
+    if (headline && advice) {
+      const rawSugs = Array.isArray(parsed?.suggestedTop3) ? parsed.suggestedTop3 : [];
+      const suggestedTop3: MorningBriefSuggestion[] = [];
+      for (const item of rawSugs) {
+        if (suggestedTop3.length >= remainingSlots) break;
+        const title =
+          typeof item === 'string'
+            ? item.trim()
+            : item && typeof item === 'object' && typeof (item as { title?: unknown }).title === 'string'
+              ? (item as { title: string }).title.trim()
+              : '';
+        if (!title) continue;
+        if (existingTop3.some((t) => t.title.trim().toLowerCase() === title.toLowerCase())) continue;
+        const matched = candidateTasks.find(
+          (t) =>
+            t.title.trim().toLowerCase() === title.toLowerCase() ||
+            t.title.trim().toLowerCase().includes(title.toLowerCase()),
+        );
+        suggestedTop3.push({ title: matched?.title ?? title.slice(0, 120), taskId: matched?.id ?? null });
+      }
+      brief = {
+        date,
+        headline,
+        advice,
+        suggestedTop3,
+        source: 'ai',
+        generatedAt: new Date().toISOString(),
+      };
+    }
+  }
+
+  const finalBrief = brief ?? buildFallbackBrief();
+
+  const now = new Date();
+  await db
+    .insert(dailyLogs)
+    .values({
+      userId: params.userId,
+      date,
+      morningBriefJson: finalBrief,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: [dailyLogs.userId, dailyLogs.date],
+      set: {
+        morningBriefJson: finalBrief,
+        updatedAt: now,
+      },
+    });
+
+  return finalBrief;
+}
+
+/**
+ * Generates a concise 2–3 sentence Weekly Reset synthesis for the Sunday/Monday modal.
+ */
+export async function generateWeeklyResetSummary(input: {
+  weekKey: string;
+  habitCompletionPct: number;
+  deepWorkHours: number;
+  tasksCompleted: number;
+  stuckCount: number;
+  workoutsCompleted: number;
+  prsHit: number;
+  dropoffHabits: string[];
+  wins: string[];
+  blockers: string[];
+}): Promise<string> {
+  const fallbackParts: string[] = [
+    `${input.weekKey}: ${input.habitCompletionPct}% habits, ${input.deepWorkHours}h deep work, ${input.tasksCompleted} tasks completed${input.workoutsCompleted > 0 ? `, and ${input.workoutsCompleted} workout${input.workoutsCompleted === 1 ? '' : 's'}${input.prsHit > 0 ? ` (${input.prsHit} PR${input.prsHit === 1 ? '' : 's'})` : ''}` : ''}.`,
+  ];
+  if (input.dropoffHabits.length > 0) {
+    fallbackParts.push(`Lowest habit traction: ${input.dropoffHabits.slice(0, 2).join(', ')}.`);
+  }
+  if (input.stuckCount > 0) {
+    fallbackParts.push(
+      `${input.stuckCount} task${input.stuckCount === 1 ? '' : 's'} rolled over 3+ times — prune or shrink before arming next week.`,
+    );
+  }
+  const fallback = fallbackParts.join(' ');
+
+  if (!isGeminiConfigured()) return fallback;
+
+  const sys =
+    'You are Daily OS Coach writing a calm, sharp, anti-guilt 2-sentence Weekly Reset synthesis. No bullets, no markdown, no emojis.';
+  const msg = [
+    `Week ${input.weekKey} metrics:`,
+    `- Habits: ${input.habitCompletionPct}% | Lowest habits: ${input.dropoffHabits.join(', ') || 'none'}`,
+    `- Deep Work: ${input.deepWorkHours}h | Tasks Done: ${input.tasksCompleted} | Stuck (3+ rollovers): ${input.stuckCount}`,
+    `- Workouts: ${input.workoutsCompleted} (${input.prsHit} PRs)`,
+    `- Recent Wins: ${input.wins.slice(0, 3).join(' ; ') || 'none logged'}`,
+    `- Recent Blockers: ${input.blockers.slice(0, 3).join(' ; ') || 'none logged'}`,
+    `Write exactly 2 crisp sentences: (1) highlight what worked, (2) name the single highest-leverage adjustment for next week.`,
+  ].join('\n');
+
+  const raw = await runSingleShotTextPrompt(sys, msg, 180);
+  return raw ? raw.replace(/\s+/g, ' ').trim().slice(0, 500) : fallback;
 }
