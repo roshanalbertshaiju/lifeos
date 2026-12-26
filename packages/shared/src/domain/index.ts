@@ -459,3 +459,197 @@ export function parseQuickTaskInput(raw: string, todayDate: string): ParsedQuick
     isTop3,
   };
 }
+
+export type DayTier = 'empty' | 'showed_up' | 'strong' | 'full_sweep';
+export type DayPeriod = 'morning' | 'midday' | 'evening';
+
+export interface DailyScoreInput {
+  top3Done: number;
+  top3Total: number;
+  habitsDone: number;
+  habitsTotal: number;
+  sleepLogged: boolean;
+  waterMl: number;
+  waterTargetMl: number;
+  shutdownDone: boolean;
+  focusMins?: number;
+  workoutCompleted?: boolean;
+}
+
+/**
+ * Unified Daily Signal score (0..100):
+ * 40% Top 3 · 35% Scheduled Habits · 15% Vitals (Sleep + Water) · 10% Shutdown.
+ * Automatically redistributes Top 3 / Habits weight if either category has 0 items scheduled.
+ */
+export function computeDailyScore(input: DailyScoreInput): number {
+  const hasTop3 = input.top3Total > 0;
+  const hasHabits = input.habitsTotal > 0;
+  const waterTarget = input.waterTargetMl > 0 ? input.waterTargetMl : 2500;
+  const waterRatio = Math.max(0, Math.min(1, (input.waterMl || 0) / waterTarget));
+  const sleepRatio = input.sleepLogged ? 1 : 0;
+  const vitalsRatio = (sleepRatio + waterRatio) / 2;
+  const top3Ratio = hasTop3 ? Math.max(0, Math.min(1, input.top3Done / input.top3Total)) : 0;
+  const habitsRatio = hasHabits ? Math.max(0, Math.min(1, input.habitsDone / input.habitsTotal)) : 0;
+  const shutdownRatio = input.shutdownDone ? 1 : 0;
+
+  let wTop3 = 40;
+  let wHabits = 35;
+  let wVitals = 15;
+  let wShutdown = 10;
+
+  if (!hasTop3 && hasHabits) {
+    wTop3 = 0;
+    wHabits = 60;
+    wVitals = 25;
+    wShutdown = 15;
+  } else if (hasTop3 && !hasHabits) {
+    wTop3 = 60;
+    wHabits = 0;
+    wVitals = 25;
+    wShutdown = 15;
+  } else if (!hasTop3 && !hasHabits) {
+    wTop3 = 0;
+    wHabits = 0;
+    wVitals = 70;
+    wShutdown = 30;
+  }
+
+  const raw =
+    top3Ratio * wTop3 +
+    habitsRatio * wHabits +
+    vitalsRatio * wVitals +
+    shutdownRatio * wShutdown;
+
+  return Math.max(0, Math.min(100, Math.round(raw)));
+}
+
+/** Anti-guilt day tier: rewards a "Showed Up" floor while celebrating "Full Sweep" days. */
+export function computeDayTier(input: DailyScoreInput, precomputedScore?: number): DayTier {
+  const score = precomputedScore ?? computeDailyScore(input);
+  if (score >= 95 && input.shutdownDone) return 'full_sweep';
+  if (score >= 75) return 'strong';
+
+  const showedUp =
+    input.top3Done >= 1 ||
+    (input.habitsTotal > 0 && input.habitsDone / input.habitsTotal >= 0.5) ||
+    input.shutdownDone ||
+    (input.focusMins ?? 0) >= 15 ||
+    Boolean(input.workoutCompleted);
+
+  return showedUp ? 'showed_up' : 'empty';
+}
+
+export interface MomentumStats {
+  activeStreak: number;
+  momentum14dPct: number;
+  missedYesterday: boolean;
+}
+
+/**
+ * Computes anti-guilt Active Streak & 14-Day Momentum % from day tiers.
+ * Does not prematurely break streak or dip momentum in the morning before Today has activity.
+ */
+export function computeMomentumStats(
+  days: ReadonlyArray<{ date: string; tier: DayTier }>,
+  logicalToday: string,
+): MomentumStats {
+  const tierMap = new Map<string, DayTier>();
+  for (const d of days) {
+    tierMap.set(d.date, d.tier);
+  }
+
+  const isActive = (iso: string): boolean => {
+    const t = tierMap.get(iso);
+    return t != null && t !== 'empty';
+  };
+
+  const todayActive = isActive(logicalToday);
+  const yesterday = addDays(logicalToday, -1);
+  const yesterdayActive = isActive(yesterday);
+
+  let activeStreak = 0;
+  const startAnchor = todayActive ? logicalToday : yesterdayActive ? yesterday : null;
+  if (startAnchor) {
+    let cursor = startAnchor;
+    for (let i = 0; i < 365; i++) {
+      if (!isActive(cursor)) break;
+      activeStreak++;
+      cursor = addDays(cursor, -1);
+    }
+  }
+
+  // Rolling 14-day window: include today once active, otherwise evaluate last 14 completed days
+  const windowEnd = todayActive ? logicalToday : yesterday;
+  let activeIn14 = 0;
+  for (let i = 0; i < 14; i++) {
+    if (isActive(addDays(windowEnd, -i))) {
+      activeIn14++;
+    }
+  }
+  const momentum14dPct = Math.round((activeIn14 / 14) * 100);
+
+  // Only flag missedYesterday if user has prior history (avoids shaming brand-new Day 1 users)
+  let hasPriorHistory = false;
+  for (let i = 2; i <= 15; i++) {
+    if (isActive(addDays(logicalToday, -i))) {
+      hasPriorHistory = true;
+      break;
+    }
+  }
+
+  return {
+    activeStreak,
+    momentum14dPct,
+    missedYesterday: !yesterdayActive && hasPriorHistory,
+  };
+}
+
+/**
+ * Computes consecutive scheduled-day streak for a single habit.
+ * Rest days (weekdays outside `scheduleDays`) never break the streak.
+ */
+export function computeHabitStreak(
+  scheduleDays: ReadonlyArray<number>,
+  completedDates: ReadonlySet<string>,
+  logicalToday: string,
+  lookbackDays = 120,
+): number {
+  const scheduledSet = new Set(scheduleDays.length > 0 ? scheduleDays : [1, 2, 3, 4, 5, 6, 7]);
+  let streak = 0;
+
+  if (completedDates.has(logicalToday)) {
+    streak++;
+  }
+
+  for (let i = 1; i <= lookbackDays; i++) {
+    const d = addDays(logicalToday, -i);
+    if (completedDates.has(d)) {
+      streak++;
+    } else if (!scheduledSet.has(getIsoWeekday(d))) {
+      // Rest day — keep chain intact
+      continue;
+    } else {
+      break;
+    }
+  }
+
+  return streak;
+}
+
+/** Returns coarse time-of-day period respecting `dayResetHour` (default 4 AM). */
+export function getDayPeriod(now: Date = new Date(), dayResetHour = 4): DayPeriod {
+  const h = now.getHours();
+  if (h >= 18 || h < dayResetHour) return 'evening';
+  if (h >= 12) return 'midday';
+  return 'morning';
+}
+
+/** Minutes remaining until the next logical day reset (default 4:00 AM). */
+export function getRemainingDayMinutes(now: Date = new Date(), dayResetHour = 4): number {
+  const reset = new Date(now.getTime());
+  reset.setHours(dayResetHour, 0, 0, 0);
+  if (now.getHours() >= dayResetHour) {
+    reset.setDate(reset.getDate() + 1);
+  }
+  return Math.max(0, Math.round((reset.getTime() - now.getTime()) / 60_000));
+}

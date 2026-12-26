@@ -532,4 +532,72 @@ describe('Daily OS Milestone 1 API', () => {
       if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
     }
   });
+
+  it('serves Monthly Life Calendar, Day Dossier with yesterday-only grace window, and enriched Today momentum', async () => {
+    const todayRes = await app.request('/api/today');
+    expect(todayRes.status).toBe(200);
+    const todayData = await readJson(todayRes);
+    const logicalToday: string = todayData.date;
+    const yesterday: string = todayData.yesterdayDate;
+    expect(logicalToday).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(todayData.dailyScore).toBeTruthy();
+    expect(typeof todayData.dailyScore.score).toBe('number');
+    expect(todayData.momentum).toBeTruthy();
+    expect(typeof todayData.momentum.activeStreak).toBe('number');
+    expect(typeof todayData.momentum.momentum14dPct).toBe('number');
+    expect(Array.isArray(todayData.habits)).toBe(true);
+    expect(typeof todayData.habits[0].streak).toBe('number');
+
+    // Seed a reflectionNext on yesterday so Today surfaces yesterdayNext
+    await app.request(`/api/daily-logs/${yesterday}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        waterMl: 2500,
+        reflectionWin: 'Shipped calendar ledger',
+        reflectionNext: 'Finalize Focus Zen Mode',
+        shutdownDone: true,
+      }),
+    });
+
+    const todayAfterRes = await app.request(`/api/today?date=${logicalToday}`);
+    const todayAfter = await readJson(todayAfterRes);
+    expect(todayAfter.yesterdayNext).toBe('Finalize Focus Zen Mode');
+    expect(todayAfter.momentum.yesterdayShutdownDone).toBe(true);
+    expect(todayAfter.momentum.activeStreak).toBeGreaterThanOrEqual(1);
+
+    // Calendar month endpoint
+    const monthKey = logicalToday.slice(0, 7);
+    const calRes = await app.request(`/api/calendar?month=${monthKey}`);
+    expect(calRes.status).toBe(200);
+    const calData = await readJson(calRes);
+    expect(calData.month).toBe(monthKey);
+    expect(calData.today).toBe(logicalToday);
+    expect(calData.yesterday).toBe(yesterday);
+    expect(calData.days.length).toBeGreaterThanOrEqual(28);
+    expect(calData.summary.activeStreak).toBeGreaterThanOrEqual(1);
+
+    const yesterdayCell = calData.days.find((d: { date: string }) => d.date === yesterday);
+    if (yesterdayCell) {
+      expect(yesterdayCell.isGraceEditable).toBe(true);
+      expect(yesterdayCell.waterHit).toBe(true);
+      expect(yesterdayCell.shutdownDone).toBe(true);
+    }
+
+    // Day Dossier: yesterday allows grace edit, 2 days ago is sealed, tomorrow is rejected
+    const yDossierRes = await app.request(`/api/day/${yesterday}`);
+    expect(yDossierRes.status).toBe(200);
+    const yDossier = await readJson(yDossierRes);
+    expect(yDossier.canGraceEdit).toBe(true);
+    expect(yDossier.dailyLog.reflectionWin).toBe('Shipped calendar ledger');
+
+    const olderRes = await app.request('/api/day/2026-12-20');
+    expect(olderRes.status).toBe(200);
+    const olderDossier = await readJson(olderRes);
+    expect(olderDossier.canGraceEdit).toBe(false);
+    expect(olderDossier.workouts.length).toBeGreaterThanOrEqual(1);
+
+    const futureRes = await app.request('/api/day/2099-01-01');
+    expect(futureRes.status).toBe(400);
+  });
 });

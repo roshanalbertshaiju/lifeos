@@ -14,6 +14,7 @@ import {
 import { useOfflineSync } from '@/lib/offlineQueue';
 import { AppShell, type NavTab } from '@/components/AppShell';
 import { GlobalFocusPill } from '@/components/GlobalFocusPill';
+import { FocusZenOverlay } from '@/features/today/FocusZenOverlay';
 import { TodayView } from '@/features/today/TodayView';
 
 // Lazy-load non-default views & modals so initial load downloads only TodayView
@@ -55,8 +56,35 @@ export function App() {
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<NavTab>('today');
   const [currentDate, setCurrentDate] = useState(() => getLogicalDate(new Date(), 4));
+  const [pendingDossier, setPendingDossier] = useState<{
+    date: string;
+    openGraceEdit?: boolean;
+  } | null>(null);
   const [commandOpen, setCommandOpen] = useState(false);
   const [shutdownOpen, setShutdownOpen] = useState(false);
+
+  // Keep Today strictly synced to the current logical date (respecting dayResetHour)
+  useEffect(() => {
+    const syncLogicalToday = () => {
+      const cached = queryClient.getQueryData<TodayPayloadDto>(['today', currentDate]);
+      const resetHr = cached?.settings.dayResetHour ?? 4;
+      const next = getLogicalDate(new Date(), resetHr);
+      if (next !== currentDate) {
+        setCurrentDate(next);
+      }
+    };
+    const id = window.setInterval(syncLogicalToday, 60_000);
+    window.addEventListener('focus', syncLogicalToday);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener('focus', syncLogicalToday);
+    };
+  }, [currentDate, queryClient]);
+
+  const openDayDossier = useCallback((date: string, openGraceEdit = false) => {
+    setPendingDossier({ date, openGraceEdit });
+    setActiveTab('insights');
+  }, []);
 
   const healthQuery = useQuery({
     queryKey: ['health'],
@@ -165,6 +193,10 @@ export function App() {
           queryKey: ['insights', '30d', ''],
           queryFn: () => api.getInsights('30d'),
         });
+        void queryClient.prefetchQuery({
+          queryKey: ['calendar', getMonthKey(currentDate)],
+          queryFn: () => api.getCalendar(getMonthKey(currentDate)),
+        });
       } else if (tab === 'coach') {
         void loadCoachView();
         void queryClient.prefetchQuery({
@@ -238,8 +270,8 @@ export function App() {
         {activeTab === 'today' && (
           <TodayView
             date={currentDate}
-            onChangeDate={setCurrentDate}
             onOpenShutdown={() => setShutdownOpen(true)}
+            onReviewYesterday={(yesterdayDate) => openDayDossier(yesterdayDate, true)}
           />
         )}
         {activeTab !== 'today' && (
@@ -249,13 +281,15 @@ export function App() {
             {activeTab === 'library' && (
               <LibraryVaultView
                 currentDate={currentDate}
-                onJumpToDate={(date) => {
-                  setCurrentDate(date);
-                  setActiveTab('today');
-                }}
+                onJumpToDate={(date) => openDayDossier(date, false)}
               />
             )}
-            {activeTab === 'insights' && <InsightsView />}
+            {activeTab === 'insights' && (
+              <InsightsView
+                initialDossier={pendingDossier}
+                onClearInitialDossier={() => setPendingDossier(null)}
+              />
+            )}
             {activeTab === 'coach' && <CoachView currentDate={currentDate} />}
             {activeTab === 'settings' && <SettingsView />}
           </Suspense>
@@ -263,6 +297,7 @@ export function App() {
       </AppShell>
 
       <GlobalFocusPill visible={activeTab !== 'today'} />
+      <FocusZenOverlay />
 
       {commandOpen && (
         <Suspense fallback={null}>

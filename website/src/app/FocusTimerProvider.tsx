@@ -31,10 +31,12 @@ export interface FocusTimerActions {
     label?: string;
     mode?: FocusMode;
     pomodoroMins?: number;
+    openZen?: boolean;
   }) => void;
   togglePause: () => void;
   setMode: (mode: FocusMode) => void;
-  completeAndLog: () => Promise<void>;
+  setZenOpen: (open: boolean) => void;
+  completeAndLog: (opts?: { markTaskDone?: boolean }) => Promise<void>;
   discard: () => void;
 }
 
@@ -43,6 +45,7 @@ interface FocusTimerStateValue {
   elapsedSec: number;
   displaySec: number;
   isLogging: boolean;
+  zenOpen: boolean;
 }
 
 type FocusTimerContextValue = FocusTimerStateValue & FocusTimerActions;
@@ -79,6 +82,7 @@ export function FocusTimerProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<PersistedFocusState>(loadState);
   const [now, setNow] = useState(() => Date.now());
   const [isLogging, setIsLogging] = useState(false);
+  const [zenOpen, setZenOpen] = useState(false);
 
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -110,6 +114,7 @@ export function FocusTimerProvider({ children }: { children: ReactNode }) {
       label?: string;
       mode?: FocusMode;
       pomodoroMins?: number;
+      openZen?: boolean;
     }) => {
       const mode = opts?.mode ?? stateRef.current.mode;
       const targetSec = (opts?.pomodoroMins ?? 25) * 60;
@@ -126,6 +131,9 @@ export function FocusTimerProvider({ children }: { children: ReactNode }) {
         projectId: opts?.projectId ?? null,
         label: opts?.label?.trim() || 'Deep Work',
       });
+      if (opts?.openZen) {
+        setZenOpen(true);
+      }
     },
     [],
   );
@@ -154,43 +162,55 @@ export function FocusTimerProvider({ children }: { children: ReactNode }) {
     setState((prev) => ({ ...prev, mode }));
   }, []);
 
-  const completeAndLog = useCallback(async () => {
-    const cur = stateRef.current;
-    const totalElapsed =
-      cur.accumulatedSec +
-      (cur.running && cur.startedAtEpoch
-        ? Math.max(0, Math.floor((Date.now() - cur.startedAtEpoch) / 1000))
-        : 0);
-    const mins = Math.max(1, Math.round(totalElapsed / 60));
-    setIsLogging(true);
-    try {
-      await api.createFocusSession({
-        taskId: cur.taskId,
-        projectId: cur.projectId,
-        durationMins: mins,
-        mode: cur.mode,
-        note: cur.label,
-      });
-      setState(DEFAULT_STATE);
-      await queryClient.invalidateQueries({ queryKey: ['today'] });
-    } finally {
-      setIsLogging(false);
-    }
-  }, [queryClient]);
+  const completeAndLog = useCallback(
+    async (opts?: { markTaskDone?: boolean }) => {
+      const cur = stateRef.current;
+      const totalElapsed =
+        cur.accumulatedSec +
+        (cur.running && cur.startedAtEpoch
+          ? Math.max(0, Math.floor((Date.now() - cur.startedAtEpoch) / 1000))
+          : 0);
+      const mins = Math.max(1, Math.round(totalElapsed / 60));
+      setIsLogging(true);
+      try {
+        await api.createFocusSession({
+          taskId: cur.taskId,
+          projectId: cur.projectId,
+          durationMins: mins,
+          mode: cur.mode,
+          note: cur.label,
+        });
+        if (opts?.markTaskDone && cur.taskId) {
+          await api.updateTask(cur.taskId, { status: 'done' });
+        }
+        setState(DEFAULT_STATE);
+        setZenOpen(false);
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['today'] }),
+          queryClient.invalidateQueries({ queryKey: ['tasks'] }),
+          queryClient.invalidateQueries({ queryKey: ['calendar'] }),
+        ]);
+      } finally {
+        setIsLogging(false);
+      }
+    },
+    [queryClient],
+  );
 
   const discard = useCallback(() => {
     setState(DEFAULT_STATE);
+    setZenOpen(false);
   }, []);
 
   // Stable actions object — consumers using useFocusTimerActions() NEVER re-render on timer ticks
   const actions = useMemo<FocusTimerActions>(
-    () => ({ startFocus, togglePause, setMode, completeAndLog, discard }),
+    () => ({ startFocus, togglePause, setMode, setZenOpen, completeAndLog, discard }),
     [startFocus, togglePause, setMode, completeAndLog, discard],
   );
 
   const stateValue = useMemo<FocusTimerStateValue>(
-    () => ({ state, elapsedSec, displaySec, isLogging }),
-    [state, elapsedSec, displaySec, isLogging],
+    () => ({ state, elapsedSec, displaySec, isLogging, zenOpen }),
+    [state, elapsedSec, displaySec, isLogging, zenOpen],
   );
 
   return (

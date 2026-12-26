@@ -15,6 +15,7 @@ import { vaultRoutes } from './routes/vault.js';
 import { focusRoutes } from './routes/focus.js';
 import { workoutRoutes } from './routes/workouts.js';
 import { insightsRoutes } from './routes/insights.js';
+import { calendarRoutes } from './routes/calendar.js';
 import { exportRoutes } from './routes/export.js';
 import { coachRoutes } from './routes/coach.js';
 
@@ -51,6 +52,7 @@ app.route('/', vaultRoutes);
 app.route('/', focusRoutes);
 app.route('/', workoutRoutes);
 app.route('/', insightsRoutes);
+app.route('/', calendarRoutes);
 app.route('/', exportRoutes);
 app.route('/', coachRoutes);
 

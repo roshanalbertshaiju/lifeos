@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, ChevronDown, ChevronUp, Play, Plus, Star, Square } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, Maximize2, Play, Plus, Star, Square } from 'lucide-react';
 import { parseQuickTaskInput } from '@daily-os/shared/domain';
 import type { TaskDto } from '@/lib/api';
 import { ObsidianTile } from '@/components/ObsidianTile';
@@ -27,10 +27,10 @@ function fmtClock(sec: number): string {
 }
 
 function FocusTimerBar({
-  defaultLabel,
+  defaultTask,
   pomodoroMins,
 }: {
-  defaultLabel: string;
+  defaultTask: TaskDto | null;
   pomodoroMins: number;
 }) {
   const {
@@ -40,11 +40,13 @@ function FocusTimerBar({
     startFocus,
     togglePause,
     setMode,
+    setZenOpen,
     completeAndLog,
     discard,
     isLogging,
   } = useFocusTimer();
 
+  const defaultLabel = defaultTask?.title ?? 'Deep Work';
   const focusProgressPct =
     focus.active && focus.mode === 'pomodoro' && focus.targetSec > 0
       ? Math.min(100, Math.round((elapsedSec / focus.targetSec) * 100))
@@ -77,11 +79,11 @@ function FocusTimerBar({
             className="truncate text-[13px] font-medium"
             style={{ color: focus.active ? 'var(--os-ink)' : 'var(--os-ink-muted)' }}
           >
-            {focus.active ? focus.label : 'Focus Timer'}
+            {focus.active ? focus.label : defaultTask ? `Next: ${defaultTask.title}` : 'Focus Timer'}
           </span>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
             onClick={() => setMode(focus.mode === 'pomodoro' ? 'stopwatch' : 'pomodoro')}
@@ -101,18 +103,39 @@ function FocusTimerBar({
             {fmtClock(focus.active ? displaySec : pomodoroMins * 60)}
           </span>
           {!focus.active ? (
-            <button
-              type="button"
-              onClick={() =>
-                startFocus({
-                  label: defaultLabel,
-                  pomodoroMins,
-                })
-              }
-              className="os-snap chrome-btn px-3 py-1 rounded-md text-xs font-semibold cursor-pointer"
-            >
-              Start
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() =>
+                  startFocus({
+                    taskId: defaultTask?.id ?? null,
+                    projectId: defaultTask?.projectId ?? null,
+                    label: defaultLabel,
+                    pomodoroMins,
+                  })
+                }
+                className="os-snap chrome-btn px-3 py-1 rounded-md text-xs font-semibold cursor-pointer"
+              >
+                Start
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  startFocus({
+                    taskId: defaultTask?.id ?? null,
+                    projectId: defaultTask?.projectId ?? null,
+                    label: defaultLabel,
+                    pomodoroMins,
+                    openZen: true,
+                  })
+                }
+                title="Start Focus in full-screen Zen Mode"
+                className="os-snap p-1.5 rounded-md well well-interactive cursor-pointer"
+                style={{ color: 'var(--os-ink-muted)' }}
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+              </button>
+            </>
           ) : (
             <>
               <button
@@ -134,6 +157,15 @@ function FocusTimerBar({
                 title="Finish and log minutes to Focus Sessions"
               >
                 Log
+              </button>
+              <button
+                type="button"
+                onClick={() => setZenOpen(true)}
+                title="Expand Focus Zen Mode"
+                className="os-snap p-1 rounded-md hover:bg-white/[0.06] cursor-pointer"
+                style={{ color: 'var(--os-ink-secondary)' }}
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
               </button>
               <button
                 type="button"
@@ -273,7 +305,7 @@ export function ExecutionBento({
               <div
                 key={t.id}
                 className={`group flex items-center justify-between gap-2.5 px-3.5 py-3 ${
-                  done ? 'shadow-settled' : 'shadow-item'
+                  done ? 'shadow-settled os-complete-pulse' : 'shadow-item'
                 }`}
               >
                 <button
@@ -386,7 +418,7 @@ export function ExecutionBento({
 
         {/* Embedded Sculpted Focus Timer Bar (isolated leaf — ticks never re-render tasks) */}
         <FocusTimerBar
-          defaultLabel={top3.find((t) => t.status === 'todo')?.title ?? 'Deep Work'}
+          defaultTask={top3.find((t) => t.status === 'todo') ?? null}
           pomodoroMins={pomodoroMins}
         />
       </ObsidianTile>
@@ -489,8 +521,10 @@ export function ExecutionBento({
                         type="button"
                         onClick={() => void toggleTop3Pin(t)}
                         title="Promote to Daily Top 3"
-                        className="os-snap p-1 rounded-md opacity-40 group-hover:opacity-100 hover:bg-white/[0.06] cursor-pointer"
-                        style={{ color: 'var(--os-ink-muted)' }}
+                        className={`os-snap p-1 rounded-md hover:bg-white/[0.06] cursor-pointer ${
+                          top3.length < 3 ? 'opacity-80 group-hover:opacity-100' : 'opacity-35 group-hover:opacity-100'
+                        }`}
+                        style={{ color: top3.length < 3 ? 'var(--os-ink-secondary)' : 'var(--os-ink-muted)' }}
                       >
                         <Star className="w-3.5 h-3.5" />
                       </button>

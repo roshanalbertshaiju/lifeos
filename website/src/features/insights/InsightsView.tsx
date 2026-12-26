@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
   Area,
@@ -19,6 +19,8 @@ import {
 import { formatWaterVolume } from '@daily-os/shared/domain';
 import { api } from '@/lib/api';
 import { ObsidianTile } from '@/components/ObsidianTile';
+import { LifeCalendar } from './LifeCalendar';
+import { DayDossierModal } from './DayDossierModal';
 
 const TOOLTIP_STYLE = {
   backgroundColor: '#0B0B0E',
@@ -98,10 +100,26 @@ function SleepWindowTooltip({ active, payload }: SleepTooltipProps) {
   );
 }
 
-export function InsightsView() {
+interface InsightsViewProps {
+  initialDossier?: { date: string; openGraceEdit?: boolean } | null;
+  onClearInitialDossier?: () => void;
+}
+
+export function InsightsView({ initialDossier, onClearInitialDossier }: InsightsViewProps = {}) {
   const [range, setRange] = useState<'7d' | '30d' | '90d'>('30d');
   const [sleepChartMode, setSleepChartMode] = useState<'window' | 'duration'>('window');
   const [exerciseId, setExerciseId] = useState<string>('');
+  const [selectedDossier, setSelectedDossier] = useState<{
+    date: string;
+    openGraceEdit?: boolean;
+  } | null>(initialDossier ?? null);
+
+  useEffect(() => {
+    if (initialDossier) {
+      setSelectedDossier(initialDossier);
+      onClearInitialDossier?.();
+    }
+  }, [initialDossier, onClearInitialDossier]);
 
   const insightsQuery = useQuery({
     queryKey: ['insights', range, exerciseId],
@@ -205,6 +223,13 @@ export function InsightsView() {
           ))}
         </div>
       </div>
+
+      {/* HERO: Interactive Monthly Life Ledger Calendar */}
+      <LifeCalendar
+        onSelectDate={(date, opts) =>
+          setSelectedDossier({ date, openGraceEdit: opts?.openGraceEdit })
+        }
+      />
 
       {/* ROW 1: 7 cols Sleep Window / Duration + 5 cols Automated Weekly Review */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -682,10 +707,12 @@ export function InsightsView() {
 
           <div className="flex flex-wrap gap-1.5">
             {data.habits.heatmap.map((cell) => (
-              <div
+              <button
                 key={cell.date}
-                title={`${cell.date}: ${cell.completed}/${cell.total} (${cell.pct}%)`}
-                className="w-5 h-5 rounded-[4px] transition-transform hover:scale-110"
+                type="button"
+                onClick={() => setSelectedDossier({ date: cell.date })}
+                title={`${cell.date}: ${cell.completed}/${cell.total} (${cell.pct}%) · Click for stats`}
+                className="w-5 h-5 rounded-[4px] transition-transform hover:scale-110 cursor-pointer"
                 style={{
                   background: cell.level === 0 ? 'var(--os-well-bg)' : '#F2F2F5',
                   opacity:
@@ -777,6 +804,12 @@ export function InsightsView() {
           </div>
         </ObsidianTile>
       )}
+      <DayDossierModal
+        date={selectedDossier?.date ?? null}
+        initialGraceEdit={selectedDossier?.openGraceEdit}
+        onClose={() => setSelectedDossier(null)}
+        onChangeDate={(nextDate) => setSelectedDossier({ date: nextDate })}
+      />
     </div>
   );
 }
