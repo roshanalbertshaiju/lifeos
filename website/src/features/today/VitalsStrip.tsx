@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { ChevronDown, Moon, Plus, Sun } from 'lucide-react';
+import { Moon, Plus, Sun } from 'lucide-react';
 import {
   addDays,
   calculateSleepMinutes,
@@ -62,7 +62,7 @@ const WATER_BLUE = '#38BDF8';
 const WATER_BLUE_DEEP = '#0EA5E9';
 const WATER_BLUE_LIGHT = '#7DD3FC';
 
-function HydrationRingGauge({ ratio }: { ratio: number }) {
+function HydrationRingGauge({ ratio, sizeClass = 'w-[52px] h-[52px]' }: { ratio: number; sizeClass?: string }) {
   const clipId = useId();
   const gradId = useId();
   const clamped = Math.max(0, Math.min(1, ratio));
@@ -72,7 +72,7 @@ function HydrationRingGauge({ ratio }: { ratio: number }) {
 
   return (
     <div
-      className="relative shrink-0 w-[52px] h-[52px] rounded-full flex items-center justify-center"
+      className={`relative shrink-0 ${sizeClass} rounded-full flex items-center justify-center`}
       style={{
         background: 'var(--os-well-bg)',
         boxShadow: 'inset 0 2px 6px rgba(0, 0, 0, 0.55)',
@@ -185,7 +185,7 @@ export function VitalsStrip({
   const [editingSleep, setEditingSleep] = useState(false);
   const [bedDraft, setBedDraft] = useState(() => toInputTime(dailyLog.sleepStart, '23:30'));
   const [wakeDraft, setWakeDraft] = useState(() => toInputTime(dailyLog.sleepEnd, '07:00'));
-  const [waterExpanded, setWaterExpanded] = useState(false);
+  const [waterModalOpen, setWaterModalOpen] = useState(false);
   const [waterAmountInput, setWaterAmountInput] = useState('');
 
   useEffect(() => {
@@ -486,7 +486,7 @@ export function VitalsStrip({
         </label>
       </ObsidianTile>
 
-      {/* Water & Hydration (3 cols desktop, 1 col mobile — click to expand custom logger) */}
+      {/* Water & Hydration (3 cols desktop, 1 col mobile — opens modal with backdrop overlay) */}
       {(() => {
         const waterMl = dailyLog.waterMl ?? 0;
         const target = waterTargetMl > 0 ? waterTargetMl : 2500;
@@ -503,102 +503,166 @@ export function VitalsStrip({
               : Math.max(0, Math.min(20000, parsed));
           onPatchDailyLog({ waterMl: next });
           setWaterAmountInput('');
-          setWaterExpanded(false);
+          setWaterModalOpen(false);
         };
 
         return (
-          <ObsidianTile className="p-3.5 sm:p-4 col-span-1 lg:col-span-3 flex flex-col justify-between gap-2.5 transition-all">
-            <button
-              type="button"
-              onClick={() => setWaterExpanded((v) => !v)}
-              aria-expanded={waterExpanded}
-              className="w-full text-left flex flex-col gap-2.5 cursor-pointer group"
-            >
-              <div className="flex items-center justify-between gap-1 w-full">
-                <span
-                  className="os-mono text-[11px] uppercase tracking-[0.08em]"
-                  style={{ color: 'var(--os-ink-muted)' }}
-                >
-                  Water
-                </span>
-                <span className="os-mono text-[10.5px] flex items-center gap-1" style={{ color: WATER_BLUE }}>
-                  <span>{pct}%</span>
-                  <ChevronDown
-                    className={`w-3 h-3 transition-transform duration-200 ${waterExpanded ? 'rotate-180' : ''}`}
-                    style={{ color: 'var(--os-ink-dim)' }}
-                  />
-                </span>
-              </div>
-
-              <div className="flex items-center gap-3 w-full">
-                <HydrationRingGauge ratio={ratio} />
-
-                <div className="flex-1 min-w-0 flex flex-col gap-1">
-                  <div className="os-display os-mono text-[17px] leading-none truncate" style={{ color: 'var(--os-ink)' }}>
-                    {formatWaterVolume(waterMl)}
-                  </div>
-                  <div className="os-mono text-[10.5px]" style={{ color: 'var(--os-ink-dim)' }}>
-                    of {formatWaterVolume(target)}
-                  </div>
-                </div>
-              </div>
-            </button>
-
-            {waterExpanded && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  commitWater('add');
+          <>
+            <ObsidianTile className="p-3.5 sm:p-4 col-span-1 lg:col-span-3 flex flex-col justify-between gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setWaterAmountInput('');
+                  setWaterModalOpen(true);
                 }}
-                className="pt-2.5 space-y-2"
-                style={{ borderTop: '1px solid var(--os-border-subtle)' }}
+                aria-label="Open water logger"
+                className="w-full text-left flex flex-col gap-2.5 cursor-pointer group"
               >
-                <label className="well well-interactive px-2.5 py-1.5 flex items-baseline justify-between gap-1.5 cursor-text">
-                  <input
-                    type="number"
-                    min={0}
-                    max={20000}
-                    autoFocus
-                    value={waterAmountInput}
-                    onChange={(e) => setWaterAmountInput(e.target.value)}
-                    placeholder="300"
-                    aria-label="Custom water amount in ml"
-                    className="os-mono text-sm font-semibold w-full min-w-0 bg-transparent focus:outline-none"
-                    style={{ color: 'var(--os-ink)' }}
-                  />
-                  <span className="os-mono text-[10.5px] shrink-0" style={{ color: 'var(--os-ink-dim)' }}>
-                    ml
+                <div className="flex items-center justify-between gap-1 w-full">
+                  <span
+                    className="os-mono text-[11px] uppercase tracking-[0.08em]"
+                    style={{ color: 'var(--os-ink-muted)' }}
+                  >
+                    Water
                   </span>
-                </label>
-
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="submit"
-                    disabled={!waterAmountInput.trim() || Number.parseInt(waterAmountInput.trim(), 10) <= 0}
-                    className="os-snap os-mono text-[11px] font-semibold flex-1 py-1.5 rounded-[8px] cursor-pointer flex items-center justify-center gap-1 disabled:opacity-40"
-                    style={{
-                      background: `linear-gradient(180deg, ${WATER_BLUE}, ${WATER_BLUE_DEEP})`,
-                      color: '#06131C',
-                      boxShadow: '0 4px 12px -4px rgba(56, 189, 248, 0.5)',
-                    }}
-                  >
-                    <Plus className="w-3 h-3" />
-                    <span>Add</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!waterAmountInput.trim() || Number.parseInt(waterAmountInput.trim(), 10) < 0}
-                    onClick={() => commitWater('set')}
-                    title="Replace today's total with this amount"
-                    className="os-snap os-mono text-[10.5px] px-2.5 py-1.5 well well-interactive cursor-pointer disabled:opacity-40"
-                    style={{ color: 'var(--os-ink-secondary)' }}
-                  >
-                    Set
-                  </button>
+                  <span className="os-mono text-[10.5px]" style={{ color: WATER_BLUE }}>
+                    {pct}%
+                  </span>
                 </div>
-              </form>
+
+                <div className="flex items-center gap-3 w-full">
+                  <HydrationRingGauge ratio={ratio} />
+
+                  <div className="flex-1 min-w-0 flex flex-col gap-1">
+                    <div className="os-display os-mono text-[17px] leading-none truncate" style={{ color: 'var(--os-ink)' }}>
+                      {formatWaterVolume(waterMl)}
+                    </div>
+                    <div className="os-mono text-[10.5px]" style={{ color: 'var(--os-ink-dim)' }}>
+                      of {formatWaterVolume(target)}
+                    </div>
+                  </div>
+                </div>
+              </button>
+            </ObsidianTile>
+
+            {waterModalOpen && (
+              <div
+                className="fixed inset-0 z-50 flex items-center justify-center p-4"
+                style={{
+                  background: 'rgba(4, 4, 6, 0.84)',
+                  backdropFilter: 'blur(6px)',
+                }}
+                onClick={(e) => {
+                  if (e.target === e.currentTarget) setWaterModalOpen(false);
+                }}
+              >
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Log Water"
+                  className="obsidian-tile obsidian-tile-raised w-full max-w-sm p-6 space-y-5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p
+                        className="os-mono text-[11px] uppercase tracking-[0.09em]"
+                        style={{ color: WATER_BLUE }}
+                      >
+                        Hydration · {pct}%
+                      </p>
+                      <h2 className="os-display text-lg mt-0.5" style={{ color: 'var(--os-ink)' }}>
+                        Log Water
+                      </h2>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setWaterModalOpen(false)}
+                      className="os-snap px-2.5 py-1 text-[11px] well well-interactive cursor-pointer os-mono"
+                      style={{ color: 'var(--os-ink-muted)' }}
+                    >
+                      Close
+                    </button>
+                  </div>
+
+                  {/* Hero Circular Blue Ring + Current Total */}
+                  <div className="well p-4 flex items-center gap-4">
+                    <HydrationRingGauge ratio={ratio} sizeClass="w-[76px] h-[76px]" />
+                    <div className="min-w-0 space-y-1">
+                      <div className="os-mono text-2xl font-semibold leading-none" style={{ color: 'var(--os-ink)' }}>
+                        {formatWaterVolume(waterMl)}
+                      </div>
+                      <div className="os-mono text-xs" style={{ color: 'var(--os-ink-muted)' }}>
+                        Daily goal: {formatWaterVolume(target)}
+                      </div>
+                    </div>
+                  </div>
+
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      commitWater('add');
+                    }}
+                    className="space-y-3.5"
+                  >
+                    <div className="space-y-1.5">
+                      <label
+                        className="block os-mono text-[10px] uppercase tracking-[0.09em]"
+                        style={{ color: 'var(--os-ink-dim)' }}
+                      >
+                        Amount (ml)
+                      </label>
+                      <div
+                        className="well well-interactive px-3.5 py-2.5 flex items-baseline justify-between gap-2 cursor-text"
+                        style={{ borderColor: 'rgba(56, 189, 248, 0.3)' }}
+                      >
+                        <input
+                          type="number"
+                          min={0}
+                          max={20000}
+                          autoFocus
+                          value={waterAmountInput}
+                          onChange={(e) => setWaterAmountInput(e.target.value)}
+                          placeholder="300"
+                          aria-label="Custom water amount in ml"
+                          className="os-mono text-xl font-semibold w-full min-w-0 bg-transparent focus:outline-none"
+                          style={{ color: 'var(--os-ink)' }}
+                        />
+                        <span className="os-mono text-xs shrink-0" style={{ color: 'var(--os-ink-dim)' }}>
+                          ml
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={!waterAmountInput.trim() || Number.parseInt(waterAmountInput.trim(), 10) < 0}
+                        onClick={() => commitWater('set')}
+                        title="Replace today's total with this amount"
+                        className="os-snap os-mono text-xs px-4 py-2.5 well well-interactive cursor-pointer disabled:opacity-40"
+                        style={{ color: 'var(--os-ink-secondary)' }}
+                      >
+                        Set Total
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={!waterAmountInput.trim() || Number.parseInt(waterAmountInput.trim(), 10) <= 0}
+                        className="os-snap os-mono text-xs font-semibold flex-1 py-2.5 rounded-[10px] cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-40"
+                        style={{
+                          background: `linear-gradient(180deg, ${WATER_BLUE}, ${WATER_BLUE_DEEP})`,
+                          color: '#06131C',
+                          boxShadow: '0 6px 18px -6px rgba(56, 189, 248, 0.6)',
+                        }}
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add Water</span>
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              </div>
             )}
-          </ObsidianTile>
+          </>
         );
       })()}
 
